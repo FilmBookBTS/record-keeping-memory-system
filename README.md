@@ -80,6 +80,8 @@ This system replaces prompt reminders and lossy summaries with **three determini
 
 https://github.com/user-attachments/assets/736d4625-1d7f-4d34-99d7-86c330b98619
 
+<p align="center"><sub>60-second walkthrough · <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest"><b>Download rk-guard 1.0.3 (Latest Release)</b></a> · <a href="#get-started"><b>Get started &amp; install guide ↓</b></a></sub></p>
+
 <p align="center">
   <img src="docs/images/readme/demo.svg" alt="Replay of a recorded session with invented data. A new chat in the example-store workstream wants to ask the owner which payment provider to use. The pre-ask check finds question ST-Q1, already answered and reconciled, so the chat applies that answer instead of asking; it says its coverage was incomplete because no owner-message index exists. The routing status shows two questions still outstanding and the receipt for ST-Q1. rk-guard then refuses a drafted reply that asks the owner to redo ST-01, which is marked DONE, with exit code 2." width="100%">
 </p>
