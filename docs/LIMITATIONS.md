@@ -1,0 +1,115 @@
+# Limitations & Honest Boundaries (release 1.0.3)
+
+Every guardrail here is either **enforced by code** (a hook refuses the tool call, or CI fails the pull request),
+**advisory** (code reports it, a person or the model decides), or **guidance** (a skill or template asks for it and
+nothing checks it). This page says which is which. Host by host coverage is in
+[COMPATIBILITY.md](COMPATIBILITY.md).
+
+---
+
+## Hook events, one by one (Codex `RK-030`)
+
+"Blocks" means the tool call is refused with exit code 2. "Soft" means a block that the same reply can pass on
+its third attempt; every such pass is kept as an `UNRESOLVED` exception in the hook's audit log. "Advisory" means
+the hook adds a note to the model's context and never blocks. "Observes" means state is updated after the tool
+ran.
+
+| Event | Injects context | Blocks (hard) | Blocks (soft) | Advisory | Observes |
+|---|---|---|---|---|---|
+| `SessionStart` (fresh) | A boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
+| `SessionStart` (after compaction) | The recovery obligations still open | never | never | — | opens recovery if `PreCompact` did not run |
+| `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
+| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; push to `main`, force-push, `gh pr merge` without the owner's go; a commit whose records, validator or privacy check fails or does not finish in time | an unchecked status claim or owner question; a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
+| `PostToolUse` | — | never | never | — | a successful read of a required records file, a records check, a skill load; a failed or unrecognised result never counts |
+| `Stop` (local CLI only) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
+
+What a hook cannot see: tools outside the `hooks.json` matchers, anything the host does before a tool call (such
+as assembling a thread's context), and anything in regular claude.ai chat, where hooks do not run.
+
+---
+
+## D-185 rules, one by one (Codex `RK-082`)
+
+D-185 is the incident where one audit row bundled two fixes and was marked complete after only one shipped. Its
+five rules are not all checked by code:
+
+| Rule | Enforcement | How | Test |
+|---|---|---|---|
+| 1. One finding per ledger row | **CI-blocked** | `rk_validate.py` fails an open row that names two finding IDs (`D185_RULE1`) | `test_d185_rule1_multi_finding_blocked` (starter) |
+| 2. Explicit `[A1]`/`[A2]` evidence for every acceptance part before `Done` | **CI-blocked** | `D185_RULE2`: `Done` needs evidence and `verified_utc`, and every acceptance token | `test_d185_rule2_parts_and_partial_done` (starter) |
+| 3. Nothing tracked only in a temporary summary | **Guidance + review** | The `record-keeping` skill and `REVIEW.md`; no script can tell whether a chat kept something only in a summary | — |
+| 4. Overdue `due:` follow-ups are flagged | **CI-blocked** (overdue) and **advisory** (stale rows) | `D185_RULE4` error past the deadline; `D185_RULE4_STALE` warning on rows unchanged for days | `test_t10b_due_overdue_by_controlled_clock` (starter) |
+| 5. Questions to the owner are numbered and pre-ask checked | **Script + soft hook gate** | `ask_once_check.sh` reports coverage per source; the hook's decision-card gate asks for a fresh check (soft). Whether a reply's question was checked is not provable | REG-018 tests (starter) |
+
+---
+
+## The `"go"` protocol: what is and is not isolated (Codex 3.5)
+
+The live test of 2026-12-10 is reported by the project; it is not reproducible offline, and no server-side trace
+was captured. Five different properties are involved, and only some are established:
+
+| Property | Status | Basis |
+|---|---|---|
+| **Dispatch payload isolation**: the message sent to a worker holds only its own workstream's text | Supported by the protocol; **hook-checked** for combined payloads and combined question IDs | `COMBINED_WORKSTREAM_DISPATCH` and `COMBINED_QID_DISPATCH` blocks; reported result: no foreign text in either dispatch |
+| **Worker context isolation**: the worker's whole context holds nothing from another workstream | **Not established** | Both workers reported reading the earlier combined turn afterwards. A hook sees tool calls, not the context the host assembles |
+| **Record isolation**: nothing is written into another workstream's records | **Hook-blocked** for a bound thread, and checked in review | Workstream file-scope lock; reported result: no foreign writes in either pull request |
+| **Visible owner receipt**: the owning thread visibly recorded the answer | **Enforced for claims** | A reconciled claim needs `ANSWER_ACCEPTED(...)` or a `RECEIPT` line; `route_answer.py` keeps the trail |
+| **Authorized action isolation**: a worker acts only on its own approved part | **Guidance + review** | Project instructions and pull request review |
+
+So the workflow is **coordinated routing with contamination controls**. It is not an end-to-end confidentiality
+guarantee between workstreams: if two workstreams must not see each other at all, keep them in separate projects
+or accounts, whose access boundaries the host does enforce.
+
+---
+
+## Other enforcement properties
+
+| Property | Level | Notes |
+|---|---|---|
+| Direct push or merge to `main` | **Hook + GitHub ruleset** | The hook blocks local pushes and merges; branch protection with the required `verify-records` check is the authoritative control. |
+| Workstream file-scope lock (after the first write binds a thread) | **Hook-blocked** | Reads and writes of another workstream's folder are refused. |
+| Post-compaction recovery | **Hook-blocked** | Writes wait until the skills are reloaded and the scoped records are re-read. Owner messages and decision cards wait for all three steps: until the skills and records are done, only a standalone recovery notice can be sent: one line of at most 160 characters that announces the compaction and the skill reload or records re-read and nothing else, such as "Context was compacted; reloading skills and re-reading records before continuing." It is matched as a whole against an allowlist, so a sentence that only contains a compaction word ("Context was compacted and the rollout is finished.") is blocked. The first message after that must say that the context was compacted unless a notice did. The announcement is checked where the hook sees owner messages: `post_message` calls in cloud threads, and the final reply at `Stop` on the local CLI (once per turn). On the CLI and in subagents a plain-text notice is invisible to the hook before a tool call, so writes never wait for it. See [COMPATIBILITY.md](COMPATIBILITY.md#where-the-hook-sees-owner-messages). |
+| Ledger, decision, question, routing, evidence-digest and registry schemas | **CI-blocked** | `rk_validate.py` via `check_records.sh` on every pull request. |
+| Paraphrased "reconciled" claims | **Heuristic (partial)** | The hook matches explicit phrasing; a creative paraphrase can pass. `QUESTION_ROUTING.csv` and review remain the authority. |
+| `claude.ai` regular chat (`chat-edition/`) | **Prompt-only** | Hooks do not run there. |
+| Codex CLI | **Experimental** | Not verified end to end; see [COMPATIBILITY.md](COMPATIBILITY.md). |
+
+---
+
+## Measured hook performance (Codex `RK-068`)
+
+Each hook call starts a new Python process. Measured with `plugins/rk-guard/tests/bench_hooks.py` on 2026-12-12
+(Linux, 4 vCPU cloud machine, Python 3.13, 30 runs per event after 3 warm-up runs):
+
+| Event | Median | p95 |
+|---|---:|---:|
+| `PreToolUse`, ordinary `Read` | 49.0 ms | 71.2 ms |
+| `PostToolUse`, ordinary `Read` | 48.4 ms | 80.5 ms |
+| `PostToolUse`, records file `Read` | 52.4 ms | 73.2 ms |
+| `SessionStart` (fresh) | 51.3 ms | 66.8 ms |
+
+These are environment-specific; run the script on your own machine. A tool outside the `hooks.json` matchers
+starts no process at all. The test suite asserts only a CI ceiling (median under 250 ms, p95 under 500 ms) to
+catch gross regressions. There is no "under 50 ms" guarantee.
+
+---
+
+## Known platform & operational limitations
+
+1. **Hooks only load into new threads:** installing or updating a plugin activates it in threads started
+   afterwards, not in threads already running.
+2. **Account memory:** classic Claude Projects offer a per-project memory toggle, whereas Claude Code Projects
+   Beta threads share project memory. Pausing **Generate memory from chats** reduces exposure; it is not a
+   guaranteed isolation mechanism.
+3. **Coordinator tool names can change:** `rk-guard` ships default tool patterns, `RK_GUARD_MODE=observe`
+   discovery logging (tool names and parameter keys only) and `RK_THREAD_SEND_TOOLS` pinning.
+4. **Workers can still fetch an earlier combined message if told to:** project instructions must forbid passing
+   or fetching the combined turn.
+5. **A Git commit is not proof of delivery:** require `ANSWER_ACCEPTED(QID,version,owner,remaining,receipt_ref)`.
+6. **Binary and large files stay out of Git:** `privacy_check.py` allows only reviewed UTF-8 text formats in
+   `records/`; screenshots, PDFs, media and raw transcripts go to private external storage, tracked by SHA-256 in
+   `EXTERNAL_HASHES.tsv`.
+7. **Offline tests are not behavioral guarantees:** the automated tests (counts in the README, from
+   [examples/test-results-1.0.3.json](examples/test-results-1.0.3.json)) prove deterministic hook and script
+   behavior on invented data. They do not prove that a model never paraphrases around a rule or misreads an
+   ambiguous owner instruction.

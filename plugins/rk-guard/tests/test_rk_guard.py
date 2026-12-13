@@ -1,0 +1,1572 @@
+#!/usr/bin/env python3
+"""
+Unit, randomized and incident-replay tests for the rk-guard 1.0.3 hook engine.
+
+Standard library only; no Hypothesis or other optional package is used (Codex RK-067). The randomized test is a
+fixed-seed loop over 25 generated workstream pairs. The latency test asserts a CI regression ceiling, not the
+measured speed: measure with tests/bench_hooks.py (Codex RK-068).
+Self-contained: it needs only this plugin folder, so it passes from the standalone rk-guard ZIP (Codex RK-066).
+"""
+from __future__ import annotations
+import itertools
+import json
+import os
+import random
+import shutil
+import string
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HOOK_SCRIPT = Path(__file__).resolve().parent.parent / "hooks" / "rk_guard.py"
+
+
+def run_hook(payload: dict | str, cwd: str, env_extra: dict | None = None) -> tuple[int, str, str]:
+    env = os.environ.copy()
+    # Clean ambient RK vars so tests are isolated
+    for k in list(env.keys()):
+        if k.startswith("RK_") or k == "CLAUDE_CODE_REMOTE":
+            env.pop(k, None)
+    if env_extra:
+        env.update(env_extra)
+    stdin_data = payload if isinstance(payload, str) else json.dumps(payload)
+    p = subprocess.run(
+        [sys.executable, str(HOOK_SCRIPT)],
+        input=stdin_data,
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        env=env,
+        timeout=15,
+    )
+    return p.returncode, p.stdout, p.stderr
+
+
+class TestRKGuard(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rk_guard_test_"))
+        self.state_dir = self.tmp / "state"
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        (self.repo / "records" / "tools").mkdir(parents=True)
+        (self.repo / "records" / "workstreams" / "example-podcast").mkdir(parents=True)
+        (self.repo / "records" / "workstreams" / "example-store").mkdir(parents=True)
+        (self.repo / "records" / "STATE.md").write_text(
+            "# STATE\n\n## DONE\n- SH-01: Run shared smoke test [aliases: smoke test, steps 5 and 6]\n",
+            encoding="utf-8",
+        )
+        self.base_env = {"RK_STATE_DIR": str(self.state_dir), "CLAUDE_CODE_REMOTE": "true"}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # 1. Replay of T1 (04_TONIGHT): unchecked status / DONE item re-ask
+    def test_t1_blocks_unchecked_status_and_done_alias_then_allows_clean(self):
+        sid = "sess-t1"
+        # Unchecked reply claiming open step -> BLOCKED
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {"text": "Next steps: please finish the smoke test tonight."},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("DONE_ITEM_REASK", err)
+
+        # Unchecked status claim on a non-done topic -> BLOCKED
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {"text": "Current status: 3 items are still open and need your input."},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("UNCHECKED_STATUS_OR_QUESTION", err)
+
+        # Saying "not checked yet" -> ALLOWED
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {"text": "Current status: not checked yet — checking records now."},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+        # Read records/STATE.md via PostToolUse -> stamps fresh check
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PostToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Read",
+                "tool_input": {"file_path": str(self.repo / "records" / "STATE.md")},
+                "tool_response": {"ok": True},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+        # Now reply with SOURCE citation -> ALLOWED
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {
+                    "text": "SOURCE: records@main:abc1234\nCurrent status: 1 open item remains on Example Store."
+                },
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+    # 2. Replay of 08_MINIMAL_OPERATIONAL_PROTOCOL: Coordinator reconciled-without-receipt HARD BLOCK
+    def test_coordinator_reconciled_requires_visible_receipt(self):
+        sid = "sess-coord"
+        no_repo = self.tmp / "coord_cwd"
+        no_repo.mkdir()
+        env = {**self.base_env, "RK_GUARD_ENABLED": "1", "RK_SCOPE_ROLE": "coordinator"}
+
+        # Coordinator reads a thread first
+        run_hook(
+            {
+                "hook_event_name": "PostToolUse",
+                "session_id": sid,
+                "cwd": str(no_repo),
+                "tool_name": "mcp__hearthbot__read_thread",
+                "tool_input": {"thread_id": "t-pod"},
+                "tool_response": {"ok": True},
+            },
+            str(no_repo),
+            env,
+        )
+
+        # Claiming reconciled WITHOUT receipt -> HARD BLOCKED even 3x in a row
+        for _ in range(3):
+            rc, _, err = run_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(no_repo),
+                    "tool_name": "mcp__hearthbot__post_message",
+                    "tool_input": {"text": "SOURCE: records@main:abc1234\nAll 15 threads updated and reconciled!"},
+                },
+                str(no_repo),
+                env,
+            )
+            self.assertEqual(rc, 2)
+            self.assertIn("RECEIPT_REQUIRED", err)
+
+        # With ANSWER_ACCEPTED(...) receipt -> ALLOWED
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(no_repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {
+                    "text": "Reconciled POD-Q1: ANSWER_ACCEPTED(POD-Q1,v1,example-podcast,20,cmsg_example_001)"
+                },
+            },
+            str(no_repo),
+            env,
+        )
+        self.assertEqual(rc, 0)
+
+    # 3. Coordinator combined multi-workstream dispatch BLOCKED (C-03 / 08_PROTOCOL)
+    def test_combined_workstream_dispatch_blocked(self):
+        sid = "sess-dispatch"
+        # Combined paths -> BLOCKED
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__send_to_thread",
+                "tool_input": {
+                    "thread_id": "t-pod",
+                    "message": "Update records/workstreams/example-podcast/STATE.md and records/workstreams/example-store/STATE.md",
+                },
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("COMBINED_WORKSTREAM_DISPATCH", err)
+
+        # Combined QID prefixes -> BLOCKED
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__send_to_thread",
+                "tool_input": {"thread_id": "t-pod", "message": "POD-Q1: Season 1 Guest. ST-Q3: black-and-white ad."},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("COMBINED_QID_DISPATCH", err)
+
+        # Single workstream -> ALLOWED
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__send_to_thread",
+                "tool_input": {"thread_id": "t-pod", "message": "POD-Q1: Season 1 Guest. Update records/workstreams/example-podcast/STATE.md"},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+    # 4. Per-workstream file-scope lock (example-podcast cannot read/write example-store once bound)
+    def test_workstream_file_scope_lock(self):
+        sid = "sess-pod-worker"
+        # Worker writes to example-podcast -> auto-binds to example-podcast
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PostToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Write",
+                "tool_input": {"file_path": str(self.repo / "records/workstreams/example-podcast/STATE.md")},
+                "tool_response": {"ok": True},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+        # Worker tries to read example-store -> HARD BLOCKED
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Read",
+                "tool_input": {"file_path": str(self.repo / "records/workstreams/example-store/STATE.md")},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("WORKSTREAM_SCOPE_VIOLATION", err)
+
+        # Worker tries via Bash -> ALSO HARD BLOCKED
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Bash",
+                "tool_input": {"command": "cat records/workstreams/example-store/STATE.md"},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("WORKSTREAM_SCOPE_VIOLATION", err)
+
+        # Standing Records Thread (RK_SCOPE_ROLE=records) reading both -> ALLOWED
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Read",
+                "tool_input": {"file_path": str(self.repo / "records/workstreams/example-store/STATE.md")},
+            },
+            str(self.repo),
+            {**self.base_env, "RK_SCOPE_ROLE": "records"},
+        )
+        self.assertEqual(rc, 0)
+
+    # 5. Compaction lockout + subagent isolation (v2.1.323)
+    def test_compaction_lockout_and_subagent_isolation(self):
+        sid = "sess-compact"
+        # Load skill on main
+        run_hook(
+            {
+                "hook_event_name": "PostToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "Skill",
+                "tool_input": {"skill": "record-keeping"},
+                "tool_response": {"ok": True},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        # Subagent compacts -> MUST NOT lock main
+        rc, out, _ = run_hook(
+            {"hook_event_name": "PreCompact", "session_id": sid, "agent_id": "sub-1", "cwd": str(self.repo)},
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+        self.assertLess(len(out), 3000)
+
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "Write",
+                "tool_input": {"file_path": str(self.repo / "a.txt")},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+        # Now main compacts -> locks Write & requires compaction announcement
+        run_hook(
+            {"hook_event_name": "PreCompact", "session_id": sid, "agent_id": "main", "cwd": str(self.repo)},
+            str(self.repo),
+            self.base_env,
+        )
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "Write",
+                "tool_input": {"file_path": str(self.repo / "a.txt")},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("COMPACTION_RELOAD_LOCK", err)
+
+        # Reply without compaction notice -> blocked
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {"text": "Moving forward now."},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("COMPACTION_MESSAGE_LOCK", err)  # REG-046: recovery incomplete, not only unannounced
+
+        # A one-line compaction notice -> allowed
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {"text": "Compaction occurred; reloading record-keeping skill now."},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+        # Reload skill -> NOT enough on its own (RK-031): the scoped records set must also be re-read
+        run_hook(
+            {
+                "hook_event_name": "PostToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "Skill",
+                "tool_input": {"skill": "record-keeping"},
+                "tool_response": {"ok": True},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "Write",
+                "tool_input": {"file_path": str(self.repo / "a.txt")},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        # Re-read records/STATE.md (the scoped set here) -> recovery complete, Write unlocked
+        run_hook(
+            {
+                "hook_event_name": "PostToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "Read",
+                "tool_input": {"file_path": str(self.repo / "records" / "STATE.md")},
+                "tool_response": {"type": "text", "file": {"filePath": "records/STATE.md", "content": "x"}},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "agent_id": "main",
+                "cwd": str(self.repo),
+                "tool_name": "Write",
+                "tool_input": {"file_path": str(self.repo / "a.txt")},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+    # 6. One-way doors & git commit check_records.sh
+    def test_one_way_doors_and_commit_integrity(self):
+        sid = "sess-git"
+        for bad_cmd in [
+            "git push origin main",
+            "echo ok && git push origin HEAD:main",
+            "git push --force origin feat",
+            "gh pr merge 7 --squash",
+        ]:
+            rc, _, err = run_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(self.repo),
+                    "tool_name": "Bash",
+                    "tool_input": {"command": bad_cmd},
+                },
+                str(self.repo),
+                self.base_env,
+            )
+            self.assertEqual(rc, 2, f"Expected block for: {bad_cmd}")
+            self.assertIn("ONE_WAY_DOOR", err)
+
+        # Feature branch push -> ALLOWED
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Bash",
+                "tool_input": {"command": "git push origin feat/example-store-pricing"},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+        # Commit blocked when check_records.sh fails
+        checker = self.repo / "records" / "tools" / "check_records.sh"
+        checker.write_text("#!/usr/bin/env bash\necho 'BROKEN LEDGER ROW' >&2\nexit 1\n", encoding="utf-8")
+        checker.chmod(0o755)
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Bash",
+                "tool_input": {"command": "git add -A && git commit -m 'test'"},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("RECORDS_CHECK_FAILED", err)
+
+        # Commit allowed when check_records.sh passes
+        checker.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Bash",
+                "tool_input": {"command": "git commit -m 'clean'"},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc, 0)
+
+    def test_reg030_commit_gate_validates_staged_snapshot_with_bundled_validator(self):
+        """RK-042: the commit gate runs the plugin's own validator on the exact staged snapshot, so a good working
+        tree cannot certify a bad staged file; `git commit -a` is checked against the working tree it stages."""
+        validator = Path(__file__).resolve().parent.parent / "validator" / "rk_validate.py"
+        repo = self.tmp / "vrepo"
+        rec = repo / "records"
+        rec.mkdir(parents=True)
+        (rec / "rk-config.json").write_text(
+            '{"schema_version": 1, "min_validator_version": "1.0.3", "initialized_utc": null}\n', encoding="utf-8")
+        (rec / "README.md").write_text("# Records\n", encoding="utf-8")
+        good = "id,phase,item,status,owner,evidence,verified_utc\nRK-01,0,Initialize records,Open,Owner,,\n"
+        (rec / "WORK_LEDGER.csv").write_text(good, encoding="utf-8")
+        (rec / "EVIDENCE.csv").write_text(
+            "ledger_id,workstream,evidence_ref,kind,verified_digest,verified_utc,verification_result,review_note\n",
+            encoding="utf-8")
+        (rec / "DECISION_LOG.md").write_text(
+            "# Decisions\n\n| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) | Source |\n|---|---|---|---|---|\n",
+            encoding="utf-8")
+        env = dict(os.environ, CHECK_BRANCHES="0")
+        def sh(*a):
+            r = subprocess.run(list(a), cwd=str(repo), capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(r.returncode, 0, f"{a}: {r.stdout}{r.stderr}")
+            return r
+        sh("git", "init", "-q", "-b", "main")
+        sh("git", "config", "user.email", "t@example.invalid")
+        sh("git", "config", "user.name", "T")
+        sh(sys.executable, "-I", str(validator), "refresh-sums")
+        sh("git", "add", "-A")
+        sh("git", "commit", "-q", "-m", "init")
+        # Stage a bad ledger row, then put the good text back in the working tree only.
+        (rec / "WORK_LEDGER.csv").write_text(good + "RK-02,0,Half done,Done partial,Owner,x,2026-12-10\n",
+                                             encoding="utf-8")
+        sh(sys.executable, "-I", str(validator), "refresh-sums")
+        sh("git", "add", "-A")
+        (rec / "WORK_LEDGER.csv").write_text(good, encoding="utf-8")
+        sh(sys.executable, "-I", str(validator), "refresh-sums")
+        wt = subprocess.run([sys.executable, "-I", str(validator), "check"], cwd=str(repo), capture_output=True,
+                            text=True, env=env, timeout=30)
+        self.assertEqual(wt.returncode, 0, wt.stdout)
+        payload = {"hook_event_name": "PreToolUse", "session_id": "sess-snap", "cwd": str(repo),
+                   "tool_name": "Bash", "tool_input": {"command": "git commit -m 'records'"}}
+        rc, _, err = run_hook(payload, str(repo), dict(self.base_env, CHECK_BRANCHES="0"))
+        self.assertEqual(rc, 2, err)
+        self.assertIn("RECORDS_CHECK_FAILED", err)
+        self.assertIn("index snapshot", err)
+        # `git commit -a` stages the (good) working tree: allowed.
+        payload["tool_input"] = {"command": "git commit -a -m 'records'"}
+        rc, _, err = run_hook(payload, str(repo), dict(self.base_env, CHECK_BRANCHES="0"))
+        self.assertEqual(rc, 0, err)
+
+    def test_reg045_no_cached_pass_after_a_working_tree_change(self):
+        """Codex B4: a passing commit check must not be reused for a later commit in the same session. The staged
+        tree hash does not cover the working tree (`git commit -a`, the privacy scan) or the clock."""
+        validator = Path(__file__).resolve().parent.parent / "validator" / "rk_validate.py"
+        repo = self.tmp / "crepo"
+        rec = repo / "records"
+        (rec / "tools").mkdir(parents=True)
+        (rec / "rk-config.json").write_text(
+            '{"schema_version": 1, "min_validator_version": "1.0.3", "initialized_utc": null}\n', encoding="utf-8")
+        (rec / "README.md").write_text("# Records\n", encoding="utf-8")
+        good = "id,phase,item,status,owner,evidence,verified_utc\nRK-01,0,Initialize records,Open,Owner,,\n"
+        (rec / "WORK_LEDGER.csv").write_text(good, encoding="utf-8")
+        (rec / "EVIDENCE.csv").write_text(
+            "ledger_id,workstream,evidence_ref,kind,verified_digest,verified_utc,verification_result,review_note\n",
+            encoding="utf-8")
+        (rec / "DECISION_LOG.md").write_text(
+            "# Decisions\n\n| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) | Source |\n|---|---|---|---|---|\n",
+            encoding="utf-8")
+        # A stand-in privacy scan (the real one ships with the starter): it walks the working tree.
+        (rec / "tools" / "privacy_check.py").write_text(
+            "import os, sys\n"
+            "for d, _, fs in os.walk('records'):\n"
+            "    for f in fs:\n"
+            "        if 'PRIVATE-' + 'MARKER' in open(os.path.join(d, f), encoding='utf-8', errors='replace').read():\n"
+            "            print('private term in ' + f)\n"
+            "            sys.exit(1)\n", encoding="utf-8")
+        env = dict(os.environ, CHECK_BRANCHES="0")
+        def sh(*a):
+            r = subprocess.run(list(a), cwd=str(repo), capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(r.returncode, 0, f"{a}: {r.stdout}{r.stderr}")
+            return r
+        sh("git", "init", "-q", "-b", "main")
+        sh("git", "config", "user.email", "t@example.invalid")
+        sh("git", "config", "user.name", "T")
+        sh(sys.executable, "-I", str(validator), "refresh-sums")
+        sh("git", "add", "-A")
+        sh("git", "commit", "-q", "-m", "init")
+        hook_env = dict(self.base_env, CHECK_BRANCHES="0")
+        def commit_gate(command):
+            return run_hook({"hook_event_name": "PreToolUse", "session_id": "sess-nocache", "cwd": str(repo),
+                             "tool_name": "Bash", "tool_input": {"command": command}}, str(repo), hook_env)
+        rc, _, err = commit_gate("git commit -a -m 'records'")
+        self.assertEqual(rc, 0, err)
+        # The working tree changes after that check; the index (and so the staged tree hash) does not.
+        (rec / "WORK_LEDGER.csv").write_text(good + "RK-02,0,Half done,Done partial,Owner,x,2026-12-10\n",
+                                             encoding="utf-8")
+        sh(sys.executable, "-I", str(validator), "refresh-sums")
+        rc, _, err = commit_gate("git commit -a -m 'records'")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("RECORDS_CHECK_FAILED", err)
+        self.assertIn("worktree snapshot", err)
+        # Same for the privacy scan after a passing plain commit check.
+        (rec / "WORK_LEDGER.csv").write_text(good, encoding="utf-8")
+        sh(sys.executable, "-I", str(validator), "refresh-sums")
+        rc, _, err = commit_gate("git commit -m 'records'")
+        self.assertEqual(rc, 0, err)
+        with open(rec / "README.md", "a", encoding="utf-8") as fh:
+            fh.write("PRIVATE-MARKER\n")
+        rc, _, err = commit_gate("git commit -m 'records'")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("PRIVACY_CHECK_FAILED", err)
+
+    # 7. Observe mode + 2-block escape hatch
+    def test_observe_mode_escape_hatch(self):
+        sid = "sess-opt"
+        # Observe mode never blocks soft or hard, logs OBSERVE_WOULD_BLOCK
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "Bash",
+                "tool_input": {"command": "git push origin main"},
+            },
+            str(self.repo),
+            {**self.base_env, "RK_GUARD_MODE": "observe"},
+        )
+        self.assertEqual(rc, 0)
+        audit_text = (self.state_dir / "rk_guard_audit.jsonl").read_text(encoding="utf-8")
+        self.assertIn("OBSERVE_WOULD_BLOCK", audit_text)
+
+        # 2-block escape hatch on soft reply gate
+        ev_soft = {
+            "hook_event_name": "PreToolUse",
+            "session_id": "sess-hatch",
+            "cwd": str(self.repo),
+            "tool_name": "mcp__hearthbot__post_message",
+            "tool_input": {"text": "Current status: 2 tasks are still open."},
+        }
+        self.assertEqual(run_hook(ev_soft, str(self.repo), self.base_env)[0], 2)
+        self.assertEqual(run_hook(ev_soft, str(self.repo), self.base_env)[0], 2)
+        self.assertEqual(run_hook(ev_soft, str(self.repo), self.base_env)[0], 0)  # 3rd escapes!
+
+    # 8. Local CLI Stop fallback vs Cloud Stop no-op + Malformed JSON fail-closed
+    def test_stop_fallback_and_fail_closed_json(self):
+        # Cloud Stop -> no-op (0)
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "Stop",
+                "session_id": "sess-stop-cloud",
+                "cwd": str(self.repo),
+                "last_assistant_message": "Current status: 5 items still open.",
+            },
+            str(self.repo),
+            {**self.base_env, "CLAUDE_CODE_REMOTE": "true"},
+        )
+        self.assertEqual(rc, 0)
+
+        # Local CLI Stop -> blocks unchecked status (2)
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "Stop",
+                "session_id": "sess-stop-local",
+                "cwd": str(self.repo),
+                "last_assistant_message": "Current status: 5 items still open.",
+            },
+            str(self.repo),
+            {"RK_STATE_DIR": str(self.state_dir)},
+        )
+        self.assertEqual(rc, 2)
+
+        # Malformed JSON -> fail-closed exit 2 in enforce mode
+        rc, _, _ = run_hook("{not valid json", str(self.repo), self.base_env)
+        self.assertEqual(rc, 2)
+
+    # 9. Randomized invariant test: a fixed seed and 25 generated workstream pairs (no Hypothesis), plus a latency
+    #    regression ceiling. The ceiling (median < 250 ms, p95 < 500 ms per hook process on a CI runner) only
+    #    catches gross regressions; measured numbers come from tests/bench_hooks.py (RK-068).
+    def test_randomized_scope_invariants_and_latency(self):
+        rng = random.Random(20261210)
+        times_ms = []
+        for i in range(25):
+            a = "ws-" + "".join(rng.choices(string.ascii_lowercase + string.digits, k=6))
+            b = "ws-" + "".join(rng.choices(string.ascii_lowercase + string.digits, k=6))
+            if a == b:
+                continue
+            t0 = time.perf_counter()
+            rc, _, _ = run_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": f"prop-{i}",
+                    "cwd": str(self.repo),
+                    "tool_name": "Read",
+                    "tool_input": {"file_path": f"records/workstreams/{b}/STATE.md"},
+                },
+                str(self.repo),
+                {**self.base_env, "RK_WORKSTREAM_SCOPE": a},
+            )
+            times_ms.append((time.perf_counter() - t0) * 1000)
+            self.assertEqual(rc, 2)
+        ordered = sorted(times_ms)
+        median_ms = ordered[len(ordered) // 2]
+        p95_ms = ordered[min(len(ordered) - 1, int(round(0.95 * len(ordered) + 0.5)) - 1)]
+        self.assertGreaterEqual(len(ordered), 20)
+        self.assertLess(median_ms, 250.0, f"median {median_ms:.1f} ms")
+        self.assertLess(p95_ms, 500.0, f"p95 {p95_ms:.1f} ms")
+
+    # 10. REG-011: Standing Records Thread sweeping 15 workstreams without RK_SCOPE_ROLE is NEVER locked out
+    def test_reg011_standing_records_thread_sweeps_without_lockout(self):
+        sid = "sess-records-sweeper"
+        # Read REGISTRY.md then sweep 5 different brands with NO RK_SCOPE_ROLE set
+        for path in [
+            "records/REGISTRY.md",
+            "records/workstreams/example-store/STATE.md",
+            "records/workstreams/example-podcast/STATE.md",
+            "records/workstreams/brand-03/STATE.md",
+            "records/workstreams/brand-04/STATE.md",
+        ]:
+            rc, _, err = run_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(self.repo),
+                    "tool_name": "Read",
+                    "tool_input": {"file_path": str(self.repo / path)},
+                },
+                str(self.repo),
+                self.base_env,
+            )
+            self.assertEqual(rc, 0, f"Sweeper unexpectedly blocked on {path}: {err}")
+            rc2, _, _ = run_hook(
+                {
+                    "hook_event_name": "PostToolUse",
+                    "session_id": sid,
+                    "cwd": str(self.repo),
+                    "tool_name": "Read",
+                    "tool_input": {"file_path": str(self.repo / path)},
+                    "tool_response": {"ok": True},
+                },
+                str(self.repo),
+                self.base_env,
+            )
+            self.assertEqual(rc2, 0)
+
+    # 11. REG-012: Per-workstream STATE.md DONE aliases block re-asking inside that brand
+    def test_reg012_per_workstream_done_aliases_blocked(self):
+        sid = "sess-store-done"
+        (self.repo / "records/workstreams/example-store/STATE.md").write_text(
+            "# STATE\n\n## DONE\n- ST-04: Store pricing calculator [aliases: pricing calculator fix, store calc]\n",
+            encoding="utf-8",
+        )
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {"text": "Next steps: please finish the pricing calculator fix today."},
+            },
+            str(self.repo),
+            {**self.base_env, "RK_WORKSTREAM_SCOPE": "example-store"},
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("DONE_ITEM_REASK", err)
+
+    # 12. REG-013: Observe-mode MCP tool discovery (keys only, no bodies) + RK_THREAD_SEND_TOOLS pinning
+    def test_reg013_observe_mode_tool_discovery_and_pinning(self):
+        sid = "sess-coord-obs"
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__custom_worker_relay",
+                "tool_input": {"thread_id": "t_123", "secret_body": "SUPER_SECRET_TEXT"},
+            },
+            str(self.repo),
+            {**self.base_env, "RK_GUARD_MODE": "observe"},
+        )
+        self.assertEqual(rc, 0)
+        disc = self.state_dir / "rk_guard_tool_discovery.jsonl"
+        self.assertTrue(disc.is_file())
+        content = disc.read_text(encoding="utf-8")
+        self.assertIn("mcp__hearthbot__custom_worker_relay", content)
+        self.assertIn("thread_id", content)
+        self.assertNotIn("SUPER_SECRET_TEXT", content)
+
+        # Pin that exact discovered tool name in enforce mode -> blocks combined dispatch
+        rc, _, err = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__custom_worker_relay",
+                "tool_input": {"text": "POD-Q1 Season 1 Guest and ST-Q1 black-and-white"},
+            },
+            str(self.repo),
+            {**self.base_env, "RK_THREAD_SEND_TOOLS": "mcp__hearthbot__custom_worker_relay"},
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("COMBINED_QID_DISPATCH", err)
+
+    # 13. REG-014: Fresh SessionStart emits <=1 KB boot pointer without triggering compaction lockout
+    def test_reg014_fresh_session_start_boot_without_lockout(self):
+        sid = "sess-fresh-boot"
+        rc, out, _ = run_hook(
+            {
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+                "session_id": sid,
+                "cwd": str(self.repo),
+            },
+            str(self.repo),
+            {**self.base_env, "RK_WORKSTREAM_SCOPE": "example-store"},
+        )
+        self.assertEqual(rc, 0)
+        data = json.loads(out)
+        ctx = data["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("example-store/STATE.md", ctx)
+        self.assertIn("REGRESSIONS.md", ctx)
+        self.assertIn("Chat-memory & workstream records layer", ctx)
+        self.assertLessEqual(len(ctx), 1000)
+
+        # Confirm fresh startup did NOT trigger compaction lockout on normal reply
+        rc2, _, err2 = run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {"text": "Got it, reading STATE.md now."},
+            },
+            str(self.repo),
+            self.base_env,
+        )
+        self.assertEqual(rc2, 0, f"Unexpected lockout after fresh boot: {err2}")
+
+
+    # REG-040 (Codex RK-040): versioned host compatibility matrix; experimental and unknown hosts are reported
+    def _session_start(self, env_extra):
+        return run_hook(
+            {"hook_event_name": "SessionStart", "session_id": "s40", "cwd": str(self.repo), "source": "startup"},
+            str(self.repo), {**self.base_env, **env_extra},
+        )
+
+    def test_reg040_compat_matrix_lists_every_host_and_codex_is_experimental(self):
+        p = subprocess.run([sys.executable, str(HOOK_SCRIPT), "--compat"], capture_output=True, text=True,
+                           timeout=15)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        data = json.loads(p.stdout)
+        self.assertEqual(data["matrix_version"], data["hook_version"])
+        hosts = data["hosts"]
+        self.assertEqual(set(hosts), {"claude-code-projects", "claude-code-cli", "claude-ai-chat", "codex-cli"})
+        self.assertEqual(hosts["codex-cli"]["status"], "experimental")
+        self.assertEqual(hosts["claude-ai-chat"]["status"], "prompt-only")
+        self.assertEqual(hosts["claude-ai-chat"]["events"], [])
+        for h in hosts.values():
+            self.assertTrue(h["verified"] and h["limits"] and h["detect"])
+
+    def test_reg040_experimental_and_unknown_hosts_report_coverage_limits(self):
+        env = {"CLAUDE_CODE_REMOTE": ""}
+        (self.repo / "records" / "rk-config.json").write_text("{}", encoding="utf-8")
+        rc, out, err = self._session_start({**env, "RK_HOST": "codex-cli"})
+        self.assertEqual(rc, 0, err)
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("EXPERIMENTAL", ctx)
+        self.assertIn("RK_GUARD_DIAG[HOST_EXPERIMENTAL]", err)
+        rc, out, err = self._session_start({**env, "RK_HOST": "someday-cli"})
+        self.assertEqual(rc, 0, err)
+        self.assertIn("not in compatibility matrix", json.loads(out)["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("RK_GUARD_DIAG[HOST_UNSUPPORTED]", err)
+        # A supported host adds no coverage note
+        rc, out, err = self._session_start({**env, "RK_HOST": "claude-code-cli"})
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("[rk-guard host]", out)
+        self.assertNotIn("HOST_", err)
+
+    # REG-039 (Codex RK-037): DONE matching resolves structured item IDs; shared wording is advisory only
+    def _reply(self, sid, text, scope=None):
+        env = dict(self.base_env)
+        if scope:
+            env["RK_WORKSTREAM_SCOPE"] = scope
+        return run_hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "session_id": sid,
+                "cwd": str(self.repo),
+                "tool_name": "mcp__hearthbot__post_message",
+                "tool_input": {"text": text},
+            },
+            str(self.repo),
+            env,
+        )
+
+    def _two_workstreams_sharing_wording(self):
+        (self.repo / "records/workstreams/example-store/STATE.md").write_text(
+            "# STATE\n\n## DONE\n- ST-04: Store pricing page [aliases: pricing page, store calc]\n",
+            encoding="utf-8",
+        )
+        (self.repo / "records/workstreams/example-podcast/STATE.md").write_text(
+            "# STATE\n\n## DONE\n- POD-07: Sponsor pricing page [aliases: pricing page, sponsor sheet]\n",
+            encoding="utf-8",
+        )
+
+    def test_reg039_structured_done_id_blocks_in_scope(self):
+        self._two_workstreams_sharing_wording()
+        rc, _, err = self._reply("s39-id", "Please finish ST-04 today.", scope="example-store")
+        self.assertEqual(rc, 2)
+        self.assertIn("DONE_ITEM_REASK", err)
+        self.assertIn("ST-04", err)
+        # ST-040 is a different item; it must not resolve to ST-04
+        rc, out, _ = self._reply("s39-id2", "Please finish ST-040 today. not checked yet", scope="example-store")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("DONE_ITEM", out)
+
+    def test_reg039_shared_wording_across_workstreams_is_advisory_not_blocking(self):
+        self._two_workstreams_sharing_wording()
+        # "pricing page" is an alias in both workstreams: ambiguous, so it must not block
+        rc, out, err = self._reply("s39-amb", "Please finish the pricing page draft. not checked yet",
+                                   scope="example-store")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("DONE_ITEM_REASK", err)
+        ctx = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(ctx["hookEventName"], "PreToolUse")
+        self.assertIn("RK_GUARD_ADVISORY[DONE_ITEM_POSSIBLE]", ctx["additionalContext"])
+        self.assertIn("POD-07", ctx["additionalContext"])
+
+    def test_reg039_foreign_workstream_item_ignored_when_bound(self):
+        self._two_workstreams_sharing_wording()
+        # "sponsor sheet" belongs to example-podcast only; a thread bound to example-store neither blocks nor warns
+        rc, out, err = self._reply("s39-foreign", "Please finish the sponsor sheet. not checked yet",
+                                   scope="example-store")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("DONE_ITEM", out + err)
+
+    def test_reg039_unique_alias_blocks_only_when_bound_and_unbound_is_advisory(self):
+        self._two_workstreams_sharing_wording()
+        rc, _, err = self._reply("s39-uniq", "Please finish the store calc today.", scope="example-store")
+        self.assertEqual(rc, 2)
+        self.assertIn("DONE_ITEM_REASK", err)
+        # Unbound (Coordinator) thread: one workstream's wording is advisory only
+        rc, out, err = self._reply("s39-unbound", "Please finish the store calc today. not checked yet")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("DONE_ITEM_POSSIBLE", json.loads(out)["hookSpecificOutput"]["additionalContext"])
+        # ...but its structured ID still blocks, because IDs carry the workstream prefix
+        rc, _, err = self._reply("s39-unbound-id", "Please finish ST-04 today.")
+        self.assertEqual(rc, 2)
+        self.assertIn("DONE_ITEM_REASK", err)
+
+    def test_reg039_item_without_structured_id_is_advisory(self):
+        (self.repo / "records/workstreams/example-store/STATE.md").write_text(
+            "# STATE\n\n## DONE\n- Checkout copy rewrite [aliases: checkout copy]\n", encoding="utf-8",
+        )
+        rc, out, err = self._reply("s39-noid", "Please finish the checkout copy. not checked yet",
+                                   scope="example-store")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("no structured item ID", json.loads(out)["hookSpecificOutput"]["additionalContext"])
+
+
+def _load_hook_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rk_guard_under_test", str(HOOK_SCRIPT))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=30)
+
+
+class TestStage6RecoveryAndState(unittest.TestCase):
+    """Codex Stage 6 (RK-030 to RK-038, RK-043) and hook optimizations 1-3: REG-031 to REG-036."""
+
+    OK_READ = {"type": "text", "file": {"filePath": "x", "content": "x"}}
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rk_guard_s6_"))
+        self.state_dir = self.tmp / "state"
+        self.repo = self.tmp / "repo"
+        ws = self.repo / "records" / "workstreams" / "example-store"
+        ws.mkdir(parents=True)
+        (ws / "STATE.md").write_text("# State\n- **Open Questions:** `0`\n", encoding="utf-8")
+        (ws / "REGRESSIONS.md").write_text("# Regressions\n", encoding="utf-8")
+        (self.repo / "records" / "REGRESSIONS.md").write_text("# Tier 1\n", encoding="utf-8")
+        self.env = {"RK_STATE_DIR": str(self.state_dir), "CLAUDE_CODE_REMOTE": "true"}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def ev(self, event, sid, **kw):
+        d = {"hook_event_name": event, "session_id": sid, "agent_id": kw.pop("agent", "main"), "cwd": str(self.repo)}
+        d.update(kw)
+        return d
+
+    def hook(self, payload, env=None):
+        return run_hook(payload, str(self.repo), {**self.env, **(env or {})})
+
+    def write_ok(self, sid, env=None, agent="main"):
+        return self.hook(self.ev("PreToolUse", sid, agent=agent, tool_name="Write",
+                                 tool_input={"file_path": str(self.repo / "a.txt")}), env)[0]
+
+    def read(self, sid, rel, resp, env=None, is_error=None):
+        e = self.ev("PostToolUse", sid, tool_name="Read", tool_input={"file_path": str(self.repo / rel)},
+                    tool_response=resp)
+        if is_error is not None:
+            e["is_error"] = is_error
+        return self.hook(e, env)
+
+    def state_files(self):
+        return sorted(self.state_dir.glob("rk_guard_state_*.json"))
+
+    # --- REG-031: recovery obligations (RK-031, RK-035) -------------------------------------------------------
+    def test_reg031_recovery_incomplete_until_every_obligation_is_met(self):
+        sid, env = "s6-recover", {"RK_WORKSTREAM_SCOPE": "example-store"}
+        self.hook(self.ev("PostToolUse", sid, tool_name="Skill", tool_input={"skill": "record-keeping"},
+                          tool_response={"ok": True}), env)
+        rc, out, _ = self.hook(self.ev("PreCompact", sid), env)
+        self.assertEqual(rc, 0)
+        self.assertIn("records/workstreams/example-store/STATE.md", out)
+        self.assertEqual(self.write_ok(sid, env), 2)
+        # announcement alone (an explicit recovery notice, REG-052)
+        self.assertEqual(self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__post_message",
+                                           tool_input={"text": "Compaction happened; reloading skills and "
+                                                               "re-reading records."}), env)[0], 0)
+        self.assertEqual(self.write_ok(sid, env), 2)
+        # + skill reload
+        self.hook(self.ev("PostToolUse", sid, tool_name="Skill", tool_input={"skill": "record-keeping"},
+                          tool_response={"ok": True}), env)
+        rc, _, err = self.hook(self.ev("PreToolUse", sid, tool_name="Write",
+                                       tool_input={"file_path": str(self.repo / "a.txt")}), env)
+        self.assertEqual(rc, 2)
+        self.assertIn("re-read records/workstreams/example-store/STATE.md", err)
+        # + one of the two scoped records
+        self.read(sid, "records/workstreams/example-store/STATE.md", self.OK_READ, env)
+        rc, _, err = self.hook(self.ev("PreToolUse", sid, tool_name="Write",
+                                       tool_input={"file_path": str(self.repo / "a.txt")}), env)
+        self.assertEqual(rc, 2)
+        self.assertIn("REGRESSIONS.md", err)
+        self.assertNotIn("reload skills", err)
+        # a decision card is also held back while recovery is incomplete
+        rc, _, err = self.hook(self.ev("PreToolUse", sid, tool_name="AskUserQuestion", tool_input={"q": "x"}), env)
+        self.assertEqual(rc, 2)
+        self.assertIn("COMPACTION_PREASK_LOCK", err)
+        # + the last one -> complete
+        self.read(sid, "records/workstreams/example-store/REGRESSIONS.md", self.OK_READ, env)
+        self.assertEqual(self.write_ok(sid, env), 0)
+
+    # --- REG-046 (Codex B5): owner messages wait for every recovery step, in any order ------------------------
+    NOTICE = "Context was compacted; reloading skills and re-reading records before I continue."
+    PLAIN = "The pricing page is drafted and ready for your review."
+    MENTIONED = "Context was compacted earlier. The pricing page is drafted and ready for your review."
+
+    def msg(self, sid, text, env):
+        return self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__post_message",
+                                 tool_input={"text": text}), env)
+
+    def recovery_step(self, sid, step, env):
+        if step == "announce":
+            rc, _, err = self.msg(sid, self.NOTICE, env)
+            self.assertEqual(rc, 0, f"the one-line notice was refused: {err}")
+        elif step == "reload":
+            self.hook(self.ev("PostToolUse", sid, tool_name="Skill", tool_input={"skill": "record-keeping"},
+                              tool_response={"ok": True}), env)
+        else:
+            for rel in ("STATE.md", "REGRESSIONS.md"):
+                self.read(sid, "records/workstreams/example-store/" + rel, self.OK_READ, env)
+
+    def compacted_session(self, sid, env):
+        self.hook(self.ev("PostToolUse", sid, tool_name="Skill", tool_input={"skill": "record-keeping"},
+                          tool_response={"ok": True}), env)
+        self.assertEqual(self.hook(self.ev("PreCompact", sid), env)[0], 0)
+
+    def test_reg046_owner_messages_wait_for_every_recovery_step_in_any_order(self):
+        env = {"RK_WORKSTREAM_SCOPE": "example-store"}
+        for order in itertools.permutations(("announce", "reload", "reread")):
+            sid = "s6-order-" + "-".join(order)
+            self.compacted_session(sid, env)
+            done = set()
+            for step in order + ("end",):
+                where = f"{' -> '.join(order)}, done {sorted(done)}"
+                records_ok = {"reload", "reread"} <= done
+                # writes wait for the skill reload and the records re-read (never for the notice)
+                self.assertEqual(self.write_ok(sid, env), 0 if records_ok else 2, where)
+                if step == "end":
+                    break
+                rc, _, err = self.msg(sid, self.PLAIN, env)
+                self.assertEqual(rc, 2, where)
+                self.assertIn("COMPACTION_MESSAGE_LOCK" if not records_ok else "COMPACTION_ANNOUNCE", err, where)
+                rc, _, err = self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__request_decision",
+                                               tool_input={"question": "Ship it?"}), env)
+                self.assertEqual(rc, 2, where)
+                self.assertIn("COMPACTION_PREASK_LOCK" if not records_ok else "COMPACTION_ANNOUNCE", err, where)
+                if not records_ok:
+                    # mentioning the compaction does not make a substantive message a notice
+                    rc, _, err = self.msg(sid, self.MENTIONED, env)
+                    self.assertEqual(rc, 2, where)
+                    self.assertIn("COMPACTION_MESSAGE_LOCK", err, where)
+                    for obligation in (("reload skills", "reload"), ("re-read", "reread")):
+                        if obligation[1] not in done:
+                            self.assertIn(obligation[0], err, where)
+                self.recovery_step(sid, step, env)
+                done.add(step)
+            rc, _, err = self.msg(sid, self.PLAIN, env)
+            self.assertEqual(rc, 0, f"{order}: {err}")
+            _, _, err = self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__request_decision",
+                                          tool_input={"question": "Ship it?"}), env)
+            self.assertNotIn("COMPACTION_", err, order)  # recovery is over; only the ordinary pre-ask gate is left
+
+    def test_reg046_only_a_dedicated_notice_passes_and_the_cli_checks_the_final_reply(self):
+        env = {"RK_WORKSTREAM_SCOPE": "example-store"}
+        sid = "s6-notice"
+        self.compacted_session(sid, env)
+        for text in ("Context was compacted;\nthe pricing page is ready.",
+                     "Context was compacted; is the pricing page approved?",
+                     "Context was compacted; 2 tasks are still open.",
+                     "Context was compacted. Reloading now.",
+                     "Context was compacted; " + "recovering " * 15 + "now.",
+                     "Compaction happened; recovering."):  # REG-052: not explicit about the reload or re-read
+            rc, _, err = self.msg(sid, text, env)
+            self.assertEqual(rc, 2, text)
+            self.assertIn("COMPACTION_MESSAGE_LOCK", err, text)
+        self.assertEqual(self.msg(sid, "Compaction happened; reloading skills and re-reading records.", env)[0], 0)
+        # Local CLI: the hook sees the final reply at Stop, not plain text before a tool call.
+        cli = dict(env, CLAUDE_CODE_REMOTE="")
+        sid = "s6-cli"
+        self.compacted_session(sid, cli)
+        stop = lambda text, active=False: self.hook(self.ev("Stop", sid, last_assistant_message=text,
+                                                            stop_hook_active=active), cli)
+        rc, _, err = stop(self.MENTIONED)
+        self.assertEqual(rc, 2)
+        self.assertIn("COMPACTION_MESSAGE_LOCK", err)
+        self.assertEqual(stop(self.MENTIONED, active=True)[0], 0)  # once per turn: the host's loop guard
+        self.recovery_step(sid, "reload", cli)
+        self.recovery_step(sid, "reread", cli)
+        self.assertEqual(self.write_ok(sid, cli), 0)  # writes never wait for a notice the hook cannot see
+        rc, _, err = self.hook(self.ev("PreToolUse", sid, tool_name="AskUserQuestion", tool_input={"q": "x"}), cli)
+        self.assertNotIn("COMPACTION_", err)
+        rc, _, err = stop(self.PLAIN)
+        self.assertEqual(rc, 2)
+        self.assertIn("COMPACTION_ANNOUNCE", err)
+        self.assertEqual(stop(self.MENTIONED)[0], 0)
+        self.assertEqual(stop(self.PLAIN)[0], 0)
+
+    # --- REG-052 (Codex final GO): the notice is a strict allowlist, not a keyword and a length ---------------
+    COUNTEREXAMPLES = ("Context was compacted and the rollout is finished.",
+                       "Context was compacted and I have finished editing the schedule.",
+                       "Compaction occurred and the release is approved for launch.",
+                       "I finished the compact version of the report.")
+
+    def test_reg052_only_an_explicit_standalone_recovery_notice_passes_while_recovery_is_open(self):
+        env = {"RK_WORKSTREAM_SCOPE": "example-store"}
+        sid = "s6-strict"
+        self.compacted_session(sid, env)
+        for text in self.COUNTEREXAMPLES + (
+                "Compaction happened; recovering.",
+                "Context was compacted; reloading skills and re-reading records, and the rollout is finished.",
+                "Context was compacted; reloading skills and re-reading records before approving the launch.",
+                "Context was compacted; re-reading records before continuing with the launch.",
+                "Context was compacted and the release is approved; reloading skills.",
+                "Context was compacted; reloading skills. The release is approved.",
+                "Context was compacted; reloading the release-is-approved-for-launch skill.",
+                "Reloading skills and re-reading records before continuing."):
+            rc, _, err = self.msg(sid, text, env)
+            self.assertEqual(rc, 2, text)
+            self.assertIn("COMPACTION_MESSAGE_LOCK", err, text)
+            self.assertIn("Context was compacted; reloading skills and re-reading records before continuing.", err)
+        for text in ("Context was compacted; reloading skills and re-reading records before continuing.",
+                     self.NOTICE,
+                     "The context was compacted, so I'm reloading the skills and re-reading the records before "
+                     "proceeding.",
+                     "Compaction occurred; reloading record-keeping skill now.",
+                     "Context was compacted; reloading the rk-guard:record-keeping skill.",  # a skill it reloads
+                     "Compaction happened; reloading skills and re-reading records.",
+                     "My context was summarized: I'll reload skills and re-read records/ before continuing.",
+                     "Context compacted - re-reading the records before continuing."):
+            rc, _, err = self.msg(sid, text, env)
+            self.assertEqual(rc, 0, f"{text}: {err}")
+        # After recovery the first owner message must still announce the compaction: a 'compact version' does not.
+        sid = "s6-strict-after"
+        self.compacted_session(sid, env)
+        self.recovery_step(sid, "reload", env)
+        self.recovery_step(sid, "reread", env)
+        rc, _, err = self.msg(sid, self.COUNTEREXAMPLES[3], env)
+        self.assertEqual(rc, 2)
+        self.assertIn("COMPACTION_ANNOUNCE", err)
+        self.assertEqual(self.msg(sid, "Context was compacted earlier. " + self.COUNTEREXAMPLES[3], env)[0], 0)
+
+    def test_reg031_failed_or_unknown_check_cannot_certify_recovery(self):
+        sid = "s6-unknown"
+        self.hook(self.ev("PreCompact", sid))
+        for resp, is_error in ((self.OK_READ, True), ({"error": "ENOENT"}, None), (None, None),
+                               ({"weird": 1}, None), ({"ok": False}, None), ("", None)):
+            self.read(sid, "records/REGRESSIONS.md", resp, is_error=is_error)
+            self.assertEqual(self.write_ok(sid), 2, f"{resp!r} / is_error={is_error} certified recovery")
+        st = json.loads(self.state_files()[0].read_text(encoding="utf-8"))
+        self.assertGreaterEqual(st["unverified_observations"], 3)
+        audit = (self.state_dir / "rk_guard_audit.jsonl").read_text(encoding="utf-8")
+        self.assertIn("UNVERIFIED_OBSERVATION", audit)
+        self.read(sid, "records/REGRESSIONS.md", self.OK_READ)
+        self.assertEqual(self.write_ok(sid), 0)
+
+    def test_reg031_subagent_compaction_does_not_affect_primary(self):
+        sid = "s6-sub"
+        self.hook(self.ev("PostToolUse", sid, tool_name="Skill", tool_input={"skill": "record-keeping"},
+                          tool_response={"ok": True}))
+        main_file = self.state_files()[0]
+        before = main_file.read_bytes()
+        self.assertEqual(self.hook(self.ev("PreCompact", sid, agent="sub-7"))[0], 0)
+        self.assertEqual(main_file.read_bytes(), before, "subagent compaction rewrote the primary agent's state")
+        self.assertEqual(self.write_ok(sid), 0)
+        self.assertEqual(self.write_ok(sid, agent="sub-7"), 2)
+        rc, _, _ = self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__post_message",
+                                     tool_input={"text": "Working on it."}))
+        self.assertEqual(rc, 0)
+
+    def test_reg031_startup_without_prior_state_imposes_no_lockout(self):
+        for source in ("startup", "resume", "clear"):
+            sid = "s6-start-" + source
+            rc, out, _ = self.hook(self.ev("SessionStart", sid, source=source))
+            self.assertEqual(rc, 0)
+            self.assertIn("rk-guard boot", out)
+            self.assertEqual(self.write_ok(sid), 0, source)
+        # a compact SessionStart with no PreCompact on record still imposes the obligations (defined state)
+        sid = "s6-start-compact"
+        rc, out, _ = self.hook(self.ev("SessionStart", sid, source="compact"))
+        self.assertIn("Compaction occurred", out)
+        self.assertEqual(self.write_ok(sid), 2)
+
+    # --- REG-032: transactional, private, typed state (RK-032, RK-033, RK-034) -------------------------------
+    def test_reg032_parallel_events_preserve_all_updates(self):
+        sid, n = "s6-parallel", 12
+        env = os.environ.copy()
+        for k in list(env):
+            if k.startswith("RK_"):
+                env.pop(k)
+        env.update(self.env)
+        procs = []
+        for i in range(n):
+            ev = self.ev("PostToolUse", sid, tool_name="Skill", tool_input={"skill": f"skill-{i}"},
+                         tool_response={"ok": True})
+            p = subprocess.Popen([sys.executable, str(HOOK_SCRIPT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, cwd=str(self.repo), env=env, text=True)
+            procs.append((p, json.dumps(ev)))
+        for p, data in procs:
+            p.stdin.write(data)
+            p.stdin.close()
+        for p, _ in procs:
+            p.wait(timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr.read())
+        st = json.loads(self.state_files()[0].read_text(encoding="utf-8"))
+        self.assertEqual(sorted(st["active_skills"]), sorted(f"skill-{i}" for i in range(n)))
+        self.assertEqual(st["generation"], n)
+        self.assertEqual(list(self.state_dir.glob("*.tmp")), [])
+
+    def test_reg032_interrupted_persistence_recovers_to_a_defined_state(self):
+        sid = "s6-interrupt"
+        self.hook(self.ev("PostToolUse", sid, tool_name="Skill", tool_input={"skill": "record-keeping"},
+                          tool_response={"ok": True}))
+        good = self.state_files()[0]
+        # 1. a write interrupted before the atomic replace leaves only a stray temporary file: old state wins
+        (good.parent / (good.name + ".abc123.tmp")).write_text('{"partial', encoding="utf-8")
+        self.assertEqual(self.write_ok(sid), 0)
+        self.assertIn("record-keeping", json.loads(good.read_text(encoding="utf-8"))["active_skills"])
+        # 2. a torn or corrupt state file is quarantined and the records obligation is re-imposed
+        good.write_text('{"compacted": tru', encoding="utf-8")
+        rc, _, err = self.hook(self.ev("PreToolUse", sid, tool_name="Write",
+                                       tool_input={"file_path": str(self.repo / "a.txt")}))
+        self.assertEqual(rc, 2)
+        self.assertIn("RK_GUARD_DIAG[STATE_CORRUPT]", err)
+        self.assertTrue(list(self.state_dir.glob("rk_guard_state_*.corrupt-*")))
+        json.loads(good.read_text(encoding="utf-8"))  # valid again
+        self.read(sid, "records/REGRESSIONS.md", self.OK_READ)
+        self.assertEqual(self.write_ok(sid), 0)
+
+    def test_reg032_state_is_private_regardless_of_umask(self):
+        if not hasattr(os, "getuid"):
+            self.skipTest("POSIX permissions")
+        ev = json.dumps(self.ev("PreCompact", "s6-perm"))
+        env = os.environ.copy()
+        env.update(self.env)
+        r = subprocess.run(["sh", "-c", 'umask 000; exec "$0" "$1"', sys.executable, str(HOOK_SCRIPT)], input=ev,
+                           capture_output=True, text=True, cwd=str(self.repo), env=env, timeout=15)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state_dir.stat().st_mode & 0o777, 0o700)
+        files = list(self.state_dir.iterdir())
+        self.assertTrue(any(f.name.endswith(".json") for f in files) and any(f.name.endswith(".lock") for f in files))
+        for f in files:
+            self.assertEqual(f.stat().st_mode & 0o777, 0o600, f.name)
+        # a shared, world-writable directory is never used directly
+        shared = self.tmp / "shared"
+        shared.mkdir()
+        os.chmod(shared, 0o1777)
+        rc, _, _ = run_hook(json.loads(ev), str(self.repo), {**self.env, "RK_STATE_DIR": str(shared)})
+        self.assertEqual(rc, 0)
+        private = shared / f"rk-guard-{os.getuid()}"
+        self.assertTrue(private.is_dir())
+        self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+        self.assertEqual([p.name for p in shared.iterdir()], [private.name])
+
+    def test_reg032_failures_are_typed_diagnostics(self):
+        blocker = self.tmp / "not-a-dir"
+        blocker.write_text("x", encoding="utf-8")
+        rc, _, err = run_hook(self.ev("PreToolUse", "s6-diag", tool_name="Write",
+                                      tool_input={"file_path": str(self.repo / "a.txt")}),
+                              str(self.repo), {**self.env, "RK_STATE_DIR": str(blocker / "sub")})
+        self.assertEqual(rc, 0)
+        self.assertIn("RK_GUARD_DIAG[STATE_UNAVAILABLE]", err)
+        # a held lock gives a bounded wait and a typed timeout, never a hang
+        if fcntl_available():
+            import fcntl
+            self.hook(self.ev("SessionStart", "s6-lock", source="startup"))
+            lock = next(self.state_dir.glob("rk_guard_state_*.lock"))
+            fd = os.open(str(lock), os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                t0 = time.monotonic()
+                rc, _, err = self.hook(self.ev("PreToolUse", "s6-lock", tool_name="Write",
+                                               tool_input={"file_path": str(self.repo / "a.txt")}),
+                                       {"RK_LOCK_TIMEOUT_S": "0.3"})
+                self.assertLess(time.monotonic() - t0, 5)
+                self.assertEqual(rc, 0)
+                self.assertIn("RK_GUARD_DIAG[STATE_LOCK_TIMEOUT]", err)
+            finally:
+                os.close(fd)
+        src = HOOK_SCRIPT.read_text(encoding="utf-8")
+        self.assertNotRegex(src, r"except Exception:\s*\n\s*pass")
+
+    # --- REG-033: one deadline inside the hook timeout (RK-043) ----------------------------------------------
+    def test_reg033_commit_checks_share_one_deadline_inside_the_hook_timeout(self):
+        mod = _load_hook_module()
+        hj = json.loads((HOOK_SCRIPT.parent / "hooks.json").read_text(encoding="utf-8"))
+        outer = hj["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
+        self.assertEqual(outer, mod.PRETOOL_TIMEOUT_S)
+        self.assertLessEqual(mod.COMMIT_CHECK_BUDGET_S + 3, outer, "no processing margin left inside the timeout")
+        self.assertNotRegex(HOOK_SCRIPT.read_text(encoding="utf-8"), r"timeout=(15|20)\b")
+        # a validator slower than the budget is reported as incomplete, quickly, never as passed
+        tools = self.repo / "records" / "tools"
+        tools.mkdir(parents=True)
+        (tools / "check_records.sh").write_text("#!/usr/bin/env bash\nsleep 6\nexit 0\n", encoding="utf-8")
+        _git(self.repo, "init", "-q")
+        t0 = time.monotonic()
+        rc, _, err = self.hook(self.ev("PreToolUse", "s6-deadline", tool_name="Bash",
+                                       tool_input={"command": "git commit -m x"}), {"RK_COMMIT_BUDGET_S": "1.5"})
+        self.assertEqual(rc, 2)
+        self.assertIn("RECORDS_CHECK_INCOMPLETE", err)
+        self.assertLess(time.monotonic() - t0, 5)
+
+    # --- REG-034: optimizations 1-3 ---------------------------------------------------------------------------
+    def test_reg034_matchers_skip_irrelevant_tools_and_unchanged_state_is_not_rewritten(self):
+        import re as _re
+        mod = _load_hook_module()
+        hj = json.loads((HOOK_SCRIPT.parent / "hooks.json").read_text(encoding="utf-8"))
+        for ev_name in ("PreToolUse", "PostToolUse"):
+            m = hj["hooks"][ev_name][0]["matcher"]
+            self.assertNotEqual(m, "*")
+            for tool in sorted(mod.HANDLED_TOOLS) + ["mcp__hearthbot__read_thread", "mcp__x__y"]:
+                self.assertTrue(_re.fullmatch(m, tool), f"{ev_name} matcher misses {tool}")
+            for tool in ("TodoWrite", "WebSearch", "WebFetch", "Task", "ToolSearch", "LS"):
+                self.assertFalse(_re.fullmatch(m, tool), f"{ev_name} matcher still runs Python for {tool}")
+                self.assertFalse(mod.is_relevant_tool(tool))
+        # the in-process backstop: an irrelevant tool loads and writes nothing
+        self.assertEqual(self.hook(self.ev("PostToolUse", "s6-opt", tool_name="TodoWrite", tool_input={},
+                                           tool_response={"ok": True}))[0], 0)
+        self.assertEqual(self.state_files(), [])
+        # a relevant event that changes nothing does not rewrite the state file
+        self.hook(self.ev("PostToolUse", "s6-opt", tool_name="Skill", tool_input={"skill": "record-keeping"},
+                          tool_response={"ok": True}))
+        f = self.state_files()[0]
+        st1 = f.stat()
+        time.sleep(0.05)
+        for _ in range(3):
+            self.hook(self.ev("PostToolUse", "s6-opt", tool_name="Read",
+                              tool_input={"file_path": str(self.repo / "README.md")}, tool_response=self.OK_READ))
+            self.hook(self.ev("PreToolUse", "s6-opt", tool_name="Grep", tool_input={"pattern": "x"}))
+        st2 = f.stat()
+        self.assertEqual((st1.st_ino, st1.st_mtime_ns), (st2.st_ino, st2.st_mtime_ns))
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["generation"], 1)
+
+    def test_reg034_git_revision_read_without_a_subprocess(self):
+        _git(self.repo, "init", "-q")
+        _git(self.repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty",
+             "-m", "one")
+        want = _git(self.repo, "rev-parse", "HEAD").stdout.strip()[:12]
+        mod = _load_hook_module()
+        real_run = subprocess.run
+
+        def check(path):
+            def no_subprocess(*a, **k):
+                raise AssertionError("subprocess used on the hot path")
+            mod.subprocess.run = no_subprocess
+            try:
+                return mod.get_git_head(path)
+            finally:
+                mod.subprocess.run = real_run
+
+        self.assertEqual(check(str(self.repo)), want)
+        self.assertEqual(check(str(self.repo / "records" / "workstreams")), want)
+        _git(self.repo, "pack-refs", "--all", "--prune")  # loose ref gone: read packed-refs
+        self.assertFalse((self.repo / ".git" / "refs" / "heads" / "main").exists() and
+                         (self.repo / ".git" / "refs" / "heads" / "master").exists())
+        self.assertEqual(check(str(self.repo)), want)
+        self.assertIsNone(mod.get_git_head(str(self.tmp / "state")))
+
+    # --- REG-035/036: citations, receipts and soft-gate exceptions (RK-036, RK-038, RK-039) ---------------
+    def test_reg036_source_citation_bound_to_the_revision_and_workstream_read(self):
+        _git(self.repo, "init", "-q")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "one")
+        head = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        sid, env = "s6-cite", {"RK_WORKSTREAM_SCOPE": "example-store"}
+        self.read(sid, "records/workstreams/example-store/STATE.md", self.OK_READ, env)
+        bad = self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__post_message",
+                                tool_input={"text": "SOURCE: records@main:deadbee\nCurrent status: 1 item open."}),
+                        env)
+        self.assertEqual(bad[0], 2)
+        self.assertIn("SOURCE_REVISION_MISMATCH", bad[2])
+        good = self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__post_message",
+                                 tool_input={"text": f"SOURCE: records@main:{head[:9]}\nCurrent status: 1 item open."}),
+                         env)
+        self.assertEqual(good[0], 0, good[2])
+        # a fresh check of ANOTHER workstream does not count in a bound thread
+        sid2 = "s6-cite-ws"
+        self.hook(self.ev("PostToolUse", sid2, tool_name="Bash",
+                          tool_input={"command": "cat records/workstreams/example-podcast/STATE.md"},
+                          tool_response={"stdout": "x", "stderr": "", "interrupted": False}))
+        rc, _, err = self.hook(self.ev("PreToolUse", sid2, tool_name="mcp__hearthbot__post_message",
+                                       tool_input={"text": f"SOURCE: records@main:{head[:9]}\nCurrent status: open."}),
+                               env)
+        self.assertEqual(rc, 2)
+        self.assertIn("UNCHECKED_STATUS_OR_QUESTION", err)
+
+    def test_reg035_reconciled_claims_need_a_structured_receipt(self):
+        sid = "s6-receipt"
+        for text in ("All answers reconciled, see cmsg_01ABC", "Reconciled via route_answer.py",
+                     "Reconciled: ANSWER_ACCEPTED(ST-Q1)"):
+            rc, _, err = self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__post_message",
+                                           tool_input={"text": text}))
+            self.assertEqual(rc, 2, text)
+            self.assertIn("RECEIPT_REQUIRED", err)
+        for text in ("Reconciled: ANSWER_ACCEPTED(ST-Q1,v2,example-store,20,cmsg_01ABC)",
+                     "Reconciled.\nRECEIPT example-store/ST-Q1 v1 RECONCILED cmsg_01ABC"):
+            self.assertEqual(self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__post_message",
+                                               tool_input={"text": text}))[0], 0, text)
+
+    # --- REG-047 / REG-048 (Codex polish): whole push targets; negated wording is not a claim ---------------
+    def test_reg047_push_to_main_matches_the_whole_branch_or_refspec(self):
+        def bash(cmd):
+            return self.hook(self.ev("PreToolUse", "s6-push", tool_name="Bash", tool_input={"command": cmd}))
+        for cmd in ("git push origin main", "git push -u origin main", "git push origin HEAD:main",
+                    "git push origin feature:refs/heads/main", "git push origin +master", "git push origin :main",
+                    "git -C /tmp/repo push origin main", "git -c push.default=simple push origin 'main'"):
+            rc, _, err = bash(cmd)
+            self.assertEqual(rc, 2, cmd)
+            self.assertIn("ONE_WAY_DOOR_PUSH", err, cmd)
+        for cmd in ("git push origin docs/main-notes", "git push -u origin feature/master-plan",
+                    "git push origin main-notes", "git push origin main:docs/main-notes",
+                    "git -C /tmp/repo push origin claude/rk-1.0.3-wave3"):
+            rc, _, err = bash(cmd)
+            self.assertEqual(rc, 0, f"{cmd}: {err}")
+
+    def test_reg048_negated_reconciled_wording_is_not_a_claim(self):
+        def post(text):
+            return self.hook(self.ev("PreToolUse", "s6-negated", tool_name="mcp__hearthbot__post_message",
+                                     tool_input={"text": text}))
+        for text in ("The answers are not reconciled. I have no receipt yet.", "Nothing is reconciled yet.",
+                     "No answers accepted so far.",
+                     "ST-Q2 has not been reconciled, and I won't say it is without a receipt."):
+            rc, _, err = post(text)
+            self.assertEqual(rc, 0, f"{text}: {err}")
+        for text in ("The answers are reconciled.", "ST-Q1 is not answered yet, but ST-Q2 is reconciled.",
+                     "ST-Q2 is reconciled; ST-Q3 is not reconciled."):
+            rc, _, err = post(text)
+            self.assertEqual(rc, 2, text)
+            self.assertIn("RECEIPT_REQUIRED", err, text)
+
+    def test_reg053_negation_binds_to_the_reconciled_wording_itself(self):
+        # Codex final GO: an earlier, unrelated "no" in the clause does not negate the claim.
+        def post(text):
+            return self.hook(self.ev("PreToolUse", "s6-bound", tool_name="mcp__hearthbot__post_message",
+                                     tool_input={"text": text}))
+        for text in ("The answers are not reconciled. I have no receipt yet.", "The answers aren't reconciled.",
+                     "ST-Q2 hasn't yet been reconciled.", "The answers are not fully reconciled.",
+                     "None of the answers are reconciled.", "No answers accepted so far.",
+                     "Not all 3 workstreams synced: the answers are not-reconciled."):
+            rc, _, err = post(text)
+            self.assertEqual(rc, 0, f"{text}: {err}")
+        for text in ("There is no doubt that the answers are reconciled.",
+                     "No doubt the answers are reconciled.",
+                     "I have no receipt yet, and the answers are reconciled.",
+                     "No, the answers are reconciled.",
+                     "Nothing is pending: the answers are reconciled.",
+                     "Without a delay, all answers are reconciled.",
+                     "There's no question the answers are reconciled."):
+            rc, _, err = post(text)
+            self.assertEqual(rc, 2, text)
+            self.assertIn("RECEIPT_REQUIRED", err, text)
+
+    def test_reg036_soft_gate_exceptions_are_per_incident_and_stay_unresolved(self):
+        sid = "s6-hatch"
+
+        def post(text):
+            return self.hook(self.ev("PreToolUse", sid, tool_name="mcp__hearthbot__post_message",
+                                     tool_input={"text": text}))
+
+        a, b = "Current status: 2 tasks are still open.", "Current status: the launch is still pending."
+        self.assertEqual(post(a)[0], 2)
+        self.assertEqual(post(a)[0], 2)
+        self.assertEqual(post(b)[0], 2, "a different incident must not inherit the first one's block count")
+        rc, _, err = post(a)
+        self.assertEqual(rc, 0)
+        self.assertIn("UNRESOLVED", err)
+        self.assertEqual(post(b)[0], 2)
+        st = json.loads(self.state_files()[0].read_text(encoding="utf-8"))
+        self.assertEqual([x["status"] for x in st["unresolved_exceptions"]], ["UNRESOLVED"])
+        self.assertEqual(st["unresolved_exceptions"][0]["code"], "UNCHECKED_STATUS_OR_QUESTION")
+        audit = (self.state_dir / "rk_guard_audit.jsonl").read_text(encoding="utf-8")
+        self.assertIn('"status": "UNRESOLVED"', audit)
+        # hard gates never use the hatch
+        for _ in range(4):
+            self.assertEqual(post("All 3 workstreams updated and reconciled.")[0], 2)
+
+
+def fcntl_available():
+    try:
+        import fcntl  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+class TestReg016NegativeAnswerRule(unittest.TestCase):
+    """REG-016: the negative-answer rule is skill guidance, so check it ships in the plugin's skill file.
+    Parity with the chat edition's copy is a repository-level test (tests/test_repository.py), so this suite
+    passes from the standalone rk-guard ZIP with no sibling folders (Codex RK-066)."""
+
+    def test_reg016_negative_answer_rule_in_plugin_skill(self):
+        plugin_skill = HOOK_SCRIPT.parent.parent / "skills" / "record-keeping" / "SKILL.md"
+        self.assertTrue(plugin_skill.is_file(), f"missing {plugin_skill}")
+        text = plugin_skill.read_text(encoding="utf-8")
+        self.assertIn("near-match", text)
+        self.assertIn("date window", text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+

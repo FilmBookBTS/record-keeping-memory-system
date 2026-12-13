@@ -1,0 +1,39 @@
+name: Records & Regression CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-records:
+    runs-on: ubuntu-latest
+    steps:
+      # Pinned to a full commit SHA (actions/checkout v4). fetch-depth: 0 fetches every branch and tag with full
+      # history, which the V-016 and ID-clash checks need and which avoids the T10b shallow-clone blind spot.
+      # The token is not left in .git/config.
+      - name: Checkout full git history, all branches
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate the exact candidate tree (rk_validate.py via check_records.sh)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            bash records/tools/check_records.sh --snapshot tree:HEAD --compare-base "origin/$BASE_REF"
+          else
+            bash records/tools/check_records.sh --snapshot tree:HEAD
+          fi
+
+      - name: Run blocking privacy_check.py
+        run: python3 -I records/tools/privacy_check.py
+
+      - name: Run starter tools regression suite
+        run: python3 -I records/tools/tests/test_starter_tools.py

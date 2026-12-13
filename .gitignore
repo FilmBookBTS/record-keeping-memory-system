@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+# Private by design: never commit these (methodology §5.10, §5.14)
+OWNER_MESSAGES.jsonl
+evidence/owner-messages/
+checkpoints/CHECKPOINT_*

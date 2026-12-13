@@ -1,0 +1,1877 @@
+#!/usr/bin/env python3
+"""Automated regression suite for the record-keeping starter tools (rk-guard 1.0.3).
+
+Every check runs against a controlled clock (RK_NOW), so results do not change with the calendar (RK-069).
+The REG-NNN identifiers below are entries in the kit's canonical register, plugins/rk-guard/REGRESSIONS.md.
+
+Stage 1 - reproducible starter (REG-022): fresh starter passes on 2026-12-12, 12-14, 12-15 and a year later;
+  initialized records fail on their real deadlines; no orphaned references; no invented owner decisions.
+Stage 2 - one canonical validator (REG-030): identical findings and certificate for worktree / index / tree
+  snapshots of the same content; staged content that differs from the working tree cannot borrow its result;
+  version in every result; legacy repositories reported; thin wrappers; shared SHA256SUMS inventory.
+Stage 3 - evidence identity (REG-017): the 14 acceptance cases of the Codex audit, Section 5.1, Stage 3.
+Stage 4 - pre-ask (REG-018): the 6 acceptance cases of Section 5.1 Stage 4, plus phrases and aliases,
+  INDEX_MAX_AGE_MIN migration, per-source counts and a portable wrapper.
+Stage 5 - schemas (REG-019, REG-021, REG-023 to REG-029): shared decision-ID parser, quotes, prefixed
+  supersession, routing rows and receipts, [A10] vs [A1], strict dates, Tier 2 helper schema, regression test
+  references, registry completeness, STATE.md size and counts, cross-branch ID clashes, privacy allowlist.
+Stage 7 - receipt lifecycle (REG-037); Stage 8 - owner-message index (REG-038).
+Sign-off fixes: REG-042 (coverage, provenance, per-thread freshness), REG-043 (receipts need a captured owner
+  answer), REG-044 (removed evidence), REG-049 (question ids compare by number).
+Kept from 1.0.2: D-185 rules 1, 2 and 4, T10b, T18, V-016, scheduled-task line, Family B, privacy, diff helper.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+TOOLS_DIR = REPO_ROOT / "records" / "tools"
+NOW = "2026-12-12T15:00Z"
+TIER2_HEADER = "| ID | Date | Rule (Never Repeat) | Verification Check |"
+
+
+def run(cmd, cwd, env_extra=None, now=NOW):
+    env = os.environ.copy()
+    for k in ("RK_NOW", "RK_COMPARE_BASE", "CHECK_BRANCHES", "LEGACY_QUOTES_WARN"):
+        env.pop(k, None)
+    if now:
+        env["RK_NOW"] = now
+    if env_extra:
+        env.update(env_extra)
+    return subprocess.run([str(c) for c in cmd], cwd=str(cwd), capture_output=True, text=True, env=env, timeout=60)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rk_starter_test_"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def ok(self, r):
+        self.assertEqual(r.returncode, 0, r.args if not r.stdout and not r.stderr else r.stdout + r.stderr)
+        return r
+
+    def make_repo_copy(self, name="repo"):
+        dst = self.tmp / name
+        shutil.copytree(REPO_ROOT, dst, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        self.ok(run(["git", "init", "-q", "-b", "main"], dst))
+        self.ok(run(["git", "config", "user.email", "test@example.invalid"], dst))
+        self.ok(run(["git", "config", "user.name", "Test"], dst))
+        self.ok(run(["bash", "records/tools/refresh_sums.sh"], dst))
+        self.ok(run(["git", "add", "."], dst))
+        self.ok(run(["git", "commit", "-q", "-m", "init"], dst))
+        return dst
+
+    def check(self, repo, *extra, now=NOW, branches="0", env=None):
+        e = {"CHECK_BRANCHES": branches}
+        e.update(env or {})
+        return run(["bash", "records/tools/check_records.sh", *extra], repo, e, now=now)
+
+    def sums(self, repo):
+        self.ok(run(["bash", "records/tools/refresh_sums.sh"], repo))
+
+    def commit(self, repo, msg="change"):
+        self.sums(repo)
+        self.ok(run(["git", "add", "-A"], repo))
+        self.ok(run(["git", "commit", "-q", "-m", msg], repo))
+
+    def append(self, path: Path, text: str):
+        path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+    def findings(self, r):
+        return [ln for ln in r.stdout.splitlines() if re.match(r"^(ERROR|WARN |UNKNOWN|MIGRATE|INFO ) ", ln)]
+
+
+# ------------------------------------------------------------------------------------------- Stage 1 (REG-022)
+
+class TestStage1ReproducibleStarter(Base):
+    def test_fresh_starter_passes_on_any_date(self):
+        repo = self.make_repo_copy()
+        for now in ("2026-12-12", "2026-12-14", "2026-12-15", "2027-12-15T23:59Z"):
+            r = self.check(repo, now=now)
+            self.assertEqual(r.returncode, 0, f"{now}: {r.stdout}")
+            self.assertIn("UNINITIALIZED", r.stdout)
+            self.assertNotIn("ERROR", r.stdout)
+        r = self.check(repo, now=None)  # the real clock, whatever today is
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.ok(run([sys.executable, "-I", "records/tools/privacy_check.py"], repo))
+
+    def test_initialized_records_fail_on_their_real_deadlines(self):
+        repo = self.make_repo_copy()
+        self.ok(run([sys.executable, "-I", "records/tools/rk_validate.py", "init"], repo, now="2026-12-12T10:00Z"))
+        cfg = json.loads((repo / "records" / "rk-config.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["initialized_utc"], "2026-12-12T10:00Z")
+        r = self.check(repo, now="2026-12-14T10:00Z")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("SCHEDULE_MISSING", r.stdout)
+        r = self.check(repo, now="2026-12-16T11:00Z")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("ERROR SCHEDULE_MISSING", r.stdout)
+        self.assertIn("ERROR CHECK_LOG_NONE", r.stdout)
+        # Owner asked, a scheduled task exists and a complete run is logged: passes until NEXT + 1 day.
+        tdc = repo / "records" / "ops" / "THREE_DAY_CHECK.md"
+        tdc.write_text(tdc.read_text(encoding="utf-8").replace("Scheduled task: NONE (not yet asked)",
+                                                               "Scheduled task: trig_example_0001"), encoding="utf-8")
+        self.append(repo / "records" / "ops" / "CHECK_LOG.md", (
+            "\n```text\nCHECK 2026-12-15 09:00 UTC | run #1 | prev: none\nSOURCE: records@main:abc1234\n"
+            "OPEN: RK-01, RK-02 | PENDING DECISIONS: none\nRESULT: COMPLETE\nNEXT: 2026-12-18\n```\n"))
+        self.sums(repo)
+        self.assertEqual(self.check(repo, now="2026-12-19T12:00Z").returncode, 0)
+        r = self.check(repo, now="2026-12-20T12:00Z")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("CHECK_LOG_OVERDUE", r.stdout)
+        # Asking the owner restarts a 3-day window; an old ask fails.
+        tdc.write_text(tdc.read_text(encoding="utf-8").replace("Scheduled task: trig_example_0001",
+                                                               "Scheduled task: NONE (asked 2026-12-14)"), encoding="utf-8")
+        self.sums(repo)
+        self.assertIn("ERROR SCHEDULE_MISSING", self.check(repo, now="2026-12-18").stdout)
+        # Running init again changes nothing.
+        r = self.ok(run([sys.executable, "-I", "records/tools/rk_validate.py", "init"], repo, now="2027-01-01"))
+        self.assertIn("already initialized", r.stdout)
+
+    def test_check_log_runs_are_validated(self):
+        repo = self.make_repo_copy()
+        log = repo / "records" / "ops" / "CHECK_LOG.md"
+        base = log.read_text(encoding="utf-8")
+        cases = {
+            "increase by one": ("CHECK 2026-12-10 09:00 UTC | run #1 | prev: none\nSOURCE: s\nRESULT: COMPLETE\nNEXT: 2026-12-13\n"
+                            "CHECK 2026-12-11 09:00 UTC | run #3 | prev: 2026-12-10\nSOURCE: s\nRESULT: COMPLETE\nNEXT: 2026-12-14\n"),
+            "RESULT": "CHECK 2026-12-10 09:00 UTC | run #1 | prev: none\nSOURCE: s\nNEXT: 2026-12-13\n",
+            "NEXT": "CHECK 2026-12-10 09:00 UTC | run #1 | prev: none\nSOURCE: s\nRESULT: COMPLETE\nNEXT: 2026-02-30\n",
+            "in the future": "CHECK 2027-01-10 09:00 UTC | run #1 | prev: none\nSOURCE: s\nRESULT: COMPLETE\nNEXT: 2027-01-13\n",
+        }
+        for word, block in cases.items():
+            log.write_text(base + "\n" + block, encoding="utf-8")
+            self.sums(repo)
+            r = self.check(repo)
+            self.assertEqual(r.returncode, 1, f"{word}: {r.stdout}")
+            self.assertIn(word, r.stdout)
+
+    def test_no_orphaned_example_references(self):
+        repo = self.make_repo_copy()
+        ledger = repo / "records" / "WORK_LEDGER.csv"
+        self.append(ledger, "RK-03,0,Read the install guide,Open,Owner,docs/INSTALL.md and records/INSTALL.md,\n")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ORPHAN_REFERENCE", r.stdout)
+        self.assertIn("records/INSTALL.md", r.stdout)
+        repo2 = self.make_repo_copy("repo2")
+        self.append(repo2 / "records" / "ops" / "CHECK_LOG.md", (
+            "\n```text\nCHECK 2026-12-10 20:00 UTC | run #1 | prev: none\nSOURCE: records@main:bootstrap\n"
+            "OPEN: RK-01, RK-02, RK-03 | PENDING DECISIONS: Q-01\nRESULT: COMPLETE\nNEXT: 2026-12-13\n```\n"))
+        self.sums(repo2)
+        r = self.check(repo2)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("OPEN names RK-03", r.stdout)
+        self.assertIn("PENDING DECISIONS names Q-01", r.stdout)
+
+    def test_no_invented_owner_decisions_or_records(self):
+        for p in [REPO_ROOT / "records" / "DECISION_LOG.md"] + sorted(
+                (REPO_ROOT / "records" / "workstreams").glob("*/DECISION_LOG.md")):
+            rows = [ln for ln in p.read_text(encoding="utf-8").splitlines()
+                    if re.match(r"^\|\s*`?([A-Z][A-Z0-9]*-[A-Z]?\d+)", ln)]
+            self.assertEqual(rows, [], f"{p} ships an owner decision nobody made")
+        text = "\n".join(p.read_text(encoding="utf-8") for p in (REPO_ROOT / "records").rglob("*.md"))
+        self.assertNotIn("Owner approved", text)
+        self.assertNotRegex((REPO_ROOT / "records" / "ops" / "CHECK_LOG.md").read_text(encoding="utf-8"),
+                            r"(?m)^CHECK ")
+        cfg = json.loads((REPO_ROOT / "records" / "rk-config.json").read_text(encoding="utf-8"))
+        self.assertIsNone(cfg["initialized_utc"])
+
+
+# ------------------------------------------------------------------------------------------- Stage 2 (REG-030)
+
+class TestStage2CanonicalValidator(Base):
+    def test_equivalent_snapshots_give_identical_findings(self):
+        repo = self.make_repo_copy()
+        self.append(repo / "records" / "WORK_LEDGER.csv", "RK-03,1,Watch the store launch,Open LIVE,Owner,,2026-12-01\n")
+        self.commit(repo)
+        outs = {}
+        for snap in ("worktree", "index", "tree:HEAD"):
+            r = self.check(repo, "--snapshot", snap, "--json")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            j = json.loads(r.stdout)
+            self.assertEqual(j["snapshot"], snap)
+            outs[snap] = (j["findings"], j["certificate"])
+        self.assertTrue(any(f["code"] == "D185_RULE4_STALE" for f in outs["worktree"][0]))
+        self.assertEqual(outs["worktree"], outs["index"])
+        self.assertEqual(outs["worktree"], outs["tree:HEAD"])
+
+    def test_staged_content_cannot_borrow_the_working_tree_result(self):
+        repo = self.make_repo_copy()
+        ledger = repo / "records" / "WORK_LEDGER.csv"
+        good = ledger.read_text(encoding="utf-8")
+        ledger.write_text(good + "RK-03,1,Launch,Done partial,Owner,x,2026-12-10\n", encoding="utf-8")
+        self.sums(repo)
+        self.ok(run(["git", "add", "-A"], repo))
+        ledger.write_text(good, encoding="utf-8")
+        self.sums(repo)
+        wt = self.check(repo, "--json")
+        ix = self.check(repo, "--snapshot", "index", "--json")
+        self.assertEqual(wt.returncode, 0, wt.stdout)
+        self.assertEqual(ix.returncode, 1, ix.stdout)
+        self.assertNotEqual(json.loads(wt.stdout)["certificate"], json.loads(ix.stdout)["certificate"])
+
+    def test_validator_version_in_every_result(self):
+        repo = self.make_repo_copy()
+        for r in (self.check(repo), self.check(repo, "--json")):
+            self.assertIn("1.0.3", r.stdout)
+        self.append(repo / "records" / "WORK_LEDGER.csv", "RK-03,1,x,Opened,Owner,,\n")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stdout.startswith("rk_validate 1.0.3 | schema 1 | snapshot worktree | certificate sha256:"))
+        self.assertEqual(json.loads(self.check(repo, "--json").stdout)["validator_version"], "1.0.3")
+
+    def test_legacy_and_version_mismatch_reported(self):
+        repo = self.make_repo_copy()
+        cfg = repo / "records" / "rk-config.json"
+        cfg.write_text('{"schema_version": 1, "min_validator_version": "9.9.9", "initialized_utc": null}\n',
+                       encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("VALIDATOR_TOO_OLD", r.stdout)
+        cfg.write_text('{"schema_version": 2, "min_validator_version": "1.0.3", "initialized_utc": null}\n',
+                       encoding="utf-8")
+        self.sums(repo)
+        self.assertIn("SCHEMA_TOO_NEW", self.check(repo).stdout)
+        cfg.unlink()
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("MIGRATE LEGACY_REPOSITORY", r.stdout)
+        self.assertIn("schema 0", r.stdout)
+
+    def test_legacy_repository_is_advisory_and_exits_zero(self):
+        # A 1.0.2-shaped repository: no rk-config.json, legacy tables, plus problems that 1.0.3 blocks on.
+        repo = self.make_repo_copy()
+        (repo / "records" / "rk-config.json").unlink()
+        self.append(repo / "records" / "WORK_LEDGER.csv",
+                    "RK-09,1,Ship it,Done,Claude,records/README.md (see the plan section),2026-02-30\n")
+        st = repo / "records" / "workstreams" / "example-store" / "STATE.md"
+        st.write_text(st.read_text(encoding="utf-8") + "x" * 5000 + "\n", encoding="utf-8")
+        self.sums(repo)
+        for now in (NOW, "2027-12-15T15:00Z"):
+            r = self.check(repo, now=now)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertNotIn("\nERROR", "\n" + r.stdout)
+            self.assertIn("MIGRATE LEGACY_REPOSITORY", r.stdout)
+            self.assertIn("WARN  STATE_TOO_LARGE", r.stdout)
+            self.assertIn("[legacy repository: advisory until migrated]", r.stdout)
+            self.assertIn("MIGRATE LEGACY_ADVISORY", r.stdout)
+            self.assertTrue(r.stdout.rstrip().endswith("PASS"))
+        # Checks that 1.0.2 already blocked on still block: integrity and secrets.
+        (repo / "records" / "notes.md").write_text("api_key = 'abcd1234efgh5678ijkl'\n", encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ERROR SECRET", r.stdout)
+        (repo / "records" / "notes.md").unlink()
+        self.sums(repo)
+        (repo / "records" / "README.md").write_text("tampered\n", encoding="utf-8")
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ERROR SUMS_MISMATCH", r.stdout)
+
+    def test_wrappers_are_thin_and_sums_share_one_inventory(self):
+        repo = self.make_repo_copy()
+        direct = run([sys.executable, "-I", "records/tools/rk_validate.py", "check"], repo, {"CHECK_BRANCHES": "0"})
+        self.assertEqual(direct.stdout, self.check(repo).stdout)
+        for w in ("check_records.sh", "refresh_sums.sh", "build_index.sh", "mark_superseded.sh"):
+            body = (TOOLS_DIR / w).read_text(encoding="utf-8")
+            self.assertIn("rk_validate.py", body)
+            self.assertLess(len(body.splitlines()), 20, w)
+            for gnu in ("sha256sum", "comm ", "date -d", "stat -c", "readlink -f"):
+                self.assertNotIn(gnu, body, w)
+        spaced = repo / "records" / "evidence" / "notes with spaces.md"
+        spaced.write_text("note\n", encoding="utf-8")
+        self.sums(repo)
+        self.assertEqual(self.check(repo).returncode, 0)
+        spaced.write_text("note changed\n", encoding="utf-8")
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("notes with spaces.md", r.stdout)
+        (repo / "records" / "evidence" / "new.md").write_text("x\n", encoding="utf-8")
+        self.assertIn("not listed: evidence/new.md", self.check(repo).stdout)
+
+    def test_build_index_batched_and_keeps_unscanned_stores(self):
+        repo = self.make_repo_copy()
+        (repo / "docs").mkdir()
+        (repo / "docs" / "plan.md").write_text("plan\n", encoding="utf-8")
+        self.ok(run(["git", "add", "-A"], repo))
+        self.ok(run(["git", "commit", "-q", "-m", "docs"], repo))
+        idx = repo / "records" / "ARTIFACT_INDEX.tsv"
+        self.append(idx, "laptop\t-\told.pdf\t" + "a" * 64 + "\t10\t2026-12-01T00:00Z\n")
+        self.ok(run(["bash", "records/tools/build_index.sh"], repo))
+        rows = idx.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(any("\tdocs/plan.md\t" in r for r in rows), rows)
+        self.assertTrue(any(r.startswith("laptop\t") for r in rows), "unscanned store dropped")
+        self.assertFalse(any("\trecords/" in r for r in rows))
+
+
+# ------------------------------------------------------------------------------------------- Stage 3 (REG-017)
+
+class TestStage3EvidenceIdentity(Base):
+    """Codex audit Section 5.1, Stage 3: the 14 acceptance cases."""
+
+    PLAN = ("# Store plan\n\n## Pricing\n\nStarter package: 49.\n\n## Launch\n\nLaunch in spring.\n\n"
+            "<!-- rk:section faq -->\nFAQ v1\n<!-- rk:end faq -->\n")
+
+    def review(self, repo, ledger, ref, note="", result="confirmed", now=NOW, expect=0):
+        cmd = [sys.executable, "-I", "records/tools/rk_validate.py", "review", "--ledger", ledger, "--ref", ref,
+               "--result", result]
+        if note:
+            cmd += ["--note", note]
+        r = run(cmd, repo, now=now)
+        self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
+        return r
+
+    def fixture(self, name="repo"):
+        repo = self.make_repo_copy(name)
+        ws = repo / "records" / "workstreams" / "example-store"
+        (ws / "evidence").mkdir()
+        (ws / "evidence" / "plan.md").write_text(self.PLAN, encoding="utf-8")
+        (ws / "evidence" / "copy.md").write_text("Hero copy v1\n", encoding="utf-8")
+        self.append(ws / "WORK_LEDGER.csv",
+                    "ST-02,1,Set starter pricing,Open,Claude,,\nST-03,1,Publish hero copy,Done,Claude,"
+                    "records/workstreams/example-store/evidence/copy.md,2026-12-11\n")
+        ev = "records/workstreams/example-store/evidence/"
+        self.review(repo, "ST-01", ev + "plan.md")
+        self.review(repo, "ST-01", ev + "copy.md")
+        self.review(repo, "ST-02", ev + "plan.md#pricing")
+        self.review(repo, "ST-03", ev + "copy.md")
+        self.commit(repo, "evidence")
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        return repo, ws
+
+    def test_01_evidence_changed_row_unreviewed_fails(self):
+        repo, ws = self.fixture()
+        self.append(ws / "evidence" / "plan.md", "New section added.\n")
+        self.sums(repo)  # a checksum refresh is not a review
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ERROR STALE_EVIDENCE: ST-01: records/workstreams/example-store/evidence/plan.md changed", r.stdout)
+
+    def test_02_editing_a_different_row_does_not_resolve_it(self):
+        repo, ws = self.fixture()
+        self.append(ws / "evidence" / "copy.md", "Hero copy v2\n")
+        self.review(repo, "ST-03", "records/workstreams/example-store/evidence/copy.md", note="v2 approved")
+        led = ws / "WORK_LEDGER.csv"
+        led.write_text(led.read_text(encoding="utf-8").replace("Set starter pricing,Open", "Set starter pricing,Blocked"),
+                       encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("STALE_EVIDENCE: ST-01: records/workstreams/example-store/evidence/copy.md", r.stdout)
+        self.assertNotIn("STALE_EVIDENCE: ST-03", r.stdout)
+
+    def test_03_changed_and_explicitly_reviewed_passes(self):
+        repo, ws = self.fixture()
+        self.append(ws / "evidence" / "plan.md", "More.\n")
+        self.review(repo, "ST-01", "records/workstreams/example-store/evidence/plan.md", expect=3)  # needs a note
+        self.review(repo, "ST-01", "records/workstreams/example-store/evidence/plan.md",
+                    note="Read the new section; seeding still pending")
+        self.sums(repo)
+        self.assertEqual(self.check(repo).returncode, 0)
+
+    def test_04_open_status_kept_after_legitimate_review_passes(self):
+        repo, ws = self.fixture()
+        self.append(ws / "evidence" / "plan.md", "More.\n")
+        self.review(repo, "ST-01", "records/workstreams/example-store/evidence/plan.md", result="changed",
+                    note="Plan grew; the seeding task is still open")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("ST-01,0,Seed example-store workstream from owner handoff packet,Open",
+                      (ws / "WORK_LEDGER.csv").read_text(encoding="utf-8"))
+
+    def test_05_two_changes_within_one_day_detected(self):
+        repo, ws = self.fixture()
+        ref = "records/workstreams/example-store/evidence/plan.md"
+        self.append(ws / "evidence" / "plan.md", "Morning edit.\n")
+        self.review(repo, "ST-01", ref, note="morning edit read", now="2026-12-12T09:00Z")
+        self.append(ws / "evidence" / "plan.md", "Afternoon edit.\n")
+        self.sums(repo)
+        r = self.check(repo, now="2026-12-12T16:00Z")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("STALE_EVIDENCE: ST-01", r.stdout)
+
+    def test_06_multi_file_evidence_one_changed_detected(self):
+        repo, ws = self.fixture()
+        self.append(ws / "evidence" / "copy.md", "tweak\n")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertIn("STALE_EVIDENCE: ST-01: records/workstreams/example-store/evidence/copy.md", r.stdout)
+        self.assertNotIn("STALE_EVIDENCE: ST-01: records/workstreams/example-store/evidence/plan.md", r.stdout)
+
+    def test_07_identical_content_after_rebase_passes(self):
+        repo, ws = self.fixture()
+        self.ok(run(["git", "checkout", "-q", "-b", "feature"], repo))
+        (repo / "notes.txt").write_text("feature work\n", encoding="utf-8")
+        self.ok(run(["git", "add", "-A"], repo))
+        self.ok(run(["git", "commit", "-q", "-m", "feature"], repo))
+        self.ok(run(["git", "checkout", "-q", "main"], repo))
+        (repo / "other.txt").write_text("main work\n", encoding="utf-8")
+        self.ok(run(["git", "add", "-A"], repo))
+        self.ok(run(["git", "commit", "-q", "-m", "main"], repo))
+        self.ok(run(["git", "checkout", "-q", "feature"], repo))
+        self.ok(run(["git", "rebase", "-q", "main"], repo))
+        r = self.check(repo, "--snapshot", "tree:HEAD")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_08_fresh_clone_and_09_shallow_clone_pass(self):
+        repo, ws = self.fixture()
+        for name, extra in (("fresh", []), ("shallow", ["--depth", "1"])):
+            dst = self.tmp / name
+            self.ok(run(["git", "clone", "-q", *extra, f"file://{repo}", str(dst)], self.tmp))
+            r = self.check(dst)
+            self.assertEqual(r.returncode, 0, f"{name}: {r.stdout}")
+            self.assertNotIn("STALE_EVIDENCE", r.stdout)
+            if name == "shallow":
+                self.assertIn("shallow clone (T10b)", r.stdout)
+
+    def test_10_required_evidence_deleted_fails(self):
+        repo, ws = self.fixture()
+        (ws / "evidence" / "copy.md").unlink()
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("EVIDENCE_MISSING: ST-03", r.stdout)
+
+    def test_11_renamed_without_reference_update_fails(self):
+        repo, ws = self.fixture()
+        self.ok(run(["git", "mv", "records/workstreams/example-store/evidence/plan.md",
+                     "records/workstreams/example-store/evidence/plan-v2.md"], repo))
+        self.sums(repo)
+        r = self.check(repo, "--snapshot", "worktree")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("EVIDENCE_MISSING: ST-01: required evidence records/workstreams/example-store/evidence/plan.md", r.stdout)
+        self.assertIn("deleted or renamed", r.stdout)
+
+    def test_12_unrelated_section_change_passes_related_fails(self):
+        repo, ws = self.fixture()
+        plan = ws / "evidence" / "plan.md"
+        led = ws / "EVIDENCE.csv"
+        # Only ST-02 is scoped to #pricing; drop ST-01's whole-file reference to isolate the section rule.
+        led.write_text("\n".join(ln for ln in led.read_text(encoding="utf-8").splitlines()
+                                 if not ln.startswith("ST-01,example-store,records/workstreams/example-store/evidence/plan.md,"))
+                       + "\n", encoding="utf-8")
+        plan.write_text(plan.read_text(encoding="utf-8").replace("Launch in spring.", "Launch in summer."), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        plan.write_text(plan.read_text(encoding="utf-8").replace("Starter package: 49.", "Starter package: 59."),
+                        encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("STALE_EVIDENCE: ST-02: records/workstreams/example-store/evidence/plan.md#pricing", r.stdout)
+        # Marker-delimited sections work too, and a missing section is an error.
+        self.review(repo, "ST-02", "records/workstreams/example-store/evidence/plan.md#pricing", note="59 approved")
+        self.review(repo, "ST-02", "records/workstreams/example-store/evidence/plan.md#faq")
+        self.sums(repo)
+        self.assertEqual(self.check(repo).returncode, 0)
+        plan.write_text(plan.read_text(encoding="utf-8").replace("<!-- rk:section faq -->", ""), encoding="utf-8")
+        self.sums(repo)
+        self.assertIn("section 'faq' not found", self.check(repo).stdout)
+
+    def test_13_external_evidence_is_explicit_unknown(self):
+        repo, ws = self.fixture()
+        self.review(repo, "ST-01", "https://shop.example.invalid/launch", result="unavailable", note="site offline")
+        r = run([sys.executable, "-I", "records/tools/rk_validate.py", "review", "--ledger", "ST-02",
+                 "--ref", "https://shop.example.invalid/pricing", "--kind", "external"], repo)
+        self.ok(r)
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("UNKNOWN EXTERNAL_EVIDENCE", r.stdout)
+        self.assertEqual(r.stdout.count("UNKNOWN EXTERNAL_EVIDENCE"), 2)
+
+    def test_14_uninitialized_legacy_record_is_a_migration_finding(self):
+        repo = self.make_repo_copy()
+        self.append(repo / "records" / "WORK_LEDGER.csv",
+                    "RK-03,1,Draft launch plan,Open,Claude,records/README.md (see the plan section),\n")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("MIGRATE LEGACY_PROSE_EVIDENCE", r.stdout)
+        self.assertIn("RK-03", r.stdout)
+
+    def test_review_record_required_against_base_and_no_self_reference(self):
+        repo, ws = self.fixture()
+        evf = ws / "EVIDENCE.csv"
+        rows = list(csv.reader(io.StringIO(evf.read_text(encoding="utf-8"))))
+        self.append(ws / "evidence" / "copy.md", "v2\n")
+        import hashlib
+        new = "sha256:" + hashlib.sha256((ws / "evidence" / "copy.md").read_bytes()).hexdigest()
+        for r in rows[1:]:
+            if r[2].endswith("copy.md"):
+                r[4] = new  # digest swapped in with no new verified_utc and no note: an automatic refresh
+        buf = io.StringIO()
+        csv.writer(buf, lineterminator="\n").writerows(rows)
+        evf.write_text(buf.getvalue(), encoding="utf-8")
+        self.sums(repo)
+        self.assertEqual(self.check(repo).returncode, 0)  # without a base there is nothing to compare
+        r = self.check(repo, "--compare-base", "HEAD")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("REVIEW_RECORD_MISSING", r.stdout)
+        self.review(repo, "ST-01", "records/SHA256SUMS", expect=0)
+        self.sums(repo)
+        self.assertIn("EVIDENCE_SELF_REFERENCE", self.check(repo).stdout)
+
+    def test_done_row_with_pending_evidence_fails(self):
+        repo, ws = self.fixture()
+        r = run([sys.executable, "-I", "records/tools/rk_validate.py", "review", "--ledger", "ST-03", "--ref",
+                 "https://example.invalid/proof", "--kind", "external", "--result", "pending"], repo)
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("EVIDENCE_PENDING", r.stdout)
+
+    def test_reg044_removed_evidence_needs_a_retirement_or_replacement_record(self):
+        """REG-044 (Codex B3): under --compare-base, an evidence association that disappears from an active
+        ledger item fails unless it is kept as 'retired' with a note or a replacing row names it."""
+        repo, ws = self.fixture()
+        ev = "records/workstreams/example-store/evidence/"
+        evf, led = ws / "EVIDENCE.csv", ws / "WORK_LEDGER.csv"
+        # The hero copy changes (ST-01 and the Done ST-03 cite it). Instead of a review, both rows are deleted;
+        # ST-02 is dropped together with its evidence row.
+        self.append(ws / "evidence" / "copy.md", "Hero copy v2\n")
+        led.write_text(led.read_text(encoding="utf-8").replace("ST-02,1,Set starter pricing,Open,",
+                                                                 "ST-02,1,Set starter pricing,Dropped,"),
+                       encoding="utf-8")
+        evf.write_text("".join(ln for ln in evf.read_text(encoding="utf-8").splitlines(keepends=True)
+                               if not (ln.startswith(("ST-01,", "ST-03,")) and "/evidence/copy.md," in ln)
+                               and not ln.startswith("ST-02,")), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)  # the candidate alone looks clean
+        r = self.check(repo, "--compare-base", "HEAD")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("EVIDENCE_REMOVED: ST-03: evidence " + ev + "copy.md", r.stdout)
+        self.assertIn("EVIDENCE_REMOVED: ST-01: evidence " + ev + "copy.md", r.stdout)
+        self.assertNotIn("EVIDENCE_REMOVED: ST-02", r.stdout)  # a dropped item's evidence may go
+        # A retirement needs a note; a retired row is history, so its changed digest is not checked again.
+        self.review(repo, "ST-03", ev + "copy.md", result="retired", expect=3)
+        self.review(repo, "ST-03", ev + "copy.md", result="retired", note="hero copy retired with the launch")
+        # A new row alone does not account for the removed one: it must say what it replaces.
+        (ws / "evidence" / "copy-v2.md").write_text("Hero copy v2\n", encoding="utf-8")
+        self.review(repo, "ST-01", ev + "copy-v2.md", note="new hero copy")
+        self.sums(repo)
+        r = self.check(repo, "--compare-base", "HEAD")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertNotIn("EVIDENCE_REMOVED: ST-03", r.stdout)
+        self.assertNotIn("STALE_EVIDENCE: ST-03", r.stdout)
+        self.assertIn("EVIDENCE_REMOVED: ST-01: evidence " + ev + "copy.md", r.stdout)
+        self.review(repo, "ST-01", ev + "copy-v2.md", note="replaces " + ev + "copy.md (new hero copy)")
+        self.sums(repo)
+        r = self.check(repo, "--compare-base", "HEAD")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("EVIDENCE_REMOVED", r.stdout)
+        # Once the retirement itself is in the base, the retired row may leave.
+        self.commit(repo, "retire and replace")
+        evf.write_text("".join(ln for ln in evf.read_text(encoding="utf-8").splitlines(keepends=True)
+                               if ",retired," not in ln), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo, "--compare-base", "HEAD")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
+# ------------------------------------------------------------------------------------------- Stage 5 schemas
+
+class TestStage5Schemas(Base):
+    def add_decision(self, repo, ws, row):
+        p = repo / "records" / "workstreams" / ws / "DECISION_LOG.md" if ws else repo / "records" / "DECISION_LOG.md"
+        t = p.read_text(encoding="utf-8")
+        hdr = "| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) | Source |\n|---|---|---|---|---|\n"
+        p.write_text(t.replace(hdr, hdr + row + "\n", 1), encoding="utf-8")
+
+    def test_prefixed_decisions_duplicates_and_quotes(self):
+        repo = self.make_repo_copy()
+        self.add_decision(repo, "example-store", '| ST-D01 | 2026-12-11 14:00 | quote | "Use the blue theme." | msg-1 |')
+        self.sums(repo)
+        self.assertEqual(self.check(repo).returncode, 0)
+        self.add_decision(repo, "example-store", '| ST-D1 | 2026-12-11 15:00 | quote | "Use red." | msg-2 |')
+        self.add_decision(repo, "example-store", "| ST-D02 | 2026-12-11 16:00 | quote | Paraphrased choice | msg-3 |")
+        self.add_decision(repo, "example-store", '| POD-D01 | 2026-12-11 16:00 | quote | "x" | msg-4 |')
+        self.add_decision(repo, None, "| D-99 | 2026-12-10 12:00 | quote | Paraphrased decision with zero verbatim words | chat |")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertRegex(r.stdout, r"duplicate D ids: ST-D0?1 \(same id as line")
+        self.assertIn("ST-D02: missing verbatim owner quote", r.stdout)
+        self.assertIn("D-99: missing verbatim owner quote", r.stdout)
+        self.assertIn("POD-D01 must use this workstream's prefix", r.stdout)
+
+    def test_prefixed_supersession(self):
+        repo = self.make_repo_copy()
+        self.add_decision(repo, "example-store", '| ST-D01 | 2026-12-11 14:00 | card-option | "Option B" | card-7 |')
+        draft = self.tmp / "draft.md"
+        draft.write_text("# Draft\n\nOpen point: theme colour.\n", encoding="utf-8")
+        r = self.ok(run(["bash", "records/tools/mark_superseded.sh", str(draft), "ST-D01", "theme chosen",
+                         "--date", "2026-12-12"], repo))
+        self.assertIn("marked", r.stdout)
+        self.assertIn("SUPERSEDED 2026-12-12 by ST-D01: theme chosen. Read records/workstreams/example-store/"
+                      "DECISION_LOG.md", draft.read_text(encoding="utf-8"))
+        self.assertIn("already marked", self.ok(run(["bash", "records/tools/mark_superseded.sh", str(draft),
+                                                     "ST-D01", "theme chosen"], repo)).stdout)
+        self.assertEqual(run(["bash", "records/tools/mark_superseded.sh", str(draft), "ST-D09", "x"], repo).returncode, 3)
+        self.assertEqual(run(["bash", "records/tools/mark_superseded.sh", str(draft), "ZZ-D01", "x"], repo).returncode, 3)
+        self.assertEqual(run(["bash", "records/tools/mark_superseded.sh", str(draft), "nonsense", "x"], repo).returncode, 2)
+
+    def test_question_routing_rows(self):
+        repo = self.make_repo_copy()
+        qr = repo / "records" / "workstreams" / "example-store" / "QUESTION_ROUTING.csv"
+        state = repo / "records" / "workstreams" / "example-store" / "STATE.md"
+        self.append(qr, 'ST-Q1,1,Which theme?,Accepted,"Blue",thread-msg-9,2026-12-11\n'
+                        "ST-Q2,1,Launch date?,Open,,,2026-12-11\n")
+        state.write_text(state.read_text(encoding="utf-8").replace("`0`", "`1`"), encoding="utf-8")
+        self.sums(repo)
+        self.assertEqual(self.check(repo).returncode, 0, self.check(repo).stdout)
+        bad = qr.read_text(encoding="utf-8") + ("ST-Q2,2,Launch date (again)?,Open,,,2026-12-12\n"
+                                                 'ST-Q3,1,Price?,Answered,"49",,2026-12-11\n'
+                                                 "ST-Q4,1,Font?,Pending,,,2026-12-11\n")
+        qr.write_text(bad, encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ROUTING_DUPLICATE_ACTIVE", r.stdout)
+        self.assertIn("ST-Q3 v1: Answered needs a ReceiptRef", r.stdout)
+        self.assertIn("ROUTING_STATUS", r.stdout)
+        self.assertIn("STATE_COUNT", r.stdout)
+
+    def test_reg049_question_ids_compare_by_number(self):
+        """REG-049 (Codex polish): ST-Q1 and ST-Q01 are one question, so two active rows are duplicates."""
+        repo = self.make_repo_copy()
+        qr = repo / "records" / "workstreams" / "example-store" / "QUESTION_ROUTING.csv"
+        state = repo / "records" / "workstreams" / "example-store" / "STATE.md"
+        state.write_text(state.read_text(encoding="utf-8").replace("`0`", "`2`"), encoding="utf-8")
+        header = qr.read_text(encoding="utf-8")
+        for rows, codes in (("ST-Q1,1,Launch date?,Open,,,2026-12-11\n"
+                             "ST-Q01,2,Launch date (again)?,Open,,,2026-12-12\n", ("ROUTING_DUPLICATE_ACTIVE",)),
+                            ("ST-Q1,1,Launch date?,Open,,,2026-12-11\n"
+                             "ST-Q01,1,Launch date?,Open,,,2026-12-11\n",
+                             ("ROUTING_DUPLICATE_ACTIVE", "ROUTING_DUPLICATE:"))):
+            qr.write_text(header + rows, encoding="utf-8")
+            self.sums(repo)
+            r = self.check(repo)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            for code in codes:
+                self.assertIn(code, r.stdout, rows)
+            self.assertIn("ST-Q01", r.stdout)
+        # ST-Q1 and ST-Q10 are different questions
+        qr.write_text(header + "ST-Q1,1,Launch date?,Open,,,2026-12-11\nST-Q10,1,Price?,Open,,,2026-12-11\n",
+                      encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_routing_transitions_against_base(self):
+        repo = self.make_repo_copy()
+        qr = repo / "records" / "workstreams" / "example-store" / "QUESTION_ROUTING.csv"
+        self.append(qr, 'ST-Q1,1,Which theme?,Accepted,"Blue",thread-msg-9,2026-12-11\n')
+        self.commit(repo)
+        qr.write_text(qr.read_text(encoding="utf-8").replace('Accepted,"Blue"', 'Open,"Blue"'), encoding="utf-8")
+        state = repo / "records" / "workstreams" / "example-store" / "STATE.md"
+        state.write_text(state.read_text(encoding="utf-8").replace("`0`", "`1`"), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo, "--compare-base", "HEAD")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("goes backwards", r.stdout)
+
+    def test_acceptance_tokens_status_enum_and_strict_dates(self):
+        repo = self.make_repo_copy()
+        led = repo / "records" / "WORK_LEDGER.csv"
+        self.append(led, '"RK-03",1,"[A1] Update copy","Done",Claude,"Verified [A10]",2026-12-10\n'
+                         "RK-04,1,Ship,Opened,Claude,,\n"
+                         "RK-05,1,Check,Open,Claude,,2026-02-30\n"
+                         "RK-06,1,Watch,Open due:2026-02-30T10:00Z,Claude,,\n"
+                         "RK-07,1,Future,Open,Claude,,2027-01-01\n")
+        self.add_decision(repo, None, '| D-01 | 2026-13-01 10:00 | quote | "Yes" | msg |')
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("RK-03: Done missing evidence for acceptance part(s): A1", r.stdout)
+        self.assertIn("RK-04: status 'Opened' must be exactly one of", r.stdout)
+        self.assertIn("RK-05 verified_utc: '2026-02-30' is not a valid calendar date", r.stdout)
+        self.assertIn("RK-06: malformed due timestamp '2026-02-30T10:00Z'", r.stdout)
+        self.assertIn("RK-07 verified_utc: '2027-01-01' is in the future", r.stdout)
+        self.assertIn("D-01 date: '2026-13-01 10:00' is not a valid", r.stdout)
+
+    def test_regression_helper_writes_the_shipped_tier2_schema(self):
+        repo = self.make_repo_copy()
+        log = repo / "records" / "workstreams" / "example-store" / "REGRESSIONS.md"
+        draft, final = self.tmp / "draft.txt", self.tmp / "final.txt"
+        draft.write_text("Get a free store consultation today!\n", encoding="utf-8")
+        final.write_text("Book an included store consultation with your starter package.\n", encoding="utf-8")
+        r = self.ok(run([sys.executable, "-I", "records/tools/diff_to_regression.py", "--draft", draft, "--final",
+                         final, "--log", log, "--rule", "Never call starter-package consultations 'free'",
+                         "--check", "Search draft for 'free' before publishing"], repo))
+        self.assertIn("ST-REG-002", r.stdout)
+        rows = [ln for ln in log.read_text(encoding="utf-8").splitlines() if ln.startswith("| ST-REG-")]
+        cells = [c.strip() for c in rows[-1].strip().split("|")[1:-1]]
+        self.assertEqual(cells, ["ST-REG-002", "2026-12-12", "Never call starter-package consultations 'free'",
+                                 "Search draft for 'free' before publishing"])
+        self.sums(repo)
+        self.assertEqual(self.check(repo).returncode, 0, self.check(repo).stdout)
+        # A file that is not a Tier 2 ledger is refused, untouched.
+        other = self.tmp / "OTHER.md"
+        other.write_text("| Date | What | Rule | Check |\n|---|---|---|---|\n", encoding="utf-8")
+        self.assertEqual(run([sys.executable, "-I", "records/tools/diff_to_regression.py", "--draft", draft,
+                              "--final", final, "--log", other, "--rule", "r", "--check", "c", "--prefix", "ST"],
+                             repo).returncode, 3)
+
+    def test_every_automated_regression_reference_resolves(self):
+        repo = self.make_repo_copy()
+        reg = repo / "records" / "REGRESSIONS.md"
+        self.append(reg, "| REG-001 | 2026-12-11 | Bundled row | Split rows | `CI-BLOCKS` | "
+                         "`test_starter_tools.py::test_d185_rule1_multi_finding_blocked` |\n")
+        self.sums(repo)
+        self.assertEqual(self.check(repo).returncode, 0, self.check(repo).stdout)
+        self.append(reg, "| REG-002 | 2026-12-11 | X | Y | `CI-BLOCKS` | `test_starter_tools.py::test_does_not_exist` |\n"
+                         "| REG-003 | 2026-12-11 | X | Y | `HOOK-BLOCKS` | manual |\n"
+                         "| REG-004 | 2026-12-11 | X | Y | `HOOK-BLOCKS` | `rk-guard:REG-006` |\n")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("REG-002: test test_starter_tools.py::test_does_not_exist does not exist", r.stdout)
+        self.assertIn("REG-003: enforcement", r.stdout)
+        self.assertNotIn("REG-004", r.stdout)
+
+    def test_registry_completeness(self):
+        repo = self.make_repo_copy()
+        ws = repo / "records" / "workstreams"
+        (ws / "example-store" / "STATE.md").unlink()
+        shutil.copytree(ws / "example-podcast", ws / "rogue")
+        reg = repo / "records" / "REGISTRY.md"
+        reg.write_text(reg.read_text(encoding="utf-8").replace("| `example-podcast` | `POD` |", "| `example-podcast` | `ST` |"),
+                       encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("workstream example-store: missing STATE.md", r.stdout)
+        self.assertIn("records/workstreams/rogue/ is not registered", r.stdout)
+        self.assertIn("prefix ST already used by example-store", r.stdout)
+
+    def test_state_md_byte_limit(self):
+        repo = self.make_repo_copy()
+        st = repo / "records" / "workstreams" / "example-store" / "STATE.md"
+        base = st.read_text(encoding="utf-8")
+
+        def grow_to(n_bytes):
+            pad = n_bytes - len(base.encode("utf-8")) - len("- note \n".encode("utf-8"))
+            text = base + "- note " + "é" * (pad // 2) + "x" * (pad % 2) + "\n"
+            st.write_text(text, encoding="utf-8")
+            self.assertEqual(len(text.encode("utf-8")), n_bytes)
+            self.sums(repo)
+            return self.check(repo)
+
+        r = grow_to(2048)                    # at the budget: silent
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("STATE_OVER_BUDGET", r.stdout)
+        for n in (2049, 4096):               # over 2,048 UTF-8 bytes: WARN only (Codex RK-026)
+            r = grow_to(n)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn(f"WARN  STATE_OVER_BUDGET: records/workstreams/example-store/STATE.md is {n} UTF-8 bytes",
+                          r.stdout)
+            self.assertNotIn("STATE_TOO_LARGE", r.stdout)
+        r = grow_to(4097)                    # over 4,096: hard ERROR
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ERROR STATE_TOO_LARGE: records/workstreams/example-store/STATE.md is 4097 UTF-8 bytes",
+                      r.stdout)
+
+    def test_state_md_count_contradiction_is_error_even_when_small(self):
+        repo = self.make_repo_copy()
+        st = repo / "records" / "workstreams" / "example-store" / "STATE.md"
+        t = st.read_text(encoding="utf-8")
+        self.assertRegex(t, r"Open Questions:\*{0,2}\s*`?0`?")
+        st.write_text(re.sub(r"(Open Questions:\*{0,2}\s*`?)0", r"\g<1>3", t, count=1), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ERROR STATE_COUNT: records/workstreams/example-store/STATE.md says 3 open questions", r.stdout)
+
+    def test_r17_cross_branch_id_clash_in_workstream_log(self):
+        bare = self.tmp / "origin.git"
+        self.ok(run(["git", "init", "-q", "--bare", str(bare)], self.tmp))
+        repo = self.make_repo_copy()
+        self.ok(run(["git", "remote", "add", "origin", str(bare)], repo))
+        self.ok(run(["git", "push", "-q", "-u", "origin", "main"], repo))
+        self.ok(run(["git", "checkout", "-q", "-b", "claude/a"], repo))
+        self.add_decision(repo, "example-store", '| ST-D01 | 2026-12-11 14:00 | quote | "Blue." | msg-1 |')
+        self.commit(repo)
+        self.ok(run(["git", "push", "-q", "-u", "origin", "claude/a"], repo))
+        self.ok(run(["git", "checkout", "-q", "main"], repo))
+        self.ok(run(["git", "checkout", "-q", "-b", "claude/b"], repo))
+        self.add_decision(repo, "example-store", '| ST-D01 | 2026-12-11 15:00 | quote | "Red." | msg-2 |')
+        self.commit(repo)
+        self.ok(run(["git", "fetch", "-q", "origin"], repo))
+        r = self.check(repo, branches="1")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("ID clash: ST-D01", r.stdout)
+
+    def test_privacy_positive_allowlist(self):
+        repo = self.make_repo_copy()
+        for name, data in (("records/evidence/shot.png", b"\x89PNG\r\n\x1a\n"), ("records/evidence/brief.docx", b"PK"),
+                           ("records/evidence/blob.md", b"text\x00binary"), ("records/evidence/latin.txt", b"caf\xe9")):
+            p = repo / name
+            p.write_bytes(data)
+            r = run([sys.executable, "-I", "records/tools/privacy_check.py"], repo)
+            self.assertEqual(r.returncode, 1, name)
+            self.assertIn("UNAPPROVED_CONTENT", r.stderr)
+            p.unlink()
+        (repo / "records" / "evidence" / "ok.md").write_text("reviewed text\n", encoding="utf-8")
+        self.ok(run([sys.executable, "-I", "records/tools/privacy_check.py"], repo))
+
+
+# ------------------------------------------------------------------------------------------- kept from 1.0.2
+
+class TestKeptChecks(Base):
+    def test_d185_rule1_multi_finding_blocked(self):
+        repo = self.make_repo_copy()
+        self.append(repo / "records" / "WORK_LEDGER.csv", "AUD-03,1,Fix PR-9 and PR-6 together,Open,Claude,audit,2026-12-10\n")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("D-185 rule 1", r.stdout)
+
+    def test_d185_rule2_parts_and_partial_done(self):
+        repo = self.make_repo_copy()
+        self.append(repo / "records" / "WORK_LEDGER.csv",
+                    'RK-12,1,"[A1] Update hero copy and [A2] Fix pricing calc",Done partial,Claude,"Verified [A1] only",2026-12-10\n'
+                    'RK-13,1,"[A1] Update hero copy and [A2] Fix pricing calc",Done,Claude,"Verified [A1] only",2026-12-10\n')
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("RK-12: Done status contains partial wording", r.stdout)  # an error now (RK-023)
+        self.assertIn("RK-13: Done missing evidence for acceptance part(s): A2", r.stdout)
+
+    def test_t10b_due_overdue_by_controlled_clock(self):
+        repo = self.make_repo_copy()
+        self.append(repo / "records" / "WORK_LEDGER.csv", "AUD-07,1,48-hour live check,Open due:2026-12-20T12:00Z,Claude,,2026-12-11\n")
+        self.sums(repo)
+        self.assertEqual(self.check(repo, now="2026-12-20T11:59Z").returncode, 0)
+        r = self.check(repo, now="2026-12-20T12:01Z")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is overdue", r.stdout)
+
+    def test_t18_truncation_detected_and_replaced(self):
+        idx = self.tmp / "OWNER_MESSAGES.jsonl"
+        cut_page, full_page = self.tmp / "page_cut.json", self.tmp / "page_full.json"
+        msg = {"id": "cmsg_example_002", "created_at": "2026-12-10T10:00:00Z", "author": "user"}
+        page = {"thread_id": "t_1", "project_id": "myproj", "cursor": None, "next_cursor": None, "has_more": False}
+        cut_page.write_text(json.dumps({**page, "messages": [dict(
+            msg, body="Approve option A [... +8921 bytes truncated — re-fetch with full_bodies=true]")]}), encoding="utf-8")
+        tool = TOOLS_DIR / "owner_message_index.py"
+        r1 = run([sys.executable, "-I", tool, "--index", idx, "--project", "myproj", cut_page], self.tmp)
+        self.assertEqual(r1.returncode, 3, r1.stdout + r1.stderr)
+        self.assertTrue(json.loads(idx.read_text(encoding="utf-8").strip())["truncated"])
+        r_bad = run([sys.executable, "-I", tool, "--index", idx, "--project", "other-proj", cut_page], self.tmp)
+        self.assertEqual(r_bad.returncode, 2)
+        full_page.write_text(json.dumps({**page, "messages": [dict(
+            msg, body="Approve option A in full with all details intact.")]}), encoding="utf-8")
+        r2 = run([sys.executable, "-I", tool, "--index", idx, "--project", "myproj", full_page], self.tmp)
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        row2 = json.loads(idx.read_text(encoding="utf-8").strip())
+        self.assertFalse(row2["truncated"])
+        self.assertIn("prev_sha256", row2)
+        self.assertIn("all details intact", row2["body"])
+
+    def test_v016_multi_branch_check_freshness(self):
+        bare = self.tmp / "origin.git"
+        self.ok(run(["git", "init", "-q", "--bare", str(bare)], self.tmp))
+        repo = self.make_repo_copy()
+        self.ok(run([sys.executable, "-I", "records/tools/rk_validate.py", "init"], repo, now="2026-12-01T09:00Z"))
+        tdc = repo / "records" / "ops" / "THREE_DAY_CHECK.md"
+        tdc.write_text(tdc.read_text(encoding="utf-8").replace("Scheduled task: NONE (not yet asked)",
+                                                               "Scheduled task: trig_example_0001"), encoding="utf-8")
+        self.ok(run(["git", "remote", "add", "origin", str(bare)], repo))
+        clog = repo / "records" / "ops" / "CHECK_LOG.md"
+        base = clog.read_text(encoding="utf-8")
+        run1 = ("CHECK 2026-12-02 12:00 UTC | run #1 | prev: none\nSOURCE: records@main:a\nOPEN: RK-01\n"
+                "RESULT: COMPLETE\nNEXT: 2026-12-05\n")
+        clog.write_text(base + "\n" + run1, encoding="utf-8")
+        self.commit(repo, "stale main")
+        self.ok(run(["git", "push", "-q", "-u", "origin", "main"], repo))
+        self.ok(run(["git", "checkout", "-q", "-b", "claude/check-run"], repo))
+        clog.write_text(base + "\n" + run1 + "CHECK 2026-12-10 12:00 UTC | run #2 | prev: 2026-12-02\n"
+                        "SOURCE: records@main:b\nRESULT: COMPLETE\nNEXT: 2026-12-13\n", encoding="utf-8")
+        self.commit(repo, "fresh check branch")
+        self.ok(run(["git", "push", "-q", "-u", "origin", "claude/check-run"], repo))
+        self.ok(run(["git", "checkout", "-q", "main"], repo))
+        self.ok(run(["git", "fetch", "-q", "origin"], repo))
+        r_ok = self.check(repo, branches="1", now="2026-12-12T12:00Z")
+        self.assertEqual(r_ok.returncode, 0, r_ok.stdout)
+        self.assertIn("waiting for merge", r_ok.stdout)
+        self.assertEqual(self.check(repo, branches="0", now="2026-12-12T12:00Z").returncode, 1)
+        # An INCOMPLETE run on a branch is not accepted as fresh.
+        self.ok(run(["git", "checkout", "-q", "claude/check-run"], repo))
+        clog.write_text(clog.read_text(encoding="utf-8").replace("RESULT: COMPLETE\nNEXT: 2026-12-13",
+                                                                 "RESULT: INCOMPLETE\nNEXT: 2026-12-13"), encoding="utf-8")
+        self.commit(repo, "incomplete")
+        self.ok(run(["git", "push", "-q", "origin", "claude/check-run"], repo))
+        self.ok(run(["git", "checkout", "-q", "main"], repo))
+        self.ok(run(["git", "fetch", "-q", "origin"], repo))
+        self.assertEqual(self.check(repo, branches="1", now="2026-12-12T12:00Z").returncode, 1)
+
+    def test_scheduled_task_line_enforced(self):
+        repo = self.make_repo_copy()
+        tdc = repo / "records" / "ops" / "THREE_DAY_CHECK.md"
+        self.ok(run([sys.executable, "-I", "records/tools/rk_validate.py", "init"], repo, now="2026-11-01"))
+        tdc.write_text(tdc.read_text(encoding="utf-8").replace("Scheduled task: NONE (not yet asked)",
+                                                               "Scheduled task: NONE (asked 2026-11-01)"), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no scheduled check exists", r.stdout)
+        tdc.write_text(re.sub(r"(?m)^Scheduled task:.*$", "", tdc.read_text(encoding="utf-8")), encoding="utf-8")
+        self.sums(repo)
+        self.assertIn("missing 'Scheduled task:' line", self.check(repo).stdout)
+
+    def test_privacy_check_blocks_leaks(self):
+        repo = self.make_repo_copy()
+        fake_token = "ghp" + "_" + "1234567890abcdefghijklmnopqrstuvwxyz1234"
+        (repo / "records" / "leak.txt").write_text(f"token = {fake_token}\n", encoding="utf-8")
+        r = run([sys.executable, "-I", "records/tools/privacy_check.py"], repo)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("SECRET_DETECTED", r.stderr)
+        (repo / "records" / "leak.txt").unlink()
+        (repo / "records" / "OWNER_MESSAGES.jsonl").write_text('{"id":"m1"}\n', encoding="utf-8")
+        r2 = run([sys.executable, "-I", "records/tools/privacy_check.py"], repo)
+        self.assertEqual(r2.returncode, 1)
+        self.assertIn("FORBIDDEN_FILE", r2.stderr)
+
+
+# ------------------------------------------------------------------------------- Stage 7 (REG-035) receipts
+
+class TestStage7ReceiptLifecycle(Base):
+    """Codex Section 5.1 Stage 7 acceptance tests: the minimum durable receipt lifecycle (RK-024, RK-039, RK-040)."""
+
+    def ra(self, repo, *args, code=0):
+        r = run([sys.executable, "-I", "records/tools/route_answer.py", *args], repo)
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r
+
+    def full_lifecycle(self, repo, ws, qid, n):
+        self.ra(repo, "capture", ws, qid, "--answer", f"Answer {n}", "--ref", f"cmsg_owner_{n}")
+        self.ra(repo, "authorize", ws, qid, "--ref", f"cmsg_go_{n}")
+        self.ra(repo, "delivered", ws, qid, "--ref", f"ack_{n}")
+        self.ra(repo, "recorded", ws, qid, "--ref", f"cmsg_ws_{n}")
+        self.ra(repo, "applied", ws, qid, "--ref", f"ST-0{n}" if n < 10 else f"ST-{n}", "--kind", "evidence")
+        return self.ra(repo, "reconcile", ws, qid)
+
+    def open_count(self, repo, ws):
+        t = (repo / "records" / "workstreams" / ws / "STATE.md").read_text(encoding="utf-8")
+        return int(re.search(r"Open Questions:\*{0,2}\s*`?(\d+)", t).group(1))
+
+    def ws_bytes(self, repo, ws):
+        d = repo / "records" / "workstreams" / ws
+        return {p.name: p.read_bytes() for p in sorted(d.iterdir())}
+
+    def test_five_accepted_answers_reduce_owning_count_25_to_20_and_leave_others_alone(self):
+        repo = self.make_repo_copy()
+        for i in range(1, 26):
+            self.ra(repo, "ask", "example-store", f"ST-Q{i}", "--question", f"Store question {i}?")
+        for i in range(1, 4):
+            self.ra(repo, "ask", "example-podcast", f"POD-Q{i}", "--question", f"Podcast question {i}?")
+        self.commit(repo, "ask")
+        self.assertEqual((self.open_count(repo, "example-store"), self.open_count(repo, "example-podcast")), (25, 3))
+        podcast_before = self.ws_bytes(repo, "example-podcast")
+        for n in range(1, 6):
+            r = self.full_lifecycle(repo, "example-store", f"ST-Q{n}", n)
+            self.assertIn(f"RECEIPT example-store/ST-Q{n} v1 RECONCILED cmsg_ws_{n}", r.stdout)
+            self.assertIn(f"ANSWER_ACCEPTED(ST-Q{n},v1,example-store,{25 - n},cmsg_ws_{n})", r.stdout)
+        self.assertEqual(self.open_count(repo, "example-store"), 20)
+        self.assertEqual(self.ws_bytes(repo, "example-podcast"), podcast_before)
+        st = json.loads(self.ra(repo, "status", "--json").stdout)
+        self.assertEqual((st["example-store"]["outstanding"], st["example-podcast"]["outstanding"]), (20, 3))
+        self.assertEqual(st["example-store"]["by_status"], {"ASKED": 20, "RECONCILED": 5})
+        self.commit(repo, "five answers")
+        r = self.check(repo, "--compare-base", "HEAD~1")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_transport_acknowledgment_alone_cannot_establish_reconciliation(self):
+        repo = self.make_repo_copy()
+        ws = "example-store"
+        self.ra(repo, "ask", ws, "ST-Q1", "--question", "Launch?")
+        self.ra(repo, "capture", ws, "ST-Q1", "--answer", "Yes", "--ref", "cmsg_owner")
+        self.ra(repo, "authorize", ws, "ST-Q1", "--ref", "cmsg_go")
+        self.ra(repo, "delivered", ws, "ST-Q1", "--ref", "ack_transport")
+        before = self.ws_bytes(repo, ws)
+        r = self.ra(repo, "reconcile", ws, "ST-Q1", code=3)
+        self.assertIn("DELIVERED -> RECONCILED is not an allowed transition", r.stderr)
+        r = self.ra(repo, "applied", ws, "ST-Q1", "--ref", "ST-01", code=3)
+        self.assertEqual(self.ws_bytes(repo, ws), before, "a refused stage changed files")
+        self.assertEqual(self.open_count(repo, ws), 1)
+        # forging the trail by hand: the validator rejects it
+        sys.path.insert(0, str(TOOLS_DIR))
+        import rk_validate as rv
+        ev = repo / "records" / "workstreams" / ws / "ROUTING_EVENTS.csv"
+        rid = rv.routing_event_id("ST-Q1", "1", "RECONCILED", "transport-ack", "ack_transport")
+        self.append(ev, f"{rid},ST-Q1,1,RECONCILED,transport-ack,ack_transport,2026-12-12T14:00Z,\n")
+        qr = repo / "records" / "workstreams" / ws / "QUESTION_ROUTING.csv"
+        qr.write_text(qr.read_text(encoding="utf-8").replace(",DELIVERED,", ",RECONCILED,"), encoding="utf-8")
+        st = repo / "records" / "workstreams" / ws / "STATE.md"
+        st.write_text(st.read_text(encoding="utf-8").replace("`1`", "`0`"), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("DELIVERED -> RECONCILED is not an allowed transition", r.stdout)
+        self.assertIn("RECONCILED cannot be shown by a 'transport-ack' source", r.stdout)
+        # and a lifecycle status with no trail at all
+        qr.write_text(qr.read_text(encoding="utf-8") + "ST-Q2,1,Other?,RECONCILED,Yes,cmsg_x,2026-12-12\n",
+                      encoding="utf-8")
+        self.sums(repo)
+        self.assertIn("ROUTING_NO_EVENTS", self.check(repo).stdout)
+
+    def test_answer_correction_supersedes_the_previous_revision_visibly(self):
+        repo = self.make_repo_copy()
+        ws = "example-store"
+        self.ra(repo, "ask", ws, "ST-Q1", "--question", "Price?")
+        self.full_lifecycle(repo, ws, "ST-Q1", 1)
+        self.commit(repo, "v1 reconciled")
+        r = self.ra(repo, "capture", ws, "ST-Q1", "--answer", "Different", "--ref", "cmsg_2", code=3)
+        self.assertIn("use 'correct' for a new version", r.stderr)
+        self.ra(repo, "correct", ws, "ST-Q1", "--answer", "$25, not $20", "--ref", "cmsg_owner_fix")
+        rows = list(csv.reader(io.StringIO((repo / "records" / "workstreams" / ws / "QUESTION_ROUTING.csv")
+                                           .read_text(encoding="utf-8"))))
+        self.assertEqual([(r[1], r[3], r[4]) for r in rows[1:]],
+                         [("1", "SUPERSEDED", "Answer 1"), ("2", "CAPTURED", "$25, not $20")])
+        events = (repo / "records" / "workstreams" / ws / "ROUTING_EVENTS.csv").read_text(encoding="utf-8")
+        self.assertIn("ST-Q1,1,SUPERSEDED,owner-message,cmsg_owner_fix", events)
+        self.assertIn("corrected by v2", events)
+        self.assertEqual(self.open_count(repo, ws), 1)
+        self.commit(repo, "correction")
+        r = self.check(repo, "--compare-base", "HEAD~1")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        # editing the reconciled answer in place instead is refused by the validator
+        qr = repo / "records" / "workstreams" / ws / "QUESTION_ROUTING.csv"
+        qr.write_text(qr.read_text(encoding="utf-8").replace("Answer 1", "Answer one"), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo, "--compare-base", "HEAD~1")
+        self.assertIn("edited in place", r.stdout)
+
+    def test_a_repeated_receipt_is_idempotent(self):
+        repo = self.make_repo_copy()
+        ws = "example-store"
+        self.ra(repo, "ask", ws, "ST-Q1", "--question", "Colour?")
+        self.ra(repo, "capture", ws, "ST-Q1", "--answer", "Blue", "--ref", "cmsg_o")
+        self.ra(repo, "authorize", ws, "ST-Q1", "--ref", "cmsg_go")
+        self.ra(repo, "delivered", ws, "ST-Q1", "--ref", "ack")
+        self.ra(repo, "recorded", ws, "ST-Q1", "--ref", "cmsg_ws")
+        before = self.ws_bytes(repo, ws)
+        for _ in range(3):
+            r = self.ra(repo, "recorded", ws, "ST-Q1", "--ref", "cmsg_ws")
+            self.assertIn("ALREADY RECORDED", r.stdout)
+            r = self.ra(repo, "capture", ws, "ST-Q1", "--answer", "Blue", "--ref", "cmsg_o")
+            self.assertIn("ALREADY RECORDED", r.stdout)
+        self.assertEqual(self.ws_bytes(repo, ws), before)
+        events = (repo / "records" / "workstreams" / ws / "ROUTING_EVENTS.csv").read_text(encoding="utf-8")
+        self.assertEqual(events.count(",VISIBLY_RECORDED,"), 1)
+        # a duplicated line written by hand is caught
+        line = [ln for ln in events.splitlines() if ",VISIBLY_RECORDED," in ln][0]
+        self.append(repo / "records" / "workstreams" / ws / "ROUTING_EVENTS.csv", line + "\n")
+        self.sums(repo)
+        self.assertIn("ROUTING_EVENT_DUPLICATE", self.check(repo).stdout)
+
+    def test_missing_or_unverifiable_owner_record_remains_incomplete(self):
+        repo = self.make_repo_copy()
+        ws = "example-store"
+        self.ra(repo, "ask", ws, "ST-Q1", "--question", "Budget?")
+        self.ra(repo, "ask", ws, "ST-Q2", "--question", "Venue?")
+        r = self.ra(repo, "capture", ws, "ST-Q1", "--answer", "10k", code=3)
+        self.assertIn("owner's own message id", r.stderr)
+        self.ra(repo, "capture", ws, "ST-Q1", "--answer", "10k", "--unverifiable", "owner message not readable")
+        r = self.ra(repo, "reconcile", ws, "ST-Q1", code=3)
+        self.ra(repo, "capture", ws, "ST-Q2", "--answer", "Hall", "--ref", "cmsg_o2")
+        self.ra(repo, "authorize", ws, "ST-Q2", "--ref", "cmsg_go2")
+        self.ra(repo, "delivered", ws, "ST-Q2", "--ref", "ack2")
+        self.ra(repo, "recorded", ws, "ST-Q2", "--unverifiable", "owning thread cannot be read")
+        self.ra(repo, "applied", ws, "ST-Q2", "--none", "x", code=3)
+        st = self.ra(repo, "status", ws)
+        self.assertIn("INCOMPLETE ST-Q1 v1 UNVERIFIABLE", st.stdout)
+        self.assertIn("INCOMPLETE ST-Q2 v1 UNVERIFIABLE", st.stdout)
+        self.assertIn("outstanding 2", st.stdout)
+        self.assertEqual(self.open_count(repo, ws), 2)
+        self.commit(repo)
+        self.assertEqual(self.check(repo).returncode, 0)
+        # once the owner record is found, the same question can still be captured and finished
+        self.ra(repo, "capture", ws, "ST-Q1", "--answer", "10k", "--ref", "cmsg_o1")
+        self.assertIn("outstanding 2", self.ra(repo, "status", ws).stdout)
+
+    def test_reg043_no_receipt_without_a_captured_owner_answer(self):
+        repo = self.make_repo_copy()
+        ws = "example-store"
+        d = repo / "records" / "workstreams" / ws
+        self.ra(repo, "ask", ws, "ST-Q1", "--question", "Budget?")
+        self.ra(repo, "capture", ws, "ST-Q1", "--unverifiable", "owner message not readable")
+        before = self.ws_bytes(repo, ws)
+        # an unverifiable owner record cannot be stepped over: no visible record, so no reconcile and no receipt
+        r = self.ra(repo, "recorded", ws, "ST-Q1", "--ref", "cmsg_ws", code=3)
+        self.assertIn("needs a captured owner answer", r.stderr)
+        self.assertNotIn("ANSWER_ACCEPTED", r.stdout)
+        # a placeholder or a phrase is not an owner-message reference
+        for bad in ("TBD", "?", "n/a", "two words"):
+            r = self.ra(repo, "capture", ws, "ST-Q1", "--answer", "10k", "--ref", bad, code=3)
+            self.assertIn("valid owner-message reference", r.stderr)
+        self.assertEqual(self.ws_bytes(repo, ws), before, "a refused stage changed files")
+        # the tool refuses to reconcile when the row has lost its owner answer, and prints no receipt
+        self.ra(repo, "ask", ws, "ST-Q2", "--question", "Venue?")
+        self.ra(repo, "capture", ws, "ST-Q2", "--answer", "Hall", "--ref", "cmsg_o2")
+        self.ra(repo, "authorize", ws, "ST-Q2", "--ref", "cmsg_go2")
+        self.ra(repo, "delivered", ws, "ST-Q2", "--ref", "ack2")
+        self.ra(repo, "recorded", ws, "ST-Q2", "--ref", "cmsg_ws2")
+        self.ra(repo, "applied", ws, "ST-Q2", "--ref", "ST-01")
+        qr = d / "QUESTION_ROUTING.csv"
+        qr.write_text(qr.read_text(encoding="utf-8").replace(",APPLIED,Hall,", ",APPLIED,,"), encoding="utf-8")
+        r = self.ra(repo, "reconcile", ws, "ST-Q2", code=3)
+        self.assertIn("no captured owner answer", r.stderr)
+        self.assertNotIn("ANSWER_ACCEPTED", r.stdout)
+        qr.write_text(qr.read_text(encoding="utf-8").replace(",APPLIED,,", ",APPLIED,Hall,"), encoding="utf-8")
+        # forging the trail by hand past an unverifiable owner record: the validator rejects it, status gives no receipt
+        sys.path.insert(0, str(TOOLS_DIR))
+        import rk_validate as rv
+        for st, kind, ref in (("VISIBLY_RECORDED", "owning-thread-record", "cmsg_ws"), ("APPLIED", "none", ""),
+                              ("RECONCILED", "none", "")):
+            self.append(d / "ROUTING_EVENTS.csv",
+                        f"{rv.routing_event_id('ST-Q1', '1', st, kind, ref)},ST-Q1,1,{st},{kind},{ref},"
+                        "2026-12-12T14:00Z,\n")
+        qr.write_text(re.sub(r"^ST-Q1,1,Budget\?,UNVERIFIABLE,,,", "ST-Q1,1,Budget?,RECONCILED,10k,cmsg_ws,",
+                             qr.read_text(encoding="utf-8"), flags=re.M), encoding="utf-8")
+        state = d / "STATE.md"
+        state.write_text(state.read_text(encoding="utf-8").replace("`2`", "`1`"), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("VISIBLY_RECORDED needs a captured owner answer", r.stdout)
+        st = self.ra(repo, "status", ws)
+        self.assertNotIn("RECEIPT example-store/ST-Q1", st.stdout)
+        self.assertIn("ST-Q1 v1 RECONCILED without a verified receipt", st.stdout)
+
+    def test_reg051_an_unverifiable_owner_answer_invalidates_the_capture_at_any_stage(self):
+        # Codex B2 re-check: the owner's answer can become unverifiable after CAPTURED, DISPATCH_AUTHORIZED,
+        # DELIVERED, VISIBLY_RECORDED or APPLIED. Each time the capture is withdrawn: nothing is recorded, applied,
+        # reconciled or receipted until the answer is captured again, and the same owner message can be captured
+        # again (a new event, never ALREADY RECORDED).
+        repo = self.make_repo_copy()
+        ws = "example-store"
+        steps = [("authorize", "--ref", "cmsg_go"), ("delivered", "--ref", "ack"), ("recorded", "--ref", "cmsg_ws"),
+                 ("applied", "--ref", "ST-01")]
+        for n in range(1, 6):
+            qid = f"ST-Q{n}"
+            self.ra(repo, "ask", ws, qid, "--question", f"Question {n}?")
+            self.ra(repo, "capture", ws, qid, "--answer", f"Answer {n}", "--ref", f"cmsg_o{n}")
+            for cmd, *args in steps[:n - 1]:
+                self.ra(repo, cmd, ws, qid, *args)
+            if n == 5:
+                self.commit(repo, "applied")  # the base for the --compare-base check below
+            r = self.ra(repo, "capture", ws, qid, "--unverifiable", "owner message deleted")
+            self.assertIn(f"{qid} v1 UNVERIFIABLE owner-answer-unverifiable:owner message deleted", r.stdout)
+            before = self.ws_bytes(repo, ws)
+            for cmd, *args in (("recorded", "--ref", "cmsg_ws"), ("applied", "--ref", "ST-01"), ("reconcile",)):
+                r = self.ra(repo, cmd, ws, qid, *args, code=3)
+                self.assertNotIn("RECEIPT", r.stdout)
+                self.assertNotIn("ANSWER_ACCEPTED", r.stdout)
+            # a different answer is a correction (a new version), never an in-place replacement
+            r = self.ra(repo, "capture", ws, qid, "--answer", "Another answer", "--ref", f"cmsg_new{n}", code=3)
+            self.assertIn("use 'correct'", r.stderr)
+            self.assertEqual(self.ws_bytes(repo, ws), before, f"{qid}: a refused stage changed files")
+            self.assertIn(f"INCOMPLETE {qid} v1 UNVERIFIABLE", self.ra(repo, "status", ws).stdout)
+            r = self.ra(repo, "capture", ws, qid, "--answer", f"Answer {n}", "--ref", f"cmsg_o{n}")
+            self.assertNotIn("ALREADY RECORDED", r.stdout)
+            self.assertIn(f"RECORDED example-store/{qid} v1 CAPTURED owner-message:cmsg_o{n}", r.stdout)
+            if n == 5:  # a capture after an invalidation is not a step backwards against the base
+                self.sums(repo)
+                r = self.check(repo, "--compare-base", "HEAD")
+                self.assertEqual(r.returncode, 0, r.stdout)
+            self.ra(repo, "recorded", ws, qid, "--ref", "cmsg_ws")
+            self.ra(repo, "applied", ws, qid, "--ref", "ST-01")
+            r = self.ra(repo, "reconcile", ws, qid)
+            self.assertIn(f"RECEIPT example-store/{qid} v1 RECONCILED cmsg_ws", r.stdout)
+            r = self.ra(repo, "capture", ws, qid, "--answer", f"Answer {n}", "--ref", f"cmsg_o{n}")
+            self.assertIn("ALREADY RECORDED", r.stdout)  # the standing capture is idempotent again
+        self.commit(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        # a reconciled answer is not reopened: a later problem with it is a correction (a new version)
+        self.ra(repo, "capture", ws, "ST-Q1", "--unverifiable", "owner message deleted", code=3)
+
+    def test_reg051_owning_thread_problems_keep_the_capture_and_placeholders_are_not_answers(self):
+        repo = self.make_repo_copy()
+        ws = "example-store"
+        d = repo / "records" / "workstreams" / ws
+        # an unreadable owning thread is not an unreadable owner answer: the capture stands
+        self.ra(repo, "ask", ws, "ST-Q1", "--question", "Colour?")
+        self.ra(repo, "capture", ws, "ST-Q1", "--answer", "Blue", "--ref", "cmsg_o1")
+        self.ra(repo, "authorize", ws, "ST-Q1", "--ref", "cmsg_go1")
+        self.ra(repo, "delivered", ws, "ST-Q1", "--ref", "ack1")
+        r = self.ra(repo, "recorded", ws, "ST-Q1", "--unverifiable", "owning thread cannot be read")
+        self.assertIn("UNVERIFIABLE owning-thread-unverifiable:owning thread cannot be read", r.stdout)
+        self.ra(repo, "recorded", ws, "ST-Q1", "--ref", "cmsg_ws1")
+        self.ra(repo, "applied", ws, "ST-Q1", "--ref", "ST-01")
+        self.assertIn("RECEIPT example-store/ST-Q1 v1 RECONCILED cmsg_ws1",
+                      self.ra(repo, "reconcile", ws, "ST-Q1").stdout)
+        # reserved placeholder words are never captured as the owner's verbatim answer
+        self.ra(repo, "ask", ws, "ST-Q2", "--question", "Budget?")
+        before = self.ws_bytes(repo, ws)
+        for bad in ("UNVERIFIABLE", "unknown", "TBD", "N/A", "None", " n/a ", "<TBD>", "?"):
+            r = self.ra(repo, "capture", ws, "ST-Q2", "--answer", bad, "--ref", "cmsg_o2", code=3)
+            self.assertIn("placeholder", r.stderr, bad)
+        r = self.ra(repo, "correct", ws, "ST-Q1", "--answer", "NONE", "--ref", "cmsg_o9", code=3)
+        self.assertIn("placeholder", r.stderr)
+        self.assertEqual(self.ws_bytes(repo, ws), before, "a refused stage changed files")
+        self.ra(repo, "capture", ws, "ST-Q2", "--answer", "Budget is 10k", "--ref", "cmsg_o2")
+        # the owner answer of ST-Q3 becomes unverifiable after DELIVERED
+        self.ra(repo, "ask", ws, "ST-Q3", "--question", "Venue?")
+        self.ra(repo, "capture", ws, "ST-Q3", "--answer", "Hall", "--ref", "cmsg_o3")
+        self.ra(repo, "authorize", ws, "ST-Q3", "--ref", "cmsg_go3")
+        self.ra(repo, "delivered", ws, "ST-Q3", "--ref", "ack3")
+        self.ra(repo, "capture", ws, "ST-Q3", "--unverifiable", "owner message edited away")
+        self.commit(repo)
+        self.assertEqual(self.check(repo).returncode, 0)
+        # the validator agrees with the tool: a placeholder answer written by hand, and a visible record forged
+        # past the invalidated capture, both fail
+        qr = d / "QUESTION_ROUTING.csv"
+        qr.write_text(qr.read_text(encoding="utf-8").replace("Budget is 10k", "TBD"), encoding="utf-8")
+        sys.path.insert(0, str(TOOLS_DIR))
+        import rk_validate as rv
+        self.append(d / "ROUTING_EVENTS.csv",
+                    f"{rv.routing_event_id('ST-Q3', '1', 'VISIBLY_RECORDED', 'owning-thread-record', 'cmsg_ws3')},"
+                    "ST-Q3,1,VISIBLY_RECORDED,owning-thread-record,cmsg_ws3,2026-12-12T14:00Z,\n")
+        qr.write_text(re.sub(r"^ST-Q3,1,Venue\?,UNVERIFIABLE,Hall,[^,]*,",
+                             "ST-Q3,1,Venue?,VISIBLY_RECORDED,Hall,cmsg_ws3,",
+                             qr.read_text(encoding="utf-8"), flags=re.M), encoding="utf-8")
+        self.sums(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("ST-Q2 v1: 'TBD' is a placeholder", r.stdout)
+        self.assertIn("VISIBLY_RECORDED needs a captured owner answer", r.stdout)
+
+    def test_reg054_the_router_finds_a_question_under_any_spelling_of_its_number_before_writing(self):
+        # Codex final GO: the validator compares question ids by number (REG-049: ST-Q1 is ST-Q01). The router
+        # does the same before it writes, so a second spelling is refused and never becomes a second question.
+        repo = self.make_repo_copy()
+        ws = "example-store"
+        d = repo / "records" / "workstreams" / ws
+        self.ra(repo, "ask", ws, "ST-Q1", "--question", "Budget?")
+        before = self.ws_bytes(repo, ws)
+        for spelling in ("ST-Q01", "ST-Q001"):
+            r = self.ra(repo, "ask", ws, spelling, "--question", "Budget again?", code=3)
+            self.assertIn("already exists as ST-Q1", r.stderr)
+            self.assertEqual(self.ws_bytes(repo, ws), before, f"{spelling}: a refused ask changed files")
+        # every other command finds the question under any spelling and writes the stored one
+        r = self.ra(repo, "capture", ws, "ST-Q01", "--answer", "Budget is 10k", "--ref", "cmsg_o1")
+        self.assertIn("RECORDED example-store/ST-Q1 v1 CAPTURED owner-message:cmsg_o1", r.stdout)
+        r = self.ra(repo, "capture", ws, "ST-Q001", "--answer", "Budget is 10k", "--ref", "cmsg_o1")
+        self.assertIn("ALREADY RECORDED example-store/ST-Q1 v1 CAPTURED", r.stdout)
+        r = self.ra(repo, "correct", ws, "ST-Q01", "--answer", "Budget is 12k", "--ref", "cmsg_o2")
+        self.assertIn("RECORDED example-store/ST-Q1 v1 SUPERSEDED by v2 (CAPTURED)", r.stdout)
+        for cmd, *args in (("authorize", "--ref", "cmsg_go"), ("delivered", "--ref", "ack"),
+                           ("recorded", "--ref", "cmsg_ws"), ("applied", "--ref", "ST-01")):
+            self.ra(repo, cmd, ws, "ST-Q01", *args)
+        r = self.ra(repo, "reconcile", ws, "ST-Q0001")
+        self.assertIn("ANSWER_ACCEPTED(ST-Q1,v2,example-store,0,cmsg_ws)", r.stdout)
+        for name in ("QUESTION_ROUTING.csv", "ROUTING_EVENTS.csv"):
+            self.assertNotRegex((d / name).read_text(encoding="utf-8"), r"ST-Q0", name)
+        # ST-Q10 is another question
+        self.ra(repo, "ask", ws, "ST-Q10", "--question", "Venue?")
+        self.commit(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
+# ------------------------------------------------------------------------- Stage 8 (REG-037) owner-message index
+
+class TestStage8OwnerMessageIndex(Base):
+    """Codex Section 5.1 Stage 8 acceptance tests (RK-045 to RK-050)."""
+
+    def setUp(self):
+        super().setUp()
+        self.idx = self.tmp / "pf" / "OWNER_MESSAGES.jsonl"
+        self.n = 0
+
+    def page(self, msgs, cursor=None, nxt=None, has_more=None, thread="t_1", project="myproj", **extra):
+        self.n += 1
+        d = {"thread_id": thread, "cursor": cursor, "next_cursor": nxt,
+             "has_more": bool(nxt) if has_more is None else has_more, "messages": msgs, **extra}
+        if project is not None:
+            d["project_id"] = project
+        p = self.tmp / f"page_{self.n}.json"
+        p.write_text(json.dumps(d), encoding="utf-8")
+        return p
+
+    def msg(self, i, body=None, **kw):
+        return {"id": f"cmsg_{i:03d}", "created_at": f"2026-12-1{i % 10}T10:00:00Z", "author": "user",
+                "body": body if body is not None else f"owner message {i}", **kw}
+
+    def omi(self, *args, env=None):
+        return run([sys.executable, "-I", TOOLS_DIR / "owner_message_index.py", "--index", self.idx, *args], self.tmp,
+                   env)
+
+    def rows(self):
+        return {r["id"]: r for r in (json.loads(x) for x in self.idx.read_text(encoding="utf-8").splitlines() if x)}
+
+    def test_missing_intermediate_capture_pages_produce_incomplete_coverage(self):
+        p1 = self.page([self.msg(1)], cursor=None, nxt="c2")
+        p3 = self.page([self.msg(3)], cursor="c3", nxt=None)
+        r = self.omi("--project", "myproj", p1, p3)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("missing page for cursor c2", r.stdout)
+        self.assertIn("1 partial", r.stderr)
+        cov = json.loads((self.tmp / "pf" / "OWNER_MESSAGES.coverage.json").read_text(encoding="utf-8"))
+        self.assertEqual(cov["threads"]["t_1"]["status"], "partial")
+        # a page with no pagination data at all is unknown coverage, never complete
+        r = self.omi("--project", "myproj", self.page([self.msg(4)], thread="t_2", has_more=None, nxt=None,
+                                                       cursor=None))
+        self.assertEqual(r.returncode, 3)
+        bare = self.tmp / "bare.json"
+        bare.write_text(json.dumps({"thread_id": "t_3", "project_id": "myproj", "messages": [self.msg(5)]}),
+                        encoding="utf-8")
+        r = self.omi("--project", "myproj", bare)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("thread t_3: UNKNOWN", r.stdout)
+        # the missing page arrives: t_1 closes, but t_3 (and nothing else) stays open
+        p2 = self.page([self.msg(2)], cursor="c2", nxt="c3")
+        r = self.omi("--project", "myproj", p2)
+        self.assertIn("thread t_1: COMPLETE", r.stdout)
+        self.assertEqual(r.returncode, 3)
+
+    def test_complete_chain_exits_zero_and_truncated_messages_still_exit_3(self):
+        p1 = self.page([self.msg(1)], nxt="c2")
+        p2 = self.page([self.msg(2)], cursor="c2")
+        r = self.omi("--project", "myproj", p1, p2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.omi("--verify").returncode, 0)
+        # cut marker, and source-provided completeness metadata without any marker (RK-050)
+        for m in (self.msg(3, body="Approve [... +8921 bytes truncated — re-fetch with full_bodies=true]"),
+                  self.msg(4, body="Approve option", truncated=True),
+                  self.msg(5, body="Short", body_length=9000)):
+            r = self.omi("--project", "myproj", self.page([m], thread="t_" + m["id"]))
+            self.assertEqual(r.returncode, 3, m)
+            self.assertIn("truncated message bodies remain", r.stderr)
+            self.assertTrue(self.rows()[m["id"]]["truncated"])
+
+    def test_full_body_replacement_preserves_prior_identity(self):
+        cut = self.msg(7, body="Approve option A [... +8921 bytes truncated]")
+        self.assertEqual(self.omi("--project", "myproj", self.page([cut])).returncode, 3)
+        old_sha = self.rows()["cmsg_007"]["body_sha256"]
+        full = self.msg(7, body="Approve option A in full.")
+        r = self.omi("--project", "myproj", self.page([full]))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        row = self.rows()["cmsg_007"]
+        self.assertEqual((row["id"], row["created_at"], row["thread_id"]), ("cmsg_007", cut["created_at"], "t_1"))
+        self.assertEqual(row["prev_sha256"], old_sha)
+        self.assertEqual(row["revisions"][-1]["body_sha256"], old_sha)
+        self.assertEqual(row["revisions"][-1]["reason"], "truncated body completed")
+        self.assertFalse(row["truncated"])
+        # a cut copy arriving later never replaces the full body
+        self.assertEqual(self.omi("--project", "myproj", self.page([cut])).returncode, 0)
+        self.assertEqual(self.rows()["cmsg_007"]["body"], "Approve option A in full.")
+
+    def test_corrections_preserve_revision_history(self):
+        self.omi("--project", "myproj", self.page([self.msg(8, body="Budget is 10k")]))
+        r = self.omi("--project", "myproj", self.page([self.msg(8, body="Budget is 12k")]))
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("REVISION cmsg_008", r.stdout)
+        self.omi("--project", "myproj", self.page([self.msg(8, body="Budget is 15k")]))
+        row = self.rows()["cmsg_008"]
+        self.assertEqual(row["body"], "Budget is 15k")
+        self.assertEqual([x["body"] for x in row["revisions"]], ["Budget is 10k", "Budget is 12k"])
+        self.assertEqual({x["reason"] for x in row["revisions"]}, {"edited"})
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_foreign_or_ambiguous_project_data_requires_explicit_resolution(self):
+        self.assertEqual(self.omi("--project", "myproj", self.page([self.msg(1)])).returncode, 0)
+        ptr = (self.tmp / "pf" / "OWNER_MESSAGES.current.json").read_bytes()
+        foreign = self.page([self.msg(2)], thread="t_other", project="someone-else")
+        unnamed = self.page([self.msg(3)], thread="t_unnamed", project=None)
+        for pg, word in ((foreign, "foreign"), (unnamed, "names no project")):
+            r = self.omi("--project", "myproj", pg)
+            self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+            self.assertIn(word, r.stderr)
+            self.assertEqual((self.tmp / "pf" / "OWNER_MESSAGES.current.json").read_bytes(), ptr, "published anyway")
+            self.assertNotIn("cmsg_002", self.rows())
+        r = self.omi("--project", "myproj", foreign, unnamed, "--exclude-thread", "t_other", "--resolve",
+                     "t_unnamed=myproj")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(self.rows()), ["cmsg_001", "cmsg_003"])
+        self.assertEqual(self.rows()["cmsg_003"]["project"], "myproj")
+        self.assertEqual(self.omi("--project", "other", self.page([self.msg(4)], project="other")).returncode, 2)
+
+    def test_interrupted_import_retains_the_previous_valid_generation(self):
+        self.assertEqual(self.omi("--project", "myproj", self.page([self.msg(1)])).returncode, 0)
+        ptr_path = self.tmp / "pf" / "OWNER_MESSAGES.current.json"
+        ptr = ptr_path.read_bytes()
+        r = self.omi("--project", "myproj", self.page([self.msg(2)]), env={"RK_OMI_INTERRUPT_BEFORE_PUBLISH": "1"})
+        self.assertEqual(r.returncode, 9)
+        self.assertEqual(ptr_path.read_bytes(), ptr)
+        v = self.omi("--verify")
+        self.assertEqual(v.returncode, 0, v.stdout + v.stderr)
+        self.assertIn("1 message(s)", v.stdout)
+        self.assertEqual(sorted(self.rows()), ["cmsg_001"])
+        # the next run publishes over the interrupted one; old generations are pruned to a bounded number
+        for i in range(2, 9):
+            self.assertEqual(self.omi("--project", "myproj", self.page([self.msg(i)])).returncode, 0)
+        gens = [d for d in (self.tmp / "pf" / "OWNER_MESSAGES.generations").iterdir()]
+        self.assertLessEqual(len(gens), 5)
+        # tampering with the current generation is detected
+        cur = json.loads(ptr_path.read_text(encoding="utf-8"))["generation"]
+        f = self.tmp / "pf" / "OWNER_MESSAGES.generations" / cur / "index.jsonl"
+        f.write_text(f.read_text(encoding="utf-8").replace("owner message 2", "owner message X"), encoding="utf-8")
+        v = self.omi("--verify")
+        self.assertEqual(v.returncode, 3)
+        self.assertIn("does not match its manifest", v.stderr)
+
+    def test_failed_input_makes_the_import_incomplete(self):
+        bad = self.tmp / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        r = self.omi("--project", "myproj", self.page([self.msg(1)]), bad)
+        self.assertEqual(r.returncode, 3)
+        self.assertIn(f"INPUT {bad}: FAILED", r.stdout)
+        self.assertIn("1 input(s) failed", r.stderr)
+
+    def generation_manifest(self):
+        cur = json.loads((self.tmp / "pf" / "OWNER_MESSAGES.current.json").read_text(encoding="utf-8"))
+        gdir = self.tmp / "pf" / "OWNER_MESSAGES.generations" / cur["generation"]
+        return json.loads((gdir / "MANIFEST.json").read_text(encoding="utf-8"))
+
+    def test_reg042_failed_input_status_is_persisted_and_never_certified_complete(self):
+        missing = self.tmp / "never-saved.json"
+        r = self.omi("--project", "myproj", self.page([self.msg(1)]), missing)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        status = self.generation_manifest()["status"]
+        self.assertFalse(status["coverage_complete"])
+        self.assertEqual([f["path"] for f in status["failed_inputs"]], [str(missing)])
+        v = self.omi("--verify")
+        self.assertEqual(v.returncode, 3, v.stdout + v.stderr)
+        self.assertIn(f"FAILED INPUT {missing}", v.stdout)
+        # a later run that does not read it again stays incomplete
+        r = self.omi("--project", "myproj", self.page([self.msg(2)], thread="t_2"))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("1 input(s) failed", r.stderr)
+        self.assertEqual(self.omi("--verify").returncode, 3)
+        # reading it successfully clears it
+        missing.write_text(json.dumps({"thread_id": "t_3", "project_id": "myproj", "cursor": None,
+                                       "next_cursor": None, "has_more": False, "messages": [self.msg(3)]}),
+                           encoding="utf-8")
+        r = self.omi("--project", "myproj", missing)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(self.generation_manifest()["status"]["coverage_complete"])
+        self.assertEqual(self.omi("--verify").returncode, 0)
+        # an input that is given up on is cleared only explicitly, and the run says so
+        gone = self.tmp / "deleted.json"
+        self.assertEqual(self.omi("--project", "myproj", gone).returncode, 3)
+        r = self.omi("--project", "myproj", self.page([self.msg(4)], thread="t_4"), "--forget-failed", str(gone))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"FORGOTTEN failed input {gone}", r.stdout)
+
+    def test_reg042_message_provenance_must_match_its_page(self):
+        self.assertEqual(self.omi("--project", "myproj", self.page([self.msg(1)])).returncode, 0)
+        ptr = (self.tmp / "pf" / "OWNER_MESSAGES.current.json").read_bytes()
+        for bad, word in ((self.msg(2, thread_id="t_9"), "thread t_9"),
+                          (self.msg(3, project_id="someone-else"), "project someone-else"),
+                          (self.msg(4, project="someone-else"), "project someone-else")):
+            r = self.omi("--project", "myproj", self.page([self.msg(5), bad]))
+            self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+            self.assertIn("contradicts its page", r.stderr)
+            self.assertIn(word, r.stderr)
+            self.assertEqual((self.tmp / "pf" / "OWNER_MESSAGES.current.json").read_bytes(), ptr, "published anyway")
+            self.assertNotIn(bad["id"], self.rows())
+            self.assertNotIn("cmsg_005", self.rows())
+        # provenance on the message that agrees with its page is fine
+        r = self.omi("--project", "myproj", self.page([self.msg(6, thread_id="t_1", project_id="myproj")]))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("cmsg_006", self.rows())
+
+    def test_reg050_a_reused_message_id_never_moves_to_another_thread_or_project(self):
+        # Codex B1 re-check: an id already indexed under one thread or project is never updated from another;
+        # the run stops with exit 4 and publishes nothing, so a reused id cannot reach another workstream.
+        self.assertEqual(self.omi("--project", "myproj", self.page([self.msg(1)], thread="t_1")).returncode, 0)
+        ptr_path = self.tmp / "pf" / "OWNER_MESSAGES.current.json"
+        ptr = ptr_path.read_bytes()
+        r = self.omi("--project", "myproj", self.page([self.msg(2), self.msg(1, body="another thread's text")],
+                                                      thread="t_2"))
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("cmsg_001", r.stderr)
+        self.assertIn("thread t_1", r.stderr)
+        self.assertEqual(ptr_path.read_bytes(), ptr, "published anyway")
+        rows = self.rows()
+        self.assertEqual((rows["cmsg_001"]["thread_id"], rows["cmsg_001"]["body"]), ("t_1", "owner message 1"))
+        self.assertNotIn("cmsg_002", rows)
+        # the same id on two threads of one import is refused as well
+        r = self.omi("--project", "myproj", self.page([self.msg(7)], thread="t_3"),
+                     self.page([self.msg(7, body="other text")], thread="t_4"))
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("cmsg_007", r.stderr)
+        self.assertEqual(ptr_path.read_bytes(), ptr, "published anyway")
+        self.assertNotIn("cmsg_007", self.rows())
+        # an edit arriving on the message's own thread is still a revision
+        r = self.omi("--project", "myproj", self.page([self.msg(1, body="edited by the owner")], thread="t_1"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("REVISION cmsg_001", r.stdout)
+        self.assertEqual(self.rows()["cmsg_001"]["body"], "edited by the owner")
+        # a 1.0.2 flat index: a row bound to another project is refused; a row with no known thread is adopted
+        legacy = self.tmp / "pf2" / "OWNER_MESSAGES.jsonl"
+        legacy.parent.mkdir()
+        legacy.write_text(
+            json.dumps({"id": "cmsg_008", "created_at": "2026-12-18T10:00:00Z", "where": "project chat",
+                        "thread_id": "cmsg_008", "body": "owner message 8", "origin": "old"}) + "\n" +
+            json.dumps({"id": "cmsg_009", "created_at": "2026-12-19T10:00:00Z", "where": "thread t_1",
+                        "thread_id": "t_1", "project": "someone-else", "body": "owner message 9",
+                        "origin": "old"}) + "\n", encoding="utf-8")
+
+        def omi2(*pages):
+            return run([sys.executable, "-I", TOOLS_DIR / "owner_message_index.py", "--index", legacy, "--project",
+                        "myproj", *pages], self.tmp)
+        r = omi2(self.page([self.msg(9)], thread="t_1"))
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("project someone-else", r.stderr)
+        r = omi2(self.page([self.msg(8)], thread="t_1"))
+        self.assertNotEqual(r.returncode, 4, r.stdout + r.stderr)
+        adopted = {x["id"]: x for x in map(json.loads, legacy.read_text(encoding="utf-8").splitlines())}["cmsg_008"]
+        self.assertEqual((adopted["thread_id"], adopted["project"]), ("t_1", "myproj"))
+
+    def test_reg050_every_project_field_on_a_message_or_page_must_agree(self):
+        # Codex B1 re-check: project_id, projectId and project are each compared; one agreeing field does not
+        # outvote another that names a different project.
+        self.assertEqual(self.omi("--project", "myproj", self.page([self.msg(1)])).returncode, 0)
+        ptr_path = self.tmp / "pf" / "OWNER_MESSAGES.current.json"
+        ptr = ptr_path.read_bytes()
+        for bad in (self.msg(2, project_id="myproj", project="someone-else"),
+                    self.msg(3, project="myproj", project_id="someone-else"),
+                    self.msg(4, project_id="myproj", projectId="someone-else")):
+            r = self.omi("--project", "myproj", self.page([self.msg(5), bad]))
+            self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+            self.assertIn(bad["id"], r.stderr)
+            self.assertIn("someone-else", r.stderr)
+            self.assertEqual(ptr_path.read_bytes(), ptr, "published anyway")
+            self.assertNotIn(bad["id"], self.rows())
+            self.assertNotIn("cmsg_005", self.rows())
+        mixed = self.tmp / "page_mixed.json"
+        mixed.write_text(json.dumps({"thread_id": "t_1", "project_id": "myproj", "project": "someone-else",
+                                     "cursor": None, "next_cursor": None, "has_more": False,
+                                     "messages": [self.msg(6)]}), encoding="utf-8")
+        r = self.omi("--project", "myproj", mixed)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("someone-else", r.stderr)
+        self.assertEqual(ptr_path.read_bytes(), ptr, "published anyway")
+        # fields that all name this project are fine
+        r = self.omi("--project", "myproj", self.page([self.msg(7, project_id="myproj", project="myproj",
+                                                                projectId="myproj")]))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("cmsg_007", self.rows())
+
+
+# ------------------------------------------------------------------------------------------- Stage 4 (REG-018)
+
+class TestStage4PreAsk(Base):
+    """Codex Section 5.1 Stage 4 acceptance tests (RK-009 to RK-016, RK-051): ask_once_check.sh / ask_once.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.make_repo_copy()
+        self.origin = self.tmp / "origin.git"
+        self.ok(run(["git", "clone", "-q", "--bare", self.repo, self.origin], self.tmp))
+        self.ok(run(["git", "remote", "add", "origin", self.origin], self.repo))
+        self.ok(run(["git", "fetch", "-q", "origin"], self.repo))
+        self.pf = self.tmp / "pf"
+        (self.pf / "uploads").mkdir(parents=True)
+
+    def ask(self, *terms, env=None, now=NOW):
+        e = {"PF_DIR": str(self.pf)}
+        for k in ("RK_WORKSTREAM_SCOPE", "RK_SCOPE_ROLE", "INDEX_MAX_AGE_H", "INDEX_MAX_AGE_MIN", "RECORDS_ONLY",
+                  "NO_FETCH", "SHOW_LINES"):
+            e[k] = ""
+        e.update(env or {})
+        return run(["bash", "records/tools/ask_once_check.sh", *terms], self.repo, e, now=now)
+
+    def waive_owner(self):
+        (self.repo / "records" / "tools" / "sources.conf").write_text(
+            "owner none no owner-message capture in this test\n", encoding="utf-8")
+
+    def ledger(self, slug):
+        return self.repo / "records" / "workstreams" / slug / "WORK_LEDGER.csv"
+
+    def hits(self, r):
+        return [ln for ln in r.stdout.splitlines() if ln.startswith("HIT ")]
+
+    def test_existing_st01_fixture_found(self):
+        r = self.ask("ST-01", env={"RECORDS_ONLY": "1"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(any(h.startswith("HIT ST-01  example-store:") and "authoritative" in h for h in self.hits(r)),
+                        r.stdout)
+        self.assertIn("Seed example-store workstream", r.stdout)
+        self.assertIn("COVERAGE: COMPLETE", r.stdout)
+        self.assertRegex(r.stdout.splitlines()[0], r"^PRE-ASK CHECK RUN 2026-12-12T15:00Z \| by .* \| terms\(all\)")
+
+    def test_ledger_only_branch_change_and_local_work_found(self):
+        self.ok(run(["git", "checkout", "-q", "-b", "pod-ledger"], self.repo))
+        self.append(self.ledger("example-podcast"), "POD-09,1,Approve sponsor read for episode 4,Open,Owner,,\n")
+        self.ok(run(["git", "commit", "-qam", "ledger only"], self.repo))
+        self.ok(run(["git", "push", "-q", "origin", "pod-ledger"], self.repo))
+        self.ok(run(["git", "checkout", "-q", "-b", "unpushed", "main"], self.repo))
+        self.append(self.ledger("example-store"), "ST-05,1,Confirm sponsor read wording,Open,Owner,,\n")
+        self.ok(run(["git", "commit", "-qam", "local only"], self.repo))
+        self.ok(run(["git", "checkout", "-q", "main"], self.repo))
+        self.append(self.ledger("example-store"), "ST-06,1,Sponsor read draft for review,Open,Owner,,\n")
+        r = self.ask("sponsor read", env={"RECORDS_ONLY": "1"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        hits = "\n".join(self.hits(r))
+        self.assertRegex(hits, r"HIT POD-09  example-podcast: .*\[origin/pod-ledger@\w+ candidate\]")
+        self.assertRegex(hits, r"HIT ST-05  example-store: .*\[local unpushed@\w+ \(not pushed\) candidate\]")
+        self.assertRegex(hits, r"HIT ST-06  example-store: .*\[WORKTREE \(uncommitted\) candidate\]")
+        self.assertIn("every record hit is on a candidate copy", r.stdout)
+        # a branch that changes nothing searched is not listed as a copy
+        self.ok(run(["git", "checkout", "-q", "-b", "docs-only"], self.repo))
+        (self.repo / "NOTES.md").write_text("unrelated\n", encoding="utf-8")
+        self.ok(run(["git", "add", "NOTES.md"], self.repo))
+        self.ok(run(["git", "commit", "-qm", "docs"], self.repo))
+        self.ok(run(["git", "checkout", "-q", "main"], self.repo))
+        self.assertNotIn("docs-only", self.ask("sponsor read", env={"RECORDS_ONLY": "1"}).stdout)
+
+    def test_missing_required_sources_produce_incomplete_coverage(self):
+        shutil.rmtree(self.pf)
+        r = self.ask("zebra crossing")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("pf       MISSING", r.stdout)
+        self.assertIn("owner    MISSING", r.stdout)
+        self.assertIn("This is not \"no record\"", r.stdout)
+        self.assertIn("COVERAGE: INCOMPLETE", r.stdout)
+        self.assertNotIn("NO RECORD FOUND", r.stdout)
+        # records that could not be refreshed are stale, never verified
+        (self.repo / ".git" / "rk_last_full_fetch").unlink()
+        r = self.ask("zebra crossing", env={"RECORDS_ONLY": "1", "NO_FETCH": "1"})
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("records  STALE", r.stdout)
+        # a waiver with a reason is explicit coverage, not a silent skip
+        (self.repo / "records" / "tools" / "sources.conf").write_text(
+            "project_files none no project files in this repository\nuploads none no uploads\n"
+            "owner none owner answers live in DECISION_LOG.md only\n", encoding="utf-8")
+        r = self.ask("zebra crossing")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("pf       WAIVED     no project files in this repository", r.stdout)
+        self.assertIn("COVERAGE: COMPLETE", r.stdout)
+
+    def test_known_review_inside_the_date_window_appears(self):
+        self.append(self.ledger("example-store"),
+                    "ST-07,1,Security review of checkout flow,Done,Owner,,2026-12-05T10:00Z\n"
+                    "ST-08,1,Security review of payments,Done,Owner,,2026-11-01T10:00Z\n")
+        self.commit(self.repo, "reviews")
+        self.ok(run(["git", "fetch", "-q", "origin"], self.repo))
+        self.ok(run(["git", "push", "-q", "origin", "main"], self.repo))
+        r = self.ask("security review", "--since", "2026-12-01", "--until", "2026-12-12", env={"RECORDS_ONLY": "1"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ids = [h.split()[1] for h in self.hits(r)]
+        self.assertIn("ST-07", ids)
+        self.assertNotIn("ST-08", ids)
+        self.assertIn("| window 2026-12-01..2026-12-12", r.stdout)
+        self.assertEqual(self.ask("x", "--since", "2026-02-30", env={"RECORDS_ONLY": "1"}).returncode, 2)
+
+    def test_negative_answer_includes_source_coverage_and_near_matches(self):
+        self.append(self.ledger("example-store"),
+                    "ST-07,1,Security review of checkout flow,Done,Owner,,2026-12-05T10:00Z\n"
+                    "ST-08,1,Security audit of payments,Done,Owner,,2026-11-01T10:00Z\n")
+        self.commit(self.repo, "reviews")
+        self.ok(run(["git", "push", "-q", "origin", "main"], self.repo))
+        r = self.ask("review|audit", "payments", "--since", "2026-12-01", env={"RECORDS_ONLY": "1"})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.hits(r), [])
+        self.assertIn("NO RECORD FOUND", r.stdout)
+        self.assertIn("COVERAGE\n  records  VERIFIED", r.stdout)
+        self.assertRegex(r.stdout, r"NEAR-MATCH example-store: ST-08 .*outside the date window \(2026-11-01\)")
+        self.assertRegex(r.stdout, r"NEAR-MATCH example-store: ST-07 .*matched review\|audit; missing payments")
+        self.assertIn("Near-matches: 2.", r.stdout)
+
+    def test_authorized_workstream_search_returns_no_unrelated_private_content(self):
+        self.waive_owner()
+        self.append(self.ledger("example-podcast"), "POD-09,1,Sponsor ACME pays 4000 per read,Open,Owner,,\n")
+        self.append(self.ledger("example-store"), "ST-05,1,Store banner refresh,Open,Owner,,\n")
+        self.commit(self.repo, "rows")
+        self.ok(run(["git", "push", "-q", "origin", "main"], self.repo))
+        (self.pf / "workstreams" / "example-podcast").mkdir(parents=True)
+        (self.pf / "workstreams" / "example-podcast" / "rates.txt").write_text("ACME rate card\n", encoding="utf-8")
+        (self.pf / "workstreams" / "example-store").mkdir(parents=True)
+        (self.pf / "workstreams" / "example-store" / "brief.txt").write_text("banner brief\n", encoding="utf-8")
+        for env in ({"RK_WORKSTREAM_SCOPE": "example-store"}, {}):
+            args = ("ACME",) if env else ("--workstream", "example-store", "ACME")
+            r = self.ask(*args, env=env)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            # only the RUN and result lines may repeat the searched term itself
+            body = "\n".join(ln for ln in r.stdout.splitlines()
+                             if not ln.startswith(("PRE-ASK CHECK RUN", "NO RECORD FOUND for: ACME ")))
+            for leak in ("ACME", "POD-", "4000", "rates.txt", "example-podcast"):
+                self.assertNotIn(leak, body, leak)
+            self.assertIn("scope: example-store", r.stdout)
+            self.assertIn("searched 1", r.stdout)
+        self.assertEqual(self.ask("--workstream", "example-store", "banner").returncode, 0)
+        r = self.ask("ACME", env={"RK_SCOPE_ROLE": "coordinator"})
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("HIT POD-09  example-podcast:", r.stdout)
+        self.assertIn("HIT PF:workstreams/example-podcast/rates.txt:1", r.stdout)
+
+    def test_phrases_alternatives_and_subject_aliases(self):
+        self.append(self.ledger("example-store"), "ST-05,1,Read the sponsor terms,Open,Owner,,\n"
+                                                  "ST-06,1,Refund policy wording,Open,Owner,,\n")
+        self.commit(self.repo, "rows")
+        self.ok(run(["git", "push", "-q", "origin", "main"], self.repo))
+        r = self.ask("sponsor read", env={"RECORDS_ONLY": "1"})
+        self.assertEqual(r.returncode, 1, r.stdout)  # a phrase is not two loose words
+        self.assertRegex(self.ask("sponsor", "read", env={"RECORDS_ONLY": "1"}).stdout, r"HIT ST-05 ")
+        self.assertEqual(self.ask("returns", env={"RECORDS_ONLY": "1"}).returncode, 1)
+        (self.repo / "records" / "SEARCH_ALIASES.tsv").write_text("# subject\taliases\nreturns\trefund|money back\n",
+                                                                  encoding="utf-8")
+        r = self.ask("returns", env={"RECORDS_ONLY": "1"})
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("returns (aliases: refund, money back)", r.stdout)
+        r = self.ask("--any", "zebra", "refund policy", env={"RECORDS_ONLY": "1"})
+        self.assertRegex(r.stdout, r"HIT ST-06 ")
+
+    def build_owner_index(self, pages, project="myproj", clock=None, extra=()):
+        out = []
+        for i, d in enumerate(pages):
+            p = self.tmp / f"owner_page_{i}.json"
+            p.write_text(json.dumps(dict(d, project_id=project)), encoding="utf-8")
+            out.append(p)
+        idx = self.pf / "evidence" / "owner-messages" / "OWNER_MESSAGES.jsonl"
+        return run([sys.executable, "-I", TOOLS_DIR / "owner_message_index.py", "--index", idx, "--project", project,
+                    *out, *extra], self.tmp, now=clock)
+
+    def owner_clock(self, minutes, base=None):
+        import datetime as _dt
+        base = base or _dt.datetime.now(_dt.timezone.utc)
+        return (base + _dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%MZ")
+
+    def owner_page(self, thread, mid, body):
+        return {"thread_id": thread, "cursor": None, "next_cursor": None, "has_more": False,
+                "messages": [{"id": mid, "created_at": "2026-12-10T10:00:00Z", "author": "user", "body": body}]}
+
+    def test_reg042_owner_freshness_is_per_thread(self):
+        import datetime as _dt
+        base = _dt.datetime.now(_dt.timezone.utc)
+        at = lambda minutes: self.owner_clock(minutes, base)
+        a, b = self.owner_page("t_a", "cmsg_00a", "thread a"), self.owner_page("t_b", "cmsg_00b", "thread b")
+        self.assertEqual(self.build_owner_index([b], clock=at(-24 * 60)).returncode, 0)
+        self.assertEqual(self.build_owner_index([a], clock=at(0)).returncode, 0)
+        # refreshing thread a must not make the day-old thread b look fresh
+        r = self.ask("zebra", env={"RK_SCOPE_ROLE": "coordinator"}, now=at(5))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        stale = [ln for ln in r.stdout.splitlines() if ln.startswith("  owner    STALE")]
+        self.assertEqual(len(stale), 1, r.stdout)
+        self.assertIn("t_b", stale[0])
+        self.assertNotIn("t_a", stale[0])
+        self.assertIn("COVERAGE: INCOMPLETE", r.stdout)
+        # capturing b again makes both fresh
+        self.assertEqual(self.build_owner_index([b], clock=at(1)).returncode, 0)
+        r = self.ask("zebra", env={"RK_SCOPE_ROLE": "coordinator"}, now=at(5))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("owner    VERIFIED", r.stdout)
+        # a bound workstream needs every thread REGISTRY.md lists for it, each one captured
+        reg = self.repo / "records" / "REGISTRY.md"
+        reg.write_text(reg.read_text(encoding="utf-8").replace(
+            "| `example-store` | `ST` | Example Online Store | Template | `TBD (create on launch)` |",
+            "| `example-store` | `ST` | Example Online Store | Template | `t_a, t_c` |"), encoding="utf-8")
+        r = self.ask("--workstream", "example-store", "zebra", now=at(5))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertRegex(r.stdout, r"owner    PARTIAL .*never captured: t_c")
+
+    def test_reg042_import_with_missing_input_then_verify_then_negative_search_is_incomplete(self):
+        missing = self.tmp / "owner_page_lost.json"
+        r = self.build_owner_index([self.owner_page("t_1", "cmsg_001", "use the blue logo")], extra=(missing,))
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        idx = self.pf / "evidence" / "owner-messages" / "OWNER_MESSAGES.jsonl"
+        v = run([sys.executable, "-I", TOOLS_DIR / "owner_message_index.py", "--index", idx, "--verify"], self.tmp,
+                now=None)
+        self.assertEqual(v.returncode, 3, v.stdout + v.stderr)
+        self.assertNotIn("COVERAGE: COMPLETE", v.stdout)
+        r = self.ask("zebra", env={"RK_SCOPE_ROLE": "coordinator"}, now=self.owner_clock(5))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertRegex(r.stdout, r"owner    PARTIAL .*1 input\(s\) failed")
+        self.assertIn("COVERAGE: INCOMPLETE", r.stdout)
+        self.assertNotIn("NO RECORD FOUND", r.stdout)
+
+    def test_owner_capture_coverage_is_required_alongside_index_age(self):
+        import datetime as _dt
+        later = lambda minutes: (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(minutes=minutes)).strftime(
+            "%Y-%m-%dT%H:%MZ")
+        msg = {"id": "cmsg_001", "created_at": "2026-12-10T10:00:00Z", "author": "user", "body": "use the blue logo"}
+        complete = {"thread_id": "t_1", "cursor": None, "next_cursor": None, "has_more": False, "messages": [msg]}
+        self.assertEqual(self.build_owner_index([complete]).returncode, 0)
+        r = self.ask("blue logo", env={"RK_SCOPE_ROLE": "coordinator"}, now=later(5))
+        self.assertIn("owner    VERIFIED", r.stdout)
+        self.assertIn("HIT MSG 2026-12-10T10:00:00Z", r.stdout)
+        r = self.ask("zebra", env={"RK_SCOPE_ROLE": "coordinator"}, now=later(5))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        # age alone: an old index is stale even though every thread was complete
+        r = self.ask("zebra", env={"RK_SCOPE_ROLE": "coordinator"}, now=later(45))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("owner    STALE", r.stdout)
+        self.assertIn("INDEX_MAX_AGE_MIN=30", r.stdout)
+        # INDEX_MAX_AGE_H is migrated, never silently ignored; both names at once is an error
+        r = self.ask("zebra", env={"RK_SCOPE_ROLE": "coordinator", "INDEX_MAX_AGE_H": "1"}, now=later(45))
+        self.assertIn("MIGRATE INDEX_MAX_AGE_H=1 read as INDEX_MAX_AGE_MIN=60", r.stdout)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        r = self.ask("zebra", env={"INDEX_MAX_AGE_H": "1", "INDEX_MAX_AGE_MIN": "30"})
+        self.assertEqual(r.returncode, 2)
+        # coverage alone: a fresh index with a missing page is partial, whatever its age
+        partial = {"thread_id": "t_2", "cursor": None, "next_cursor": "c2", "has_more": True,
+                   "messages": [dict(msg, id="cmsg_002", body="other")]}
+        self.assertEqual(self.build_owner_index([partial]).returncode, 3)
+        r = self.ask("zebra", env={"RK_SCOPE_ROLE": "coordinator"}, now=later(5))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertRegex(r.stdout, r"owner    PARTIAL .*1 thread\(s\) partial or unknown \(t_2\)")
+        # a bound thread with no thread id in REGISTRY.md cannot claim owner coverage
+        r = self.ask("--workstream", "example-store", "zebra", now=later(5))
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("no thread id for workstream example-store in REGISTRY.md", r.stdout)
+        # a tampered generation is unverified, not searched as if valid
+        gen = next((self.pf / "evidence" / "owner-messages" / "OWNER_MESSAGES.generations").iterdir())
+        cur = json.loads((self.pf / "evidence" / "owner-messages" / "OWNER_MESSAGES.current.json").read_text())
+        (self.pf / "evidence" / "owner-messages" / "OWNER_MESSAGES.generations" / cur["generation"] /
+         "index.jsonl").write_text("{}\n", encoding="utf-8")
+        r = self.ask("zebra", env={"RK_SCOPE_ROLE": "coordinator"}, now=later(5))
+        self.assertIn("owner    UNVERIFIED current index generation failed verification", r.stdout)
+        self.assertTrue(gen.exists())
+
+    def test_project_file_counts_per_source(self):
+        self.waive_owner()
+        (self.pf / "drafts").mkdir()
+        (self.pf / "drafts" / "plan.md").write_text("launch plan\n", encoding="utf-8")
+        (self.pf / "drafts" / "blob.bin").write_bytes(b"\x00\x01\x02binary")
+        (self.pf / "drafts" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+        r = self.ask("zebra")
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("pf       PARTIAL    eligible 2, searched 1, skipped 0, failed 0, unsupported 1, media 1",
+                      r.stdout)
+        self.assertIn("NOT SEARCHED  project file unsupported: drafts/blob.bin (application/octet-stream)", r.stdout)
+        (self.pf / "drafts" / "blob.bin").unlink()
+        r = self.ask("launch plan")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("HIT PF:drafts/plan.md:1", r.stdout)
+        self.assertNotIn("launch plan\n", r.stdout.split("\n", 1)[1])  # text only with SHOW_LINES=1
+        self.assertIn("NOTE: no decision or ledger entry matched", r.stdout)
+
+    def test_pre_ask_wrapper_is_thin_and_portable(self):
+        body = (TOOLS_DIR / "ask_once_check.sh").read_text(encoding="utf-8")
+        code = [ln for ln in body.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+        self.assertEqual(code, ['exec python3 -I "$(dirname "$0")/ask_once.py" "$@"'])
+        src = (TOOLS_DIR / "ask_once.py").read_text(encoding="utf-8")
+        for gnu in (r"date -d", r"stat -c", r"readlink -f", r"\[\"file\"", r"\bawk\b", r"\[\"sed\""):
+            self.assertIsNone(re.search(gnu, src), gnu)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

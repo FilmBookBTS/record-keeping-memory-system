@@ -1,0 +1,31 @@
+# Chat Memory & Workstream Records Starter (`your-project-records`)
+
+> **Keep This Repository PRIVATE:** Store your real project decisions, open questions, regression ledgers, and workstream state in a **private** GitHub repository—separate from both public open-source code and production secrets.
+
+## Layout
+- `REVIEW.md` — Tamper-proof review rubric read from `main` (max 3 review rounds).
+- `.github/workflows/records-ci.yml` — Full-history (`fetch-depth: 0`) CI running `check_records.sh`, `privacy_check.py`, and the automated tool test suite.
+- `records/REGISTRY.md` — One-line index of all active workstream threads.
+- `records/REGRESSIONS.md` — **Tier 1** system & coordination regressions (mapped 1-to-1 to automated tests).
+- `records/workstreams/<slug>/` — One isolated folder per project/workstream (`example-store`, `example-podcast`, etc.), each with its own `STATE.md`, `REGRESSIONS.md` (**Tier 2** workstream invariants), `WORK_LEDGER.csv`, `DECISION_LOG.md`, `QUESTION_ROUTING.csv`, and `EXTERNAL_HASHES.tsv`.
+- `records/ops/` — `THREE_DAY_CHECK.md` (Cloud Scheduled Task + offline Dreaming audit), `CHECK_LOG.md`, and `VARIANCE_LOG.md`.
+- `records/evidence/` — `SCOPE` and `CAPTURE_MANIFEST.csv` (raw backup coverage metadata; raw full-body JSONL logs stay in private cloud storage, never in Git).
+- `records/tools/` — Deterministic Layer-3 scripts and automated tests (`tests/test_starter_tools.py`). `rk_validate.py` is the one canonical validator (Python 3.8+ standard library, the same file rk-guard ships); `check_records.sh`, `refresh_sums.sh`, `build_index.sh` and `mark_superseded.sh` are thin wrappers around it. `ask_once_check.sh` is the pre-ask check (a one-line wrapper around `ask_once.py`: per-source coverage, exit 3 when incomplete, `INDEX_MAX_AGE_MIN`); `route_answer.py` moves an owner answer through its lifecycle in `QUESTION_ROUTING.csv` and `ROUTING_EVENTS.csv` and keeps the workstream's `STATE.md` count; `owner_message_index.py` builds the verified owner-message index. Also `privacy_check.py` and `diff_to_regression.py`.
+- `records/rk-config.json` — schema version, minimum validator version and `initialized_utc` (empty until you initialize).
+- `records/EVIDENCE.csv` and `records/workstreams/<slug>/EVIDENCE.csv` — evidence identity: one row per ledger item and evidence reference with the SHA-256 `verified_digest` last reviewed. When evidence changes, `check_records.sh` fails until someone records a review: `python3 -I records/tools/rk_validate.py review --ledger ST-01 --ref records/workstreams/example-store/STATE.md --note "what you checked"`. To end an association, keep its row with `--result retired --note "why"`; against a base, a row removed from an item that is not `Dropped` fails (`EVIDENCE_REMOVED`) unless it is retired or the replacing row's note says `replaces <old reference>`.
+
+## Start
+This starter ships uninitialized: no owner decisions, no check runs and no deadlines. When you adopt it, replace the
+example workstreams in `records/REGISTRY.md`, then start the clocks (ask the owner about a scheduled check and run
+the first check within 3 days):
+```bash
+python3 -I records/tools/rk_validate.py init
+```
+
+## Quick Verify
+```bash
+bash records/tools/refresh_sums.sh
+bash records/tools/check_records.sh
+python3 -I records/tools/privacy_check.py
+python3 -I records/tools/tests/test_starter_tools.py
+```

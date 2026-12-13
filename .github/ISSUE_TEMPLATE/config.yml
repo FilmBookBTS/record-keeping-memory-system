@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security or privacy problem privately
+    url: https://github.com/FilmBookBTS/record-keeping-memory-system/security/advisories/new
+    about: Do not open a public issue for these. See SECURITY.md.
+  - name: Read the known limits
+    url: https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/LIMITATIONS.md
+    about: What the hooks and checks enforce, what is only guidance, and what is not established.

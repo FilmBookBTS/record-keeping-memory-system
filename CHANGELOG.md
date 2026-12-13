@@ -1,0 +1,309 @@
+# Changelog
+
+All notable changes to the Record-Keeping Memory System and `rk-guard` plugin are documented here.
+
+## 1.0.3 — 2026-12-12
+
+`rk-guard` 1.0.3, records starter 1.0.3 and chat edition 1.0.3, released together. The final GO fixes, the sign-off
+fixes and the three waves below make up the release. Codex audit references are `RK-0NN`; regression rows are in `plugins/rk-guard/REGRESSIONS.md`. The four
+release ZIPs and `SHA256SUMS` are built from a reviewed file allowlist by `tools/build_release.py` and checked by
+`tools/verify_release.py` (see [docs/INSTALL.md](docs/INSTALL.md)).
+
+### Final GO fixes (Codex final check: `B1`, `B2`, `B5` and two small fixes)
+
+Regression rows `REG-050`–`REG-054`. Each fix has a test that failed before the fix and passes after it.
+
+#### Fixed
+- **One home per message id** (`REG-050`, `B1`): `owner_message_index.py` compares a message id with the thread
+  and project it is already indexed under, in the current index or earlier in the same run. A page that carries the
+  id under another thread or project stops the import (exit 4) and nothing is published, so a reused id can never
+  move into another workstream. Every project field (`project_id`, `projectId`, `project`) and thread field
+  (`thread_id`, `threadId`) of a page and of each message is compared on its own; fields that disagree also stop the
+  import. A 1.0.2 index row that named no thread is adopted by the first page that carries it.
+- **An unverifiable owner answer withdraws the capture at any stage** (`REG-051`, `B2`): an `UNVERIFIABLE` event
+  now says what could not be read. `capture --unverifiable` records `owner-answer-unverifiable`: it may follow any
+  stage before `RECONCILED`, including `DELIVERED`, `VISIBLY_RECORDED` and `APPLIED`, and nothing is recorded,
+  applied, reconciled or receipted until the answer is captured again. The same owner message can then be captured
+  again (a new event, never `ALREADY RECORDED`); a different answer needs `correct`. `recorded --unverifiable`
+  records `owning-thread-unverifiable` and leaves the capture standing. Placeholder answers (`UNVERIFIABLE`,
+  `UNKNOWN`, `TBD`, `N/A`, `NONE` and similar) are refused by `route_answer.py` and fail the validator. The two kinds
+  replace the single `unverifiable` kind, which no release used.
+- **Strict recovery notice** (`REG-052`, `B5`): while recovery is open, the only owner message allowed is a
+  standalone notice matched as a whole: it announces the compaction and says the skills are being reloaded or the
+  records re-read, and nothing else ("Context was compacted; reloading skills and re-reading records before
+  continuing."). A keyword and a length are no longer enough, so "Context was compacted and the rollout is
+  finished." and "I finished the compact version of the report." stay blocked. After recovery, the first owner
+  message must say that the context was compacted; the word "compact" alone does not count.
+- **Negation binds to the claim** (`REG-053`): "There is no doubt that the answers are reconciled." needs a receipt,
+  while "The answers are not reconciled. I have no receipt yet." still does not.
+- **Question id spellings in the router** (`REG-054`): `route_answer.py` finds a question by its number before it
+  writes, so `ask` refuses `ST-Q01` when `ST-Q1` exists and the other commands write the stored spelling.
+
+### Sign-off fixes (Codex final review: `B1`–`B5` and three small fixes)
+
+Regression rows `REG-042`–`REG-049`. Each fix has a test that failed before the fix and passes after it.
+
+#### Fixed
+- **Owner-message coverage** (`REG-042`, `B1`): a generation's manifest records its input status: the coverage
+  verdict, the reasons, and every failed input, kept until that file is read successfully or given up with
+  `--forget-failed`. `owner_message_index.py --verify` and `ask_once.py` report such a generation as incomplete
+  (exit 3, `PARTIAL`), never as `COVERAGE: COMPLETE`; a generation built by an older tool, with no input status,
+  counts as incomplete. A message whose own project or thread contradicts its page stops the import (exit 4).
+  Freshness is checked per required thread from that thread's own capture time, so refreshing thread A no longer
+  makes a day-old thread B look fresh.
+- **Receipts need a captured owner answer** (`REG-043`, `B2`): every stage after `CAPTURED` needs a standing
+  `CAPTURED` owner-message event whose reference is one valid message id, and a non-empty `OwnerAnswer`. An
+  `UNVERIFIABLE` owner record withdraws the capture until the answer is captured. The rule is in the shared
+  event-chain check, so `route_answer.py` refuses and CI fails alike; `route_answer.py status` lists a forged row as
+  `RECONCILED without a verified receipt` and prints no `RECEIPT` or `ANSWER_ACCEPTED(...)` line for it.
+- **Removed evidence** (`REG-044`, `B3`): under `--compare-base`, evidence keys are compared in both directions. An
+  association that disappears from a ledger item that is not `Dropped` fails (`EVIDENCE_REMOVED`) unless its row
+  stays with the new result `retired` and a review note (`rk_validate.py review --result retired --note ...`), or
+  the replacing row's review note says `replaces <old reference>`.
+- **Commit gate** (`REG-045`, `B4`): the hook no longer reuses an earlier commit-check result. The cache was keyed
+  on the staged tree, which covers neither the working tree that `git commit -a` commits, nor the working-tree
+  privacy scan, nor the clock. Every commit attempt runs the validator and the privacy check.
+- **Compaction recovery** (`REG-046`, `B5`): owner messages and decision cards wait for every recovery step. Until
+  the skills are reloaded and the scoped records re-read, the only owner message allowed is a one-sentence
+  compaction notice (one line, at most 160 characters, no question, status or reconciled wording). After that the
+  first owner message must mention the compaction unless a notice already did; this gate is now hard. The
+  announcement is checked where the hook sees owner messages (the host matrix's new `owner_messages` field):
+  `post_message` calls in cloud threads, where a decision card also waits for it, and the final reply at `Stop` on
+  the local CLI. Writes wait for the skill reload and the records re-read only: on the CLI and in subagents a
+  plain-text notice is invisible to the hook before a tool call. The docs now say exactly this.
+- **Push to `main`** (`REG-047`): push targets are matched as whole branch or refspec tokens, so `docs/main-notes` is
+  a feature branch while `main`, `+main`, `HEAD:main`, `SRC:refs/heads/main` and `:main` stay blocked. A push after
+  `-C DIR` or `-c KEY=VALUE` is now recognized.
+- **Negated receipt wording** (`REG-048`): "The answers are not reconciled. I have no receipt yet." no longer
+  triggers `RECEIPT_REQUIRED`; a claim in another clause ("Q1 is open, but Q2 is reconciled") still does.
+- **Question id spellings** (`REG-049`): `QUESTION_ROUTING.csv` compares question ids by number, so `ST-Q1` and
+  `ST-Q01` are one question. Two active versions are `ROUTING_DUPLICATE_ACTIVE`; the same version under both
+  spellings is also `ROUTING_DUPLICATE`.
+
+#### Deferred to 1.0.4
+- The merge gate can still fire on merge-command wording quoted inside other text.
+- Relative links in the chat edition.
+- `ResourceWarning` noise in the test output.
+
+### Wave 3 (Codex audit Stages 9 and 10, with `RK-037` and `RK-040`)
+
+#### Added
+- **Host compatibility matrix** (`REG-040`, `RK-040`): the hook carries a versioned matrix (`COMPAT_MATRIX_VERSION`
+  1.0.3) for Claude Code Projects Beta and Claude Code CLI (supported), regular claude.ai chat (prompt-only, no hooks)
+  and Codex CLI (experimental until it has its own end-to-end tests). `rk_guard.py --compat` prints it, `RK_HOST`
+  overrides detection, and `SessionStart` reports the coverage limits of an experimental or unknown host.
+  [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) is checked against the code by a test.
+- **Repository-level checks** (`REG-041`, `RK-066`): `tests/test_repository.py` holds the checks that span
+  components (identical skills in the plugin and chat edition, identical validator copies, one version everywhere,
+  regression references, prompt template sizes, docs that build without the private archive, README test counts).
+  The plugin and starter suites now pass with only their own folder.
+- **Synthetic demo fixture** (`RK-060`, `RK-061`, `RK-062`): `tools/demo_fixture.py` builds an invented
+  `example-store` repository with a fixed clock; `tools/record_demo.py`, `tools/readme_art.py` and
+  `tools/build_site.py` use it and the recorded test results (`tools/record_results.py`,
+  `docs/examples/test-results-1.0.3.json`) instead of anything under `docs/archive/`.
+- **Hook benchmark** (`RK-068`): `plugins/rk-guard/tests/bench_hooks.py` prints median and p95 per hook event.
+- **Release tools** (`RK-001`, `RK-057`–`RK-059`): `tools/build_release.py` builds `public-release.zip`,
+  `rk-guard-1.0.3.zip`, `records-starter-1.0.3.zip` and `chat-edition-1.0.3.zip` with fixed timestamps from
+  `tools/release/ALLOWLIST`; `tools/verify_release.py` extracts each into an empty folder, runs its tests and a strict
+  privacy scan of every file, file name and ZIP header.
+
+#### Changed
+- **`DONE` matching** (`REG-039`, `RK-037`): a reply is refused (soft gate) only when it names a structured `DONE`
+  item ID in the thread's scope, or an alias that belongs to exactly one item in scope. Wording shared by two
+  workstreams, aliases seen from an unbound thread and items without an ID give an `RK_GUARD_ADVISORY` note instead.
+- **Honest documentation** (`RK-030`, `RK-067`, `RK-075`–`RK-082`): [docs/LIMITATIONS.md](docs/LIMITATIONS.md) has
+  an event-by-event matrix, a rule-by-rule D-185 matrix and a table that separates dispatch-payload isolation,
+  worker context isolation (not established) and record isolation for `"go"`. The unmeasured "under 50 ms" claim is
+  replaced by measured numbers. The roast skill describes its own 4-part format. Template A is 1,266 characters;
+  Templates B and C keep a verbatim handoff out of Git until it is reviewed. Install docs name the whole starter,
+  the scheduled check is read-only toward production and writes only a records pull request, and corrections are
+  classed as one-time, candidate or standing before a regression is added.
+- **Test IDs** (`RK-062`): fixtures use the invented `ST-`/`POD-`/`SH-` namespaces.
+- **Templates** (`RK-063`): issue and pull request templates describe the 1.0.3 layout and commands.
+- **CI** (`RK-072`, `RK-073`): the starter's `records-ci.yml` pins `actions/checkout` to a full commit SHA without
+  persisted credentials; the macOS job runs the current plugin, starter and repository tests.
+- Version 1.0.3 everywhere: `plugin.json`, `marketplace.json`, the validator, the hook, `rk-config.json`, the READMEs.
+
+#### Removed
+- The README video embed is held until the video is reviewed for private data (`RK-065`).
+- Links to `docs/archive/`: the v1.x history stays in the private repository and is not part of the release.
+
+### Wave 2 (Codex audit Stages 4, 6, 7 and 8)
+
+Regression rows `REG-018`, `REG-020` and `REG-031`–`REG-038`.
+
+#### Added
+- **Pre-ask coverage** (Stage 4, `REG-018`; `RK-009`–`RK-016`, `RK-051`): `ask_once.py` (standard library only) with
+  `ask_once_check.sh` as a one-line wrapper. It searches the authorized workstream and the shared records, never
+  another workstream's records, project-file folders or owner threads; reads every unmerged remote branch, unpushed
+  local branch or uncommitted change that alters any searched file (ledger-only changes included); reports each
+  source as `VERIFIED`, `STALE`, `MISSING`, `PARTIAL`, `UNVERIFIED` or `WAIVED` with counts; exits 3 (`INCOMPLETE`)
+  instead of "no record" when a required source was not covered; supports phrases, `a|b` alternatives,
+  `records/SEARCH_ALIASES.tsv`, `--any`, `--since`/`--until`; parses CSV rows; prints near-matches on a negative
+  answer (`REG-016`); and needs a complete, verified owner-index generation younger than `INDEX_MAX_AGE_MIN`.
+  `records/tools/sources.conf` names required sources and waivers with reasons.
+- **Receipt lifecycle** (Stage 7, `REG-037`; `RK-024`, `RK-039`): `route_answer.py` and `ROUTING_EVENTS.csv`
+  (`ASKED` → `CAPTURED` → `DISPATCH_AUTHORIZED` → `DELIVERED` → `VISIBLY_RECORDED` → `APPLIED` → `RECONCILED`, plus
+  `FAILED`, `SUPERSEDED`, `WITHDRAWN`, `UNVERIFIABLE`). Each step needs its kind of proof (a transport
+  acknowledgment cannot reconcile), receipts are idempotent, a correction adds a new version and marks the old one
+  `SUPERSEDED`, and the owning workstream's `STATE.md` count is reconciled. The validator checks the trail.
+- **Hook event matrix** in `plugins/rk-guard/README.md` (`RK-030`).
+
+#### Changed
+- **Recovery and hook state** (Stage 6, `REG-031`–`REG-036`; `RK-031`–`RK-036`, `RK-038`, `RK-043`): compaction
+  notice, skill reload and the scoped `records/` re-read are separate obligations, so reloading the skill alone no
+  longer ends the lockout; a failed or unknown tool result never counts as success. State is locked per
+  `(session, agent)`, replaced atomically, private (`0600` in a `0700` directory), expired after 7 days, and
+  quarantined when corrupt; failures are typed `RK_GUARD_DIAG[CODE]` diagnostics. Commit checks share one deadline
+  inside the 25 s hook timeout. Reconciled claims need a structured receipt; source citations must match the
+  revision and workstream last checked; the soft-gate escape is counted per incident and recorded as unresolved.
+- **Hook cost** (optimizations #1–#3, `REG-034`): `hooks.json` matchers start Python only for handled tools, state is
+  written only when it changed, and the Git revision is read from `.git` without a subprocess.
+- **Owner-message index** (Stage 8, `REG-038`; `RK-045`–`RK-050`): coverage comes from pagination chains (a missing
+  page is incomplete, exit 3); edited and completed bodies keep their revisions by `(id, digest)`; `--project` is
+  required and foreign or unlabelled pages exit 4 until resolved; each import publishes a versioned generation
+  (index, coverage, watermark, manifest) atomically, and an interrupted import keeps the previous one.
+- `INDEX_MAX_AGE_H` (documented in 1.0.2) is read as `INDEX_MAX_AGE_MIN` = hours × 60 with a `MIGRATE` line; setting
+  both is an error.
+
+#### Not in this wave
+- `RK-037` (scoped `DONE` matching) and `RK-040` (host adapter matrix): done in Wave 3.
+
+### Wave 1 (Codex audit Stages 1, 2, 3 and 5)
+
+#### Added
+- **One canonical validator, `rk_validate.py`** (Stage 2, `REG-030`; `RK-020`–`RK-023`, `RK-042`, `RK-051`–`RK-055`):
+  Python 3.8+ standard library only, shipped byte-identical in `plugins/rk-guard/validator/` and
+  `starter-template/records/tools/`. It validates an explicit snapshot (`worktree`, `index` or `tree:REV`), prints
+  its version, the schema version and a content certificate in every result, and reports legacy repositories and
+  version mismatches (`records/rk-config.json`). `check_records.sh`, `refresh_sums.sh`, `build_index.sh` and
+  `mark_superseded.sh` are now thin wrappers; `SHA256SUMS` is generated and verified from one inventory and handles
+  spaces in file names; `build_index.sh` reads Git in batches and keeps rows of stores it did not fully scan.
+- **Evidence identity, `REG-017`** (Stage 3, `RK-003`): `EVIDENCE.csv` (root and per workstream) records, per ledger
+  row and reference, the SHA-256 `verified_digest` last reviewed. Changed, deleted or renamed evidence fails until
+  `rk_validate.py review` records a review; section references (`path#heading` or `<!-- rk:section id -->`) ignore
+  unrelated edits; external evidence is reported as `UNKNOWN`; prose-only evidence is a migration finding. With
+  `--compare-base`, a digest changed without a new `verified_utc` and `review_note` fails. Git dates and file
+  modification times are not used.
+- **Schemas** (Stage 5, `REG-019`, `REG-021`–`REG-029`; `RK-017`–`RK-029`, `RK-058`): one decision-ID parser for
+  `D-nn`, `BF-nn`, `Q-nn` and `<PREFIX>-Dnn` (numeric duplicates, structured quoted owner words, cross-branch
+  clashes across every registered log, ledger and routing file); exact ledger status grammar; `[A10]` no longer
+  satisfies `[A1]`; "Done partial" is an error; strict calendar dates and one `due:` shape; `QUESTION_ROUTING.csv`
+  rows, receipts and forward-only transitions; `STATE.md` over 2,048 UTF-8 bytes is a warning and over 4,096 an error, and
+  its open-question count must match (always an error); registry prefixes and required workstream files; Tier 1 test references must exist;
+  `diff_to_regression.py` writes `| ID | Date | Rule | Check |` with the next `<PREFIX>-REG-NNN`;
+  `mark_superseded.sh` accepts prefixed decision IDs and checks they exist; `privacy_check.py` allows reviewed UTF-8
+  text formats only.
+- The rk-guard commit gate runs the plugin's own validator on the staged snapshot (the working tree for
+  `git commit -a`) when the repository has `records/rk-config.json`, and caches by snapshot and validator identity.
+  Repositories without it keep the 1.0.2 behaviour.
+- Legacy repositories (no `records/rk-config.json`) are validated as advice: findings are reported as `WARN` or
+  `MIGRATE` and the check exits 0, so upgrading the plugin never blocks an existing repository. Secrets and
+  `SHA256SUMS` integrity still fail, as they did in 1.0.2.
+
+#### Changed
+- **Starter is reproducible on any date** (Stage 1, `REG-022`; `RK-002`, `RK-004`–`RK-008`, `RK-069`): it ships
+  uninitialized (`rk-config.json`), with no owner decisions, no check runs, no fixed Dec 10/13 dates and no
+  orphaned references; deadlines start at `rk_validate.py init`. Check-log runs need a valid header, consecutive
+  numbers, `SOURCE`, `RESULT: COMPLETE` and a past run time; runs on unmerged branches count as pending only.
+  Tests use a controlled clock.
+- The starter's `records/REGRESSIONS.md` ships empty for the adopter; the kit's incidents live in one canonical
+  register, `plugins/rk-guard/REGRESSIONS.md` (`RK-028`), checked by `tools/check_regression_refs.py` in CI.
+- Decision tables now read `| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) | Source |`; the registry
+  has a `Prefix` column.
+
+#### Not in this wave
+- `ask_once_check.sh`: its coverage model and GNU-only calls were rewritten in Stage 4 (Wave 2).
+
+## `rk-guard` 1.0.2 — 2026-12-10
+
+### Added
+- **`REG-016` (negative answers):** a new Boot & Recovery rule in the `record-keeping` skill (plugin and
+  chat edition): a "none found" answer comes from a brief that uses the owner's word and its loose
+  equivalents with a date window, lists every near-match and why it does not apply, and keeps those
+  near-matches when relayed. Enforced as skill guidance; `test_reg016_negative_answer_rule_in_both_skills`
+  checks that both skill files carry the rule and stay identical (14 plugin tests, 24 offline tests in all).
+
+### Removed
+- **Creative-generation gate** (former Gate 7): the prompt-anchor check and its environment settings, the
+  creative skill list, and the image/browser tool-prefix routing with its creative-tool compaction lock.
+  It guarded image and video generation, which is outside a records and memory plugin. `REG-008` is
+  retired; `test_observe_mode_escape_hatch` keeps the observe-mode and escape-hatch checks. The
+  post-compaction lockout on mutating tools (`REG-005`) is unchanged.
+
+### Fixed
+- `test_rk_guard.py` imports on Python 3.8 and 3.9 (`from __future__ import annotations`).
+- Tests use `cmsg_example_*` for invented message ids, and the starter template's privacy test builds
+  its fake token at run time, so repository-level privacy scans of this project stay clean.
+
+## v2.0.0 (`rk-guard` 1.0.1) — 2026-12-10
+
+Major architectural milestone pairing the Git-backed `records/` kit with a deterministic
+stdlib-only Claude Code plugin (`rk-guard`), Two-Tier Regression Ledgers, autonomous Cloud
+Scheduled Tasks, and live-verified multi-workstream isolation in Claude Code Projects Beta.
+
+### Added
+- **`plugins/rk-guard` (`1.0.1`):**
+  - Fail-closed `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart` (fresh boot +
+    post-compaction), and local CLI `Stop` hooks (`hooks/rk_guard.py`, `onFailure: "block"`).
+  - 3 lean, progressively disclosed skills: `record-keeping`, `verify-facts`, and `roast`.
+  - Write-only per-workstream auto-binding with automatic Standing Records Thread sweeper
+    detection (`REG-011`).
+  - Per-workstream `STATE.md` `DONE` alias blocking (`REG-012`).
+  - `observe`-mode MCP tool discovery (`rk_guard_tool_discovery.jsonl`, keys only) +
+    `RK_THREAD_SEND_TOOLS` / `RK_THREAD_READ_TOOLS` pinning (`REG-013`).
+  - Fresh `SessionStart` boot pointer (<=1 KB, zero lockout) alongside post-compaction
+    re-read enforcement (`REG-014`).
+  - 13 automated offline regression tests (`plugins/rk-guard/tests/test_rk_guard.py`).
+- **`chat-edition/`:** Standalone `SKILL.md` skills (`record-keeping`, `verify-facts`, `roast`)
+  for regular `claude.ai` chat where plugin hooks do not run.
+- **`starter-template/`:** Clean, generic private-records repository starter (`example-store`,
+  `example-podcast`) with full-history GitHub Actions CI (`fetch-depth: 0`), tamper-proof
+  `REVIEW.md`, Two-Tier `REGRESSIONS.md`, `privacy_check.py`, `diff_to_regression.py`,
+  `THREE_DAY_CHECK.md` (with offline Dreaming audit), and 10 automated tool regression tests.
+- **`"go"` split-before-dispatch protocol (`C-03` mitigation; 1.0.3 corrects what it isolates):** Echoing the
+  clean per-workstream split and waiting for a 1-word `"go"` confirmation prevents combined
+  multi-workstream messages from being auto-attached to worker dispatches in Claude Projects Beta.
+- **Template B (v2):** One-shot ChatGPT workstream handoff prompt that exports both a single
+  downloadable workspace `.zip` and a verbatim Markdown handoff with explicit sandbox-expiry tags.
+- **Documentation:** `CREDITS.md`, `docs/EVOLUTION.md`, `docs/LIMITATIONS.md`, `docs/INSTALL.md`,
+  and `docs/PROMPT_TEMPLATES.md`.
+- **v1.x archive:** the v1.x repository (kit, releases, candidates, tests, research, decision log)
+  moved into an archive folder with its Git history. Since 1.0.3 it stays in the private
+  repository and is not part of the public release.
+
+### Fixed
+- **T18 (`owner_message_index.py`):** Flags 8 KB truncated message bodies and exits `3` until
+  re-fetched with `full_bodies=true` (preserving `prev_sha256` on replacement); enforces
+  `--project` isolation (exit `2` on mismatch).
+- **V-016 (`check_records.sh`):** Checks `CHECK_LOG.md` across available branches before
+  raising overdue alarms when a completed check PR is waiting for merge.
+- **T10b (`check_records.sh`):** Emits an explicit warning on shallow Git clones (`--depth 1`).
+- **D-185 enforcement (`check_records.sh`):** Blocks multi-finding rows (Rule 1), unverified
+  `[A1]`/`[A2]` acceptance parts or `"Done partial"` wording (Rule 2), overdue `due:` tasks
+  (Rule 4), missing verbatim owner quotes in `DECISION_LOG.md` (Family B), and stale
+  `Scheduled task: NONE` lines.
+- **30-minute staleness (`ask_once_check.sh`):** Integer-minute `INDEX_MAX_AGE_MIN=30`.
+
+---
+
+## Earlier Kit Lineage (v1.0 – v1.6.1 Proposals)
+
+- **v1.5.3 (2026-12-02):** Maintenance package addressing multi-branch scheduled-check
+  freshness (`V-016`) and hotfix tooling for `v1.6.0` installations.
+- **v1.6.1 Proposal (2026-11-26 – 2026-12-02):** Hybrid memory review comparing external
+  memory systems; proposed targeted patches for capture coverage, `T18` truncation protection,
+  and original-evidence recovery rather than parallel databases.
+- **v1.6.0 (2026-11-26):** Added 8-column question routing, owner-thread receipt tracking,
+  recovery checkpoints, and capture-coverage manifests.
+- **D-185 Rules (2026-11-26, merged 2026-11-27):** Five hard rules added after a
+  partial-completion incident (one finding per row, evidence per acceptance part, no tracking
+  solely in temporary summaries, recurring stale flags, numbered pre-ask verified questions).
+- **v1.5.2 (2026-11-21 – 2026-11-23):** Standing Records Thread architecture for coordinators
+  without direct local repository access; superseded-draft marking and private owner-message index.
+- **v1.5 / v1.5.1 (2026-11-19):** Multi-source pre-ask checker, ID-conflict detection, and
+  explicit scheduled-check verification.
+- **v1.4 (November 2026):** Strengthened pre-ask verification and historical backfill of
+  previously omitted owner decisions.
+- **v1.0 (2026-11-05):** Initial Git-backed durable operational records (`WORK_LEDGER.csv`,
+  `DECISION_LOG.md`, SHA-256 verification).

@@ -1,0 +1,3 @@
+id,phase,item,status,owner,evidence,verified_utc
+RK-01,0,Initialize this records repository: run python3 -I records/tools/rk_validate.py init,Open,Owner,,
+RK-02,0,Run the 60-second Coordinator go-turn isolation smoke test from the rk-guard README,Open,Owner,,

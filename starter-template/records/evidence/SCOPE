@@ -1,0 +1,3 @@
+project: your-project-records
+boundary: chat-memory-and-workstream-records-only
+private_raw_backups: external-cloud-drive-only (never commit raw JSONL transcripts to Git)

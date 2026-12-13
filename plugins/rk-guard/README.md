@@ -1,0 +1,56 @@
+# rk-guard 1.0.3
+
+Deterministic, standard-library-only Python 3 hooks and three skills for evidence-backed records in
+**Claude Code Projects Beta** (cloud threads and Project Coordinator) and **Claude Code CLI**. **Codex CLI is
+experimental**: there is no end-to-end Codex test yet, so nothing is claimed there (set `RK_HOST=codex-cli` and
+every session says so). The versioned host matrix is `python3 hooks/rk_guard.py --compat`; the repository's
+`docs/COMPATIBILITY.md` explains it.
+
+> **Scope Boundary:** `rk-guard` and `records/` manage chat memory, decisions, regressions, and multi-workstream coordination only. Keep your private project records in a dedicated private Git repository—never mix them into public repositories or production credentials.
+
+## What's Inside
+- `.claude-plugin/plugin.json` — Plugin metadata (`version: 1.0.3`, `engines.claude-code: >=2.1.330`).
+- `hooks/hooks.json` — Fail-closed `PreToolUse` (`onFailure: "block"`), `PostToolUse`, `PreCompact`, `SessionStart` (fresh boot + compaction), and local CLI `Stop`. `PreToolUse`/`PostToolUse` match only the tools a gate uses.
+- `hooks/rk_guard.py` — the hook engine:
+  - Per-`(session_id, agent_id)` state isolation
+  - Safe Standing Records Thread sweeping (never locks out on read-only sweeps; write-only auto-bind or explicit `.rk_scope`)
+  - `DONE` re-ask checks across `records/STATE.md` and `records/workstreams/<slug>/STATE.md`: a structured item ID (`ST-04`) in scope blocks; wording that several items or workstreams share, or an item without an ID, is an advisory note and never blocks
+  - Hard-blocks reconciled claims lacking a structured receipt, combined multi-workstream dispatches, foreign workstream access, direct `main`/force pushes, `gh pr merge` without `RK_OWNER_GO=1`, and commits failing the records check or `privacy_check.py` (repositories with `records/rk-config.json` are checked by the bundled validator on the exact staged snapshot; older ones by their own `check_records.sh`)
+  - `RK_GUARD_MODE=observe|enforce|off`, an MCP tool-name discovery log (keys only, no message bodies) and `RK_THREAD_SEND_TOOLS` / `RK_THREAD_READ_TOOLS` pinning
+  - A versioned host compatibility matrix (`--compat`) and `RK_HOST`
+- `validator/rk_validate.py` — the canonical records validator (standard library only), byte-identical to the records starter's `records/tools/rk_validate.py`.
+- `skills/` — 3 small skills, loaded only when needed:
+  - `record-keeping/SKILL.md`
+  - `verify-facts/SKILL.md`
+  - `roast/SKILL.md` (a 4-part review: strongest case for, top 3 failure modes, verified versus unverified assumptions, the one unanswered hole)
+- `REGRESSIONS.md` — the canonical regression register (plugin, starter and repository rows).
+- `tests/test_rk_guard.py` — the plugin's test suite. It needs only this folder. `tests/bench_hooks.py` measures hook latency.
+
+## Event Matrix (hook engine 1.0.3)
+What each hook event does, and what it does not do (Codex `RK-030`). "Blocks" means the tool call is refused with
+exit 2. "Advisory" means a soft gate that can be passed once per incident; each pass is kept as an `UNRESOLVED`
+exception. "Observes" means state is updated after the tool ran and nothing is refused.
+
+| Event | Runs for | Injects context | Blocks | Advisory | Observes |
+|---|---|---|---|---|---|
+| `SessionStart` (fresh) | — | Boot pointer to the records to read, at most 1 KB | Never | — | Prunes state older than `RK_STATE_TTL_DAYS` (7) |
+| `SessionStart` (after compaction) | — | Recovery instructions and the obligations still open for this `(session, agent)` | Never | — | Opens recovery if `PreCompact` did not run or its state was lost |
+| `PreCompact` | — | — | Never | — | Opens recovery for this `(session, agent)` only: compaction notice, skill reload, and the scoped `records/` files to re-read |
+| `PreToolUse` | `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Glob`, `Grep`, `Bash`, `Skill`, `AskUserQuestion`, `mcp__*`; other tools never start Python | — | Writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first: it announces the compaction and the skill reload or records re-read, and nothing else); foreign workstream files; combined multi-workstream dispatch; reconciled claims without a structured receipt; pushes to `main`, force-pushes and PR merges without the owner's go; commits whose records, validator or privacy checks fail or do not finish inside one 20 s deadline | Soft: unchecked status claims, re-asks of a `DONE` item named by its ID, citations that do not match the last checked revision or workstream. Advisory only (never blocks): wording that may refer to a `DONE` item | — |
+| `PostToolUse` | Same tools | — | Never | — | A successful `Read` of a required records file, a successful records check, skill loads. A failed or unrecognised result never counts as success |
+| `Stop` (local CLI only) | — | — | The final reply, by the same reply checks as `PreToolUse`, once per turn (a second stop in the same turn is not checked) | Same as `PreToolUse` | — |
+
+State lives in `RK_STATE_DIR` (else `$XDG_STATE_HOME/rk-guard`, else `~/.local/state/rk-guard`) as `0600` files in a
+`0700` directory. It is written under a per-session lock with atomic replacement, and only when its content changed.
+Problems are printed as `RK_GUARD_DIAG[CODE]` lines on stderr (`STATE_UNAVAILABLE`, `STATE_CORRUPT`,
+`STATE_LOCK_TIMEOUT`, `STATE_DIR_UNSAFE`, `AUDIT_UNAVAILABLE`, `GIT_UNAVAILABLE`). Corrupt state is quarantined and
+recovery is required again. The plugin gives early feedback only: protected branches and required CI checks on the
+host remain the authoritative controls.
+
+## Run Tests
+```bash
+python3 -I tests/test_rk_guard.py
+python3 -I tests/bench_hooks.py      # median and p95 per hook event on this machine
+```
+Measured on 2026-12-12 (Linux, 4 vCPU, Python 3.13): median 48–52 ms and p95 64–81 ms per hook call, most of it
+Python start-up. There is no "under 50 ms" guarantee.

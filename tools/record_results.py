@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Record which tests exist and whether they pass, for the README results graphic and its counts (Codex RK-075).
+
+Usage: python3 -I tools/record_results.py          run the three suites, write docs/examples/test-results-1.0.3.json
+       python3 -I tools/record_results.py --check  without running anything: exit 1 if the recorded inventory is
+                                                    not exactly the test methods in the suites, or if any recorded
+                                                    result is not a pass (--inventory-only: names only; used by
+                                                    tests/test_repository.py, which is itself one of the suites)
+Recording twice converges: the repository suite checks this file's inventory, so after a test is added the first
+recording marks that check failed and the second records it passing.
+
+The suites: the rk-guard plugin (plugins/rk-guard/tests/test_rk_guard.py), the records starter
+(starter-template/records/tools/tests/test_starter_tools.py) and the repository-level checks
+(tests/test_repository.py). Test counts in README.md and docs/ come from this file. Standard library only.
+"""
+import ast
+import json
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
+SUITES = [
+    ("rk-guard plugin", "plugins/rk-guard/tests/test_rk_guard.py", "plugins/rk-guard"),
+    ("records starter", "starter-template/records/tools/tests/test_starter_tools.py", "starter-template"),
+    ("repository", "tests/test_repository.py", "."),
+]
+
+
+def inventory(path):
+    tree = ast.parse(open(os.path.join(REPO, path), encoding="utf-8").read())
+    names = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            names += [f.name for f in node.body if isinstance(f, ast.FunctionDef) and f.name.startswith("test_")]
+    return sorted(names)
+
+
+RUNNER = r"""
+import importlib.util, json, sys, unittest
+path, out = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("suite_under_test", path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules["suite_under_test"] = mod
+spec.loader.exec_module(mod)
+res = {}
+class R(unittest.TextTestResult):
+    def addSuccess(self, t): super().addSuccess(t); res[t._testMethodName] = "pass"
+    def addFailure(self, t, e): super().addFailure(t, e); res[t._testMethodName] = "fail"
+    def addError(self, t, e): super().addError(t, e); res[getattr(t, "_testMethodName", str(t))] = "error"
+    def addSkip(self, t, r): super().addSkip(t, r); res[t._testMethodName] = "skipped"
+suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
+ok = unittest.TextTestRunner(resultclass=R, verbosity=1).run(suite).wasSuccessful()
+json.dump(res, open(out, "w"))
+sys.exit(0 if ok else 1)
+"""
+
+
+def run_suite(path, cwd):
+    import tempfile
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RK_")}
+    fd, out = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    try:
+        p = subprocess.run([sys.executable, "-I", "-c", RUNNER, os.path.join(REPO, path), out],
+                           cwd=os.path.join(REPO, cwd), capture_output=True, text=True, env=env, timeout=1800)
+        with open(out, encoding="utf-8") as f:
+            results = json.load(f) if os.path.getsize(out) else {}
+    finally:
+        os.unlink(out)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr[-4000:])
+    return sorted(results.items()), p.returncode
+
+
+def main():
+    if "--check" in sys.argv[1:]:
+        with open(OUT, encoding="utf-8") as f:
+            data = json.load(f)
+        problems = []
+        for (label, path, _cwd), rec in zip(SUITES, data["suites"]):
+            names = [n for n, _ in rec["tests"]]
+            if rec["path"] != path or names != inventory(path):
+                problems.append(f"{label}: recorded tests differ from the test methods in {path}")
+            bad = [n for n, r in rec["tests"] if r != "pass"]
+            if bad and "--inventory-only" not in sys.argv[1:]:
+                problems.append(f"{label}: not passing: {', '.join(bad)}")
+        for p in problems:
+            print("record_results:", p)
+        if problems:
+            print("record_results: run python3 -I tools/record_results.py")
+            sys.exit(1)
+        print("record_results: %d tests recorded, all passing" % sum(len(s["tests"]) for s in data["suites"]))
+        return
+    out = {"version": "1.0.3", "note": "Written by tools/record_results.py. Counts in README.md come from here.",
+           "suites": []}
+    failed = False
+    for label, path, cwd in SUITES:
+        tests, rc = run_suite(path, cwd)
+        missing = sorted(set(inventory(path)) - {n for n, _ in tests})
+        tests += [(n, "not-run") for n in missing]
+        failed |= rc != 0 or bool(missing)
+        out["suites"].append({"suite": label, "path": path, "tests": sorted(tests)})
+        print(f"{label}: {sum(1 for _, r in tests if r == 'pass')} of {len(tests)} pass")
+    with open(OUT, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=1)
+        f.write("\n")
+    print("wrote", os.path.relpath(OUT, REPO))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

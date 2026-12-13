@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-labelledby="t d">
+<title id="t">Record-Keeping Memory System mark</title>
+<desc id="d">A ledger page with a check mark.</desc>
+<style>@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1D4ED8"/><stop offset="1" stop-color="#3B82F6"/></linearGradient></defs>
+<rect x="2" y="2" width="116" height="116" rx="28" fill="url(#mg)"/>
+<rect x="30" y="22" width="60" height="76" rx="8" fill="#FFFFFF"/>
+<path d="M40 40H80M40 52H80M40 64H62" stroke="#93C5FD" stroke-width="4" stroke-linecap="round"/>
+<circle cx="82" cy="84" r="19" fill="#16A34A" stroke="#FFFFFF" stroke-width="4"/>
+<path d="M73 84l6 6 11-12" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

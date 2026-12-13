@@ -1,0 +1,16 @@
+{
+  "name": "record-keeping-memory-system",
+  "owner": {"name": "Polyperchon LLC"},
+  "metadata": {"description": "Deterministic record-keeping, two-tier regression ledgers, and multi-workstream isolation for Claude Code Projects Beta, Claude Code CLI, and claude.ai."},
+  "plugins": [
+    {
+      "name": "rk-guard",
+      "source": "./plugins/rk-guard",
+      "description": "Deterministic PreToolUse/PreCompact/SessionStart guardrail and 3 composable skills (record-keeping, verify-facts, roast) for evidence-backed chat memory, two-tier regression ledgers, and multi-workstream isolation.",
+      "version": "1.0.3",
+      "author": {"name": "Polyperchon LLC"},
+      "license": "MIT",
+      "homepage": "https://github.com/FilmBookBTS/record-keeping-memory-system"
+    }
+  ]
+}

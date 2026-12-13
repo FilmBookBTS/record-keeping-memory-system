@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 318" width="1280" height="318" role="img" aria-labelledby="t d">
+<title id="t">How the Record-Keeping Memory System works</title>
+<desc id="d">Five steps from left to right: the owner decides in chat; in the same turn the decision is written to the records folder with the owner's words; before asking the owner anything, a check searches every store; before a chat ends it leaves a checkpoint; a new chat verifies the checkpoint against the records, then works. Step 5 ends in one of three results: recovery verified, recovery incomplete with the gaps named, or recovery conflict, which means stop.</desc>
+<style>.fl{animation:fl 1.2s linear infinite}@keyframes fl{to{stroke-dashoffset:-20}}.g0{opacity:0;animation:g0 10.0s linear infinite}@keyframes g0{0%,0.0%{opacity:0}2.0%,20.0%{opacity:1}24.0%,100%{opacity:0}}.g1{opacity:0;animation:g1 10.0s linear infinite}@keyframes g1{0%,20.0%{opacity:0}22.0%,40.0%{opacity:1}44.0%,100%{opacity:0}}.g2{opacity:0;animation:g2 10.0s linear infinite}@keyframes g2{0%,40.0%{opacity:0}42.0%,60.0%{opacity:1}64.0%,100%{opacity:0}}.g3{opacity:0;animation:g3 10.0s linear infinite}@keyframes g3{0%,60.0%{opacity:0}62.0%,80.0%{opacity:1}84.0%,100%{opacity:0}}.g4{opacity:0;animation:g4 10.0s linear infinite}@keyframes g4{0%,80.0%{opacity:0}82.0%,100.0%{opacity:1}100%,100%{opacity:0}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<defs><linearGradient id="ng" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1D4ED8"/><stop offset="1" stop-color="#3B82F6"/></linearGradient></defs>
+<rect width="1280" height="318" rx="24" fill="#F5F8FF" stroke="#DCE3F0" stroke-width="1.5"/>
+<text x="44" y="42" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="14" fill="#1D4ED8" font-weight="700" letter-spacing="1.8">HOW IT WORKS</text>
+<rect x="46" y="70" width="208" height="150" rx="16" fill="#0B1B3F" fill-opacity=".06"/>
+<rect x="44" y="64" width="208" height="150" rx="16" fill="#FFFFFF" stroke="#DCE3F0" stroke-width="1.5"/>
+<rect class="g0" x="44" y="64" width="208" height="150" rx="16" fill="none" stroke="#3B82F6" stroke-width="3"/>
+<circle cx="76" cy="98" r="17" fill="url(#ng)"/>
+<text x="76" y="104" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="16" fill="#FFFFFF" font-weight="800" text-anchor="middle">1</text>
+<text x="64" y="152" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#0B1B3F" font-weight="700">The owner</text>
+<text x="64" y="178" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#5B6B86" font-weight="600">decides in chat</text>
+<path class="fl" d="M256 139.0H286" stroke="#3B82F6" stroke-width="3" stroke-dasharray="6 4"/>
+<rect x="292" y="70" width="208" height="150" rx="16" fill="#0B1B3F" fill-opacity=".06"/>
+<rect x="290" y="64" width="208" height="150" rx="16" fill="#FFFFFF" stroke="#DCE3F0" stroke-width="1.5"/>
+<rect class="g1" x="290" y="64" width="208" height="150" rx="16" fill="none" stroke="#3B82F6" stroke-width="3"/>
+<circle cx="322" cy="98" r="17" fill="url(#ng)"/>
+<text x="322" y="104" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="16" fill="#FFFFFF" font-weight="800" text-anchor="middle">2</text>
+<text x="310" y="152" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#0B1B3F" font-weight="700">Same turn:</text>
+<text x="310" y="178" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#5B6B86" font-weight="600">written to records/</text>
+<path class="fl" d="M502 139.0H532" stroke="#3B82F6" stroke-width="3" stroke-dasharray="6 4"/>
+<rect x="538" y="70" width="208" height="150" rx="16" fill="#0B1B3F" fill-opacity=".06"/>
+<rect x="536" y="64" width="208" height="150" rx="16" fill="#FFFFFF" stroke="#DCE3F0" stroke-width="1.5"/>
+<rect class="g2" x="536" y="64" width="208" height="150" rx="16" fill="none" stroke="#3B82F6" stroke-width="3"/>
+<circle cx="568" cy="98" r="17" fill="url(#ng)"/>
+<text x="568" y="104" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="16" fill="#FFFFFF" font-weight="800" text-anchor="middle">3</text>
+<text x="556" y="152" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#0B1B3F" font-weight="700">Before asking:</text>
+<text x="556" y="178" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#5B6B86" font-weight="600">search every store</text>
+<path class="fl" d="M748 139.0H778" stroke="#3B82F6" stroke-width="3" stroke-dasharray="6 4"/>
+<rect x="784" y="70" width="208" height="150" rx="16" fill="#0B1B3F" fill-opacity=".06"/>
+<rect x="782" y="64" width="208" height="150" rx="16" fill="#FFFFFF" stroke="#DCE3F0" stroke-width="1.5"/>
+<rect class="g3" x="782" y="64" width="208" height="150" rx="16" fill="none" stroke="#3B82F6" stroke-width="3"/>
+<circle cx="814" cy="98" r="17" fill="url(#ng)"/>
+<text x="814" y="104" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="16" fill="#FFFFFF" font-weight="800" text-anchor="middle">4</text>
+<text x="802" y="152" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#0B1B3F" font-weight="700">Before a chat ends:</text>
+<text x="802" y="178" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#5B6B86" font-weight="600">leave a checkpoint</text>
+<path class="fl" d="M994 139.0H1024" stroke="#3B82F6" stroke-width="3" stroke-dasharray="6 4"/>
+<rect x="1030" y="70" width="208" height="150" rx="16" fill="#0B1B3F" fill-opacity=".06"/>
+<rect x="1028" y="64" width="208" height="150" rx="16" fill="#FFFFFF" stroke="#DCE3F0" stroke-width="1.5"/>
+<rect class="g4" x="1028" y="64" width="208" height="150" rx="16" fill="none" stroke="#3B82F6" stroke-width="3"/>
+<circle cx="1060" cy="98" r="17" fill="url(#ng)"/>
+<text x="1060" y="104" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="16" fill="#FFFFFF" font-weight="800" text-anchor="middle">5</text>
+<text x="1048" y="152" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#0B1B3F" font-weight="700">A new chat</text>
+<text x="1048" y="178" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="18" fill="#5B6B86" font-weight="600">verifies, then works</text>
+<rect x="44" y="240" width="174.2" height="32" rx="16" fill="#16A34A"/>
+<text x="131.1" y="261" font-family="ui-monospace,'SF Mono','Cascadia Code',Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="13" fill="#FFFFFF" font-weight="700" text-anchor="middle">RECOVERY VERIFIED</text>
+<rect x="234.2" y="240" width="303.2" height="32" rx="16" fill="#D97706"/>
+<text x="385.79999999999995" y="261" font-family="ui-monospace,'SF Mono','Cascadia Code',Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="13" fill="#FFFFFF" font-weight="700" text-anchor="middle">RECOVERY INCOMPLETE (gaps named)</text>
+<rect x="553.4" y="240" width="234.39999999999998" height="32" rx="16" fill="#DC2626"/>
+<text x="670.5999999999999" y="261" font-family="ui-monospace,'SF Mono','Cascadia Code',Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="13" fill="#FFFFFF" font-weight="700" text-anchor="middle">RECOVERY CONFLICT (stop)</text>
+<text x="44" y="296" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="14" fill="#5B6B86">A new chat ends step 5 with one of three results. It never reports a recovery it could not check.</text>
+</svg>

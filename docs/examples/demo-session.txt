@@ -1,0 +1,43 @@
+# Demo session, recorded by tools/record_demo.py on the synthetic fixture of tools/demo_fixture.py.
+# Invented data only. Each block is a real command and what the 1.0.3 tools printed.
+# Temporary paths are shown as <tmp> and commit ids as <sha>.
+
+## A new chat in the example-store thread is about to ask the owner which payment provider to use. First it runs the pre-ask check.
+$ bash records/tools/ask_once_check.sh --workstream example-store 'payment provider'
+PRE-ASK CHECK RUN 2026-12-12T15:00Z | by demo | terms(all): 'payment provider' | scope: example-store | rk 1.0.3
+SOURCES
+  records  main@<sha> [authoritative] (9 file(s))
+  pf       <tmp>/project-files (eligible 1, searched 1, skipped 0, failed 0, unsupported 0, media 0)
+  uploads  <tmp>/project-files/uploads: empty
+COVERAGE
+  records  VERIFIED   local repository, no remote; 1 copy, 9 file read(s); scope: workstream example-store + shared records
+  pf       VERIFIED   eligible 1, searched 1, skipped 0, failed 0, unsupported 0, media 0; scope: example-store
+  uploads  VERIFIED   eligible 0, searched 0, failed 0, unsupported 0, media 0
+  owner    MISSING    no index at <tmp>/project-files/evidence/owner-messages/OWNER_MESSAGES.jsonl
+NOT SEARCHED  other workstreams' records (out of scope for example-store; by design)
+NOT SEARCHED  owner messages (no index at <tmp>/project-files/evidence/owner-messages/OWNER_MESSAGES.jsonl; read the threads and project chat)
+OUT OF SCOPE  image, audio and video content (open them), connector items, Claude Docs, PR comments, and this conversation itself
+HIT ST-Q1 v1  example-store: workstreams/example-store/QUESTION_ROUTING.csv  [main@<sha> authoritative]
+    ST-Q1 | 1 | Which payment provider should checkout use? | RECONCILED | Keep the provider we already have | msg-demo-201 | 2026-12-12
+HIT PF:launch-notes.md:3  [draft: records what was known when written; not a status source]
+FOUND: records 1, project files 1, uploads 0, owner messages 0. Apply and cite these instead of asking; ask only what they do not answer.
+COVERAGE: INCOMPLETE (owner MISSING). What was found stands; the sources marked above may hold more.
+(exit 0)
+
+## Which owner questions are still open, and which answers have a receipt?
+$ python3 -I records/tools/route_answer.py status example-store
+example-store: outstanding 2 | ASKED 1, CAPTURED 1, RECONCILED 1
+  RECEIPT example-store/ST-Q1 v1 RECONCILED msg-demo-201
+(exit 0)
+
+## The chat drafts a reply that asks the owner to redo ST-01, which STATE.md lists as DONE. rk-guard refuses it before it is sent.
+$ echo '{"hook_event_name": "PreToolUse", "session_id": "demo", "cwd": "<repo>", "tool_name": "mcp__hearthbot__post_message", "tool_input": {"text": "Next step: please finish ST-01 and send me the handoff packet."}}' | RK_WORKSTREAM_SCOPE=example-store python3 plugins/rk-guard/hooks/rk_guard.py
+RK_GUARD[DONE_ITEM_REASK]: Reply instructs owner to act on DONE item ST-01 (example-store), which is marked DONE in STATE.md. Check STATE.md and remove or clarify.
+(exit 2)
+
+## Before any commit, the records checker validates the exact snapshot.
+$ bash records/tools/check_records.sh
+rk_validate 1.0.3 | schema 1 | snapshot worktree | certificate sha256:<digest> | now 2026-12-12T15:00Z
+WARN  SCHEDULE_MISSING: THREE_DAY_CHECK.md: no scheduled check exists yet; ask the owner within 3 days of initialization (2026-12-12T15:00Z)
+PASS
+(exit 0)

@@ -1,0 +1,161 @@
+# CI: the 1.0.3 offline tests (rk-guard plugin, starter template and repository checks), the demo, recorded results, README graphics and
+# walkthrough page checks, the release build with its isolated verification, and the privacy check. Everything runs on invented data in
+# throwaway Git repositories; no job needs a secret except the optional PRIVACY_DENY word list. The archived v1.x suites run from
+# ci-archive.yml, which is not part of the public release.
+#
+# Actions are pinned to commit SHAs, the token is read-only, and no checkout leaves it in .git/config.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests-v2:
+    name: 1.0.3 offline tests (rk-guard + starter template + repository, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            python: "3.8"     # the oldest version the tools support
+          - os: ubuntu-latest
+            python: "3.13"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0      # check_records.sh warns on shallow clones (T10b)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Git identity for the throwaway test repositories
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+      - name: rk-guard plugin tests
+        run: python3 -I plugins/rk-guard/tests/test_rk_guard.py
+      - name: Canonical validator copies match and every regression row names a real test
+        run: python3 -I tools/check_regression_refs.py
+      - name: Repository checks (cross-edition parity, versions, docs build without the archive)
+        run: python3 -I tests/test_repository.py
+      - name: Starter template records check (working tree, then the committed tree)
+        working-directory: starter-template
+        run: |
+          CHECK_BRANCHES=0 bash records/tools/check_records.sh
+          CHECK_BRANCHES=0 bash records/tools/check_records.sh --snapshot tree:HEAD
+      - name: Starter template records check on fixed dates (Dec 12, 14, 15 and a year later)
+        working-directory: starter-template
+        run: |
+          for d in 2026-12-12 2026-12-14 2026-12-15 2027-12-15; do
+            CHECK_BRANCHES=0 RK_NOW=$d bash records/tools/check_records.sh > /dev/null || { echo "FAIL on $d"; exit 1; }
+          done
+      - name: Starter template privacy check
+        working-directory: starter-template
+        run: python3 -I records/tools/privacy_check.py
+      - name: Starter template tool tests
+        working-directory: starter-template
+        run: python3 -I records/tools/tests/test_starter_tools.py
+
+  tests-macos:
+    # The tools say they run on macOS (bash 3.2, BSD tools, system python3). macOS minutes cost ten times Linux
+    # minutes on a private repository, so this job runs only on a public repository or by hand (workflow_dispatch).
+    name: 1.0.3 offline tests (macOS, system bash and python3)
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Git identity for the throwaway test repositories
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Versions
+        run: /bin/bash --version | head -1 && python3 --version
+      - name: rk-guard plugin tests
+        run: python3 -I plugins/rk-guard/tests/test_rk_guard.py
+      - name: Repository checks
+        run: python3 -I tests/test_repository.py
+      - name: Starter template records check, privacy check and tool tests
+        working-directory: starter-template
+        run: |
+          CHECK_BRANCHES=0 /bin/bash records/tools/check_records.sh
+          python3 -I records/tools/privacy_check.py
+          python3 -I records/tools/tests/test_starter_tools.py
+
+  readme-graphics:
+    name: Demo, recorded test results, README graphics and walkthrough page match their sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Git identity for the throwaway test repositories
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+      - run: python3 -I tools/record_demo.py --check
+      - run: python3 -I tools/record_results.py --check
+      - run: python3 -I tools/readme_art.py --check
+      - run: python3 -I tools/build_site.py --check
+
+  release:
+    # Builds the four release ZIPs from tools/release/ALLOWLIST and verifies each one unpacked on its own, with a strict
+    # privacy scan of every file, file name and ZIP header. This is the blocking privacy gate for what gets published.
+    name: Release ZIPs build from the allowlist and pass on their own
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Build
+        run: python3 -I tools/build_release.py --out "$RUNNER_TEMP/dist"
+      - name: Verify each ZIP in its own empty folder (strict privacy scan, tests, starter on four dates)
+        env:
+          PRIVACY_DENY: ${{ secrets.PRIVACY_DENY }}
+        run: python3 -I tools/verify_release.py --dist "$RUNNER_TEMP/dist" --allow "FilmBookBTS/record-keeping-memory-system"
+
+  privacy:
+    # The private repository still tracks the v1.x archive, which holds private data, so there the whole-repository
+    # scan only reports warnings; the release job above is the blocking gate. Without the archive (the public
+    # repository) the scan blocks.
+    name: Privacy check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Scan tracked files and zip contents
+        env:
+          PRIVACY_DENY: ${{ secrets.PRIVACY_DENY }}
+        run: |
+          if [ -d docs/archive ]; then
+            python3 -I tools/privacy_check.py --summary --warn
+          else
+            python3 -I tools/privacy_check.py --summary
+          fi

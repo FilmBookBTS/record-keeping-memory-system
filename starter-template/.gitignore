@@ -1,0 +1,20 @@
+# Private archives, raw transcripts, and secrets NEVER belong in Git
+OWNER_MESSAGES.jsonl
+OWNER_MESSAGES*.json
+*transcript*.jsonl
+*transcript*.html
+*.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mp3
+*.mp4
+*.mov
+*.wav
+*.zip
+*.tar.gz
+__pycache__/
+*.pyc
+.DS_Store
+.rk_scope

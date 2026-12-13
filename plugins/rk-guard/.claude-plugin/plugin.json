@@ -1,0 +1,12 @@
+{
+  "name": "rk-guard",
+  "version": "1.0.3",
+  "description": "Deterministic PreToolUse/PreCompact/SessionStart guardrail and 3 composable skills (record-keeping, verify-facts, roast) for evidence-backed chat memory, two-tier regression ledgers, and multi-workstream isolation across Claude Code Projects Beta and Claude Code CLI (Codex CLI experimental).",
+  "author": {
+    "name": "Polyperchon LLC"
+  },
+  "license": "MIT",
+  "engines": {
+    "claude-code": ">=2.1.330"
+  }
+}
