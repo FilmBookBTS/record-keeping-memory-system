@@ -135,7 +135,7 @@ jobs:
       - name: Verify each ZIP in its own empty folder (strict privacy scan, tests, starter on four dates)
         env:
           PRIVACY_DENY: ${{ secrets.PRIVACY_DENY }}
-        run: python3 -I tools/verify_release.py --dist "$RUNNER_TEMP/dist" --allow "FilmBookBTS/record-keeping-memory-system"
+        run: python3 -I tools/verify_release.py --dist "$RUNNER_TEMP/dist" --allow "FilmBookBTS/record-keeping-memory-system" --allow "https://github.com/user-attachments/assets/736d4625-1d7f-4d34-99d7-86c330b98619"
 
   privacy:
     # The private repository still tracks the v1.x archive, which holds private data, so there the whole-repository

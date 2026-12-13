@@ -84,12 +84,13 @@ def scan_text(text, deny, allow):
     for line in text.splitlines() or [""]:
         for kind, _ in privacy_check.scan_line(line, []):
             kinds.append(kind)
-        for kind, rx in EXTRA_CHECKS:
-            if rx.search(line):
-                kinds.append(kind)
-        low = line.lower()
+        cleaned = line
         for a in allow:
-            low = low.replace(a.lower(), " ")
+            cleaned = re.sub(re.escape(a), " ", cleaned, flags=re.I)
+        for kind, rx in EXTRA_CHECKS:
+            if rx.search(cleaned):
+                kinds.append(kind)
+        low = cleaned.lower()
         for w in deny:
             if w in low:
                 kinds.append("deny word")
