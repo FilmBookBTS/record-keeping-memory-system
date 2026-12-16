@@ -95,6 +95,33 @@ RECONCILED_CLAIM_RE = re.compile(
     r"\b(reconciled|answers? accepted|all \d+ (threads|workstreams) (updated|moved forward|synced)|question count (updated|reduced|decremented))\b",
     re.I,
 )
+# REG-055: a statement about the state of a live system (a repository's visibility, a pull request, a release, a
+# deployment, CI) is only as good as a check of that system. A record or a chat post says what was true when it was
+# written; after a hand-over, the last post a fresh session reads can be days old. Negated wording ("not merged",
+# "still private") is a claim too.
+_LIVE_OBJECT = (r"(?:repo|repos|repository|repositories|pull\s+request|pull\s+requests|PRs?(?:\s+#?\d+)?|branch|"
+                r"release|releases|tag|deploy|deployment|site|CI|checks|workflow|issue|package|plugin|marketplace)")
+_LIVE_STATE = (r"(?:private|public|archived|renamed|merged|unmerged|released|unreleased|published|unpublished|"
+               r"deployed|live|open|closed|green|red|passing|failing|failed|pending|draft|installed)")
+_LIVE_VERB = r"(?:is|are|was|were|has\s+been|have\s+been|been|got|gets|remains?|stays?|went|is\s+now|isn't|aren't)"
+LIVE_STATE_CLAIM_RE = re.compile(
+    rf"\b{_LIVE_OBJECT}\b[^.;:!?\n]{{0,60}}?\b{_LIVE_VERB}\b(?:\s+(?:still|now|already|not|yet|fully|been|"
+    rf"just|currently|actually))*\s+{_LIVE_STATE}\b"
+    r"|\b(?:going|go|went|gone)\s+public\b|\bmake\s+(?:it|the\s+repo|the\s+repository)\s+public\b"
+    r"|\b(?:merged|pushed)\s+(?:to|into)\s+main\b",
+    re.I,
+)
+# A live check asks the system itself: the GitHub CLI or API, a git remote, or a tool that reads a pull request,
+# repository, release or deployment. Reading a thread, the project chat or records/ is never a live check.
+LIVE_CHECK_CMD_RE = re.compile(
+    r"(?:^|[;&|\n`(\s])(?:gh\s+(?:api|repo|pr|release|run|workflow|issue|search)\b"
+    r"|git\s+(?:(?:-C|-c)\s+\S+\s+)*(?:ls-remote|fetch|pull)\b"
+    r"|curl\b[^\n]*\bapi\.github\.com)"
+)
+LIVE_CHECK_TOOL_RE = re.compile(
+    r"^mcp__.*(?:github|list_prs|pull_request|get_pr\b|get_pr_|list_releases|get_repo|deployment|vercel|netlify)",
+    re.I,
+)
 # A negated reconciled mention is not a claim (REG-048), and the negation must bind to the claim wording itself
 # (REG-053). Reading back from the claim, only these words may stand between it and the negation ("not yet been
 # reconciled", "none of the answers are reconciled"), at most NEGATION_REACH of them and at most one noun. Any other
@@ -403,6 +430,7 @@ def default_state(session_id: str, agent_id: str) -> dict:
         "last_check_sha": None,
         "last_check_scope": None,
         "last_thread_read_utc": None,
+        "last_live_check_utc": None,
         "workstream_scope": None,
         "workstreams_read": [],
         "is_sweeper": False,
@@ -626,6 +654,10 @@ def is_thread_read_tool(tool: str) -> bool:
 
 def is_thread_send_tool(tool: str) -> bool:
     return tool in env_tool_set("RK_THREAD_SEND_TOOLS") or bool(THREAD_SEND_RE.search(tool))
+
+
+def is_live_check_tool(tool: str) -> bool:
+    return tool in env_tool_set("RK_LIVE_CHECK_TOOLS") or bool(LIVE_CHECK_TOOL_RE.search(tool))
 
 
 def is_relevant_tool(tool: str) -> bool:
@@ -1031,7 +1063,9 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
             boot_target = "the Standing Records Thread / owning workstream threads (no local repo in Coordinator)"
         msg = (
             f"[rk-guard boot] Chat-memory & workstream records layer. "
-            f"Before status claims, questions, or edits, check {boot_target} and cite SOURCE: records@<branch>:<sha>."
+            f"Before status claims, questions, or edits, check {boot_target} and cite SOURCE: records@<branch>:<sha>. "
+            f"Records and chat posts are history: before stating the state of a repo, PR, release, deploy or CI, "
+            f"check that system live in this session (REG-055)."
         )
         if note:
             msg = msg + " " + note
@@ -1113,6 +1147,11 @@ def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str
             for req in st.get("records_required") or []:
                 if req.startswith("records/") and req in cmd:
                     satisfy_records(st, req)
+
+    # REG-055: track live checks of external systems. A thread read is never one.
+    if ok and ((tool == "Bash" and LIVE_CHECK_CMD_RE.search(str(ti.get("command") or "")))
+               or (tool.startswith("mcp__") and is_live_check_tool(tool) and not is_thread_read_tool(tool))):
+        st["last_live_check_utc"] = utc_iso()
 
     # Track Coordinator thread reads
     if is_thread_read_tool(tool) and ok:
@@ -1242,6 +1281,17 @@ def check_reply_gates(text: str, cwd: str, st: dict, mode: str, ev_meta: dict) -
         for label, why in advisory[:3]:
             advise("DONE_ITEM_POSSIBLE", f"{why}. If the reply re-asks finished work, check STATE.md first.",
                    ev_meta)
+
+    # Gate 2D (REG-055): a claim about a live system's state needs a live check of that system in this session.
+    # Records, a thread or the project chat are history and never count. "not checked yet" says so honestly.
+    if (LIVE_STATE_CLAIM_RE.search(text) and not re.search(r"\bnot checked yet\b", text, re.I)
+            and not is_fresh(st.get("last_live_check_utc"))):
+        return block_or_observe(
+            mode, "LIVE_STATE_UNCHECKED",
+            "The reply states the state of a live system (repository, pull request, release, deployment or CI). "
+            "Records and chat posts are history: check the system itself now (gh api, gh pr view, git ls-remote, "
+            "or a GitHub tool) and say what you checked, or say 'not checked yet' and name the record you went by.",
+            ev_meta, hard=False, st=st, incident=text)
 
     # Gate 2B: Anti-T1 unchecked status / next-step / owner-question gate
     needs_evidence = bool(STATUS_CLAIM_RE.search(text)) or ("?" in text and len(text.strip()) > 30)

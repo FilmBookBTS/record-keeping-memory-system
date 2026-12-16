@@ -44,6 +44,13 @@ class TestCrossEditionParity(unittest.TestCase):
             self.assertIn("near-match", text, path)
             self.assertIn("date window", text, path)
 
+    def test_reg055_live_state_rule_in_both_skills(self):
+        for path in (ROOT / "plugins/rk-guard/skills/record-keeping/SKILL.md",
+                     ROOT / "chat-edition/record-keeping/SKILL.md"):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("Live state beats records", text, path)
+            self.assertIn("one-way actions", text, path)
+
     def test_skills_identical_in_plugin_and_chat_edition(self):
         for name in SKILLS:
             a = (ROOT / "plugins/rk-guard/skills" / name / "SKILL.md").read_bytes()

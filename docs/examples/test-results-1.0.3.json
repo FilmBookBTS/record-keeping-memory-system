@@ -167,6 +167,38 @@
      "pass"
     ],
     [
+     "test_reg055_a_successful_live_check_allows_the_claim",
+     "pass"
+    ],
+    [
+     "test_reg055_boot_context_says_records_are_history",
+     "pass"
+    ],
+    [
+     "test_reg055_failed_or_non_live_commands_do_not_count",
+     "pass"
+    ],
+    [
+     "test_reg055_incident_replay_chat_read_is_not_a_live_check",
+     "pass"
+    ],
+    [
+     "test_reg055_live_check_tools_and_commands_are_recognized",
+     "pass"
+    ],
+    [
+     "test_reg055_live_state_rule_in_plugin_skill",
+     "pass"
+    ],
+    [
+     "test_reg055_not_checked_yet_and_non_claims_pass",
+     "pass"
+    ],
+    [
+     "test_reg055_repo_thread_records_read_is_not_a_live_check",
+     "pass"
+    ],
+    [
      "test_stop_fallback_and_fail_closed_json",
      "pass"
     ],
@@ -536,6 +568,10 @@
     ],
     [
      "test_reg016_negative_answer_rule_in_both_skills",
+     "pass"
+    ],
+    [
+     "test_reg055_live_state_rule_in_both_skills",
      "pass"
     ],
     [

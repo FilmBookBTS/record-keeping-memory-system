@@ -13,7 +13,7 @@
   &nbsp;
   <a href="chat-edition/README.md"><img src="https://img.shields.io/badge/claude.ai-chat_edition-0B1B3F?style=flat" alt="Chat edition for claude.ai" height="20"></a>
   &nbsp;
-  <a href="#does-it-work"><img src="https://img.shields.io/badge/offline_tests-134_of_134-16A34A?style=flat" alt="Offline tests: 134 of 134 pass" height="20"></a>
+  <a href="#does-it-work"><img src="https://img.shields.io/badge/offline_tests-143_of_143-16A34A?style=flat" alt="Offline tests: 143 of 143 pass" height="20"></a>
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@
 </p>
 
 > [!NOTE]
-> **Status:** release 1.0.3 (`rk-guard` 1.0.3, records starter 1.0.3, chat edition 1.0.3; 2026-12-12). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 134 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
+> **Status:** release 1.0.3 (`rk-guard` 1.0.3, records starter 1.0.3, chat edition 1.0.3; 2026-12-12). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 143 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
 
 <details>
 <summary><b>Contents</b></summary>
@@ -110,7 +110,7 @@ https://github.com/user-attachments/assets/736d4625-1d7f-4d34-99d7-86c330b98619
 - After compaction, the hooks block edits until the skills are reloaded and the scoped records are re-read, and block owner messages until that is done and the compaction is announced (only a one-line recovery notice such as "Context was compacted; reloading skills and re-reading records before continuing." may go first).
 - Rapid Fire **echoes a clean split and waits for `"go"`**; each worker's dispatch carries only `"go"` and its own quote, and a bound worker is hook-locked to `records/workstreams/<slug>/`. This isolates the dispatch and the records, not the worker's whole context ([details](docs/LIMITATIONS.md#the-go-protocol-what-is-and-is-not-isolated-codex-35)).
 - `check_records.sh` blocks multi-finding rows, missing `[A1]`/`[A2]` evidence, unquoted decisions and evidence that changed since its recorded review (SHA-256 `verified_digest`) in CI.
-- Every status report cites `SOURCE: records@<branch>:<sha>` or says "not checked yet".
+- Every status report cites `SOURCE: records@<branch>:<sha>` or says "not checked yet". A claim about a live system (a repository's visibility, a pull request, a release, a deployment, CI) also needs a check of that system in the same session; records and chat posts are history (soft hook gate, `REG-055`).
 - A daily Cloud Scheduled Task inspects production systems read-only, runs the integrity checks and an offline audit, and proposes its report to the records repository as a pull request.
 
 </td>
@@ -123,9 +123,9 @@ All suites run offline with no external dependencies and build their fixtures in
 
 | Suite | What it checks | Result |
 |---|---|---|
-| [`plugins/rk-guard/tests/test_rk_guard.py`](plugins/rk-guard/tests/test_rk_guard.py) | Workstream scope lock, Standing Records sweeper, structured `DONE` matching and advisories, compaction recovery obligations and the strict recovery notice, `"go"`/combined dispatch guard, receipts and bound negation, `observe`-mode tool discovery, one-way doors, state locking and privacy, host matrix, commit gate on the staged snapshot. Needs only the plugin folder | **43 of 43 pass** |
+| [`plugins/rk-guard/tests/test_rk_guard.py`](plugins/rk-guard/tests/test_rk_guard.py) | Workstream scope lock, Standing Records sweeper, live-state claims need a live check, structured `DONE` matching and advisories, compaction recovery obligations and the strict recovery notice, `"go"`/combined dispatch guard, receipts and bound negation, `observe`-mode tool discovery, one-way doors, state locking and privacy, host matrix, commit gate on the staged snapshot. Needs only the plugin folder | **51 of 51 pass** |
 | [`starter-template/records/tools/tests/test_starter_tools.py`](starter-template/records/tools/tests/test_starter_tools.py) | Starter reproducible on any date, canonical validator snapshots and versions, evidence identity (`REG-017`), pre-ask coverage, receipt lifecycle (owner-answer invalidation, question ids by number), owner-message index integrity (one thread and project per message id), decision/question/routing/regression/registry/`STATE.md` schemas, privacy allowlist, D-185 rules 1, 2 and 4. Needs only the starter | **80 of 80 pass** |
-| [`tests/test_repository.py`](tests/test_repository.py) | Checks across components: identical skills in plugin and chat edition, identical validator copies, every regression row names a real test, one version everywhere, the compatibility page matches the code, prompt template sizes, docs and graphics build without the private archive, these counts | **11 of 11 pass** |
+| [`tests/test_repository.py`](tests/test_repository.py) | Checks across components: identical skills in plugin and chat edition, identical validator copies, every regression row names a real test, one version everywhere, the compatibility page matches the code, prompt template sizes, docs and graphics build without the private archive, these counts | **12 of 12 pass** |
 | `check_records.sh` and `privacy_check.py` on the starter template | The starter's own records pass the checks it ships, on Dec 12, 14, 15 and a year later | `PASS` (uninitialized: no deadlines until `rk_validate.py init`) |
 | Live multi-workstream `"go"` test (Claude Code Projects Beta, 2026-12-10) | Two workstream threads answered through one Rapid Fire turn and a one-word `"go"` | Reported by the project, not reproducible offline: no foreign text in either dispatch and no foreign writes in either pull request; both workers did read the earlier combined turn afterwards, so worker context isolation is not established |
 
@@ -141,7 +141,7 @@ python3 -I records/tools/tests/test_starter_tools.py
 ```
 
 <p align="center">
-  <img src="docs/images/readme/results.svg" alt="One dot per automated test in rk-guard 1.0.3: rk-guard plugin 43 of 43 pass; records starter 80 of 80 pass; repository 11 of 11 pass." width="100%">
+  <img src="docs/images/readme/results.svg" alt="One dot per automated test in rk-guard 1.0.3: rk-guard plugin 51 of 51 pass; records starter 80 of 80 pass; repository 12 of 12 pass." width="100%">
 </p>
 
 Hook speed: each hook call starts a Python process. Measured on 2026-12-12 on a Linux cloud machine, the median was 48–52 ms and p95 64–81 ms per call ([details](docs/LIMITATIONS.md#measured-hook-performance-codex-rk-068)); tools outside the hooks' matchers start no process.
@@ -232,7 +232,7 @@ The full enforcement matrices: [docs/LIMITATIONS.md](docs/LIMITATIONS.md). Host 
 
 ```
 .claude-plugin/marketplace.json   marketplace entry for Claude Code
-plugins/rk-guard/                 the Claude Code plugin: hooks, validator, 3 skills, REGRESSIONS.md, 43 tests
+plugins/rk-guard/                 the Claude Code plugin: hooks, validator, 3 skills, REGRESSIONS.md, 51 tests
 chat-edition/                     standalone SKILL.md files for regular claude.ai chat
 starter-template/                 private-records repository starter: CI, tools, 80 tests
 tests/test_repository.py          11 checks across components
