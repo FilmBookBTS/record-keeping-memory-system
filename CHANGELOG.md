@@ -2,6 +2,19 @@
 
 All notable changes to the Record-Keeping Memory System and `rk-guard` plugin are documented here.
 
+## Unreleased
+
+### Fixed
+- **Live state needs a live check** (`REG-055`): a fresh Coordinator named "make the repository public" as the next
+  step from a three-day-old chat post, when the repository was already public. A reply that states the state of a
+  live system (a repository's visibility or name, a pull request, a release, a deployment, CI), negated or not, now
+  needs a successful live check of that system in the same session (`gh api`, `gh pr view`, `git ls-remote`, a
+  GitHub or pull-request tool, or a tool named in `RK_LIVE_CHECK_TOOLS`) or the words "not checked yet". Reading a
+  thread, the project chat or `records/` never counts. Soft gate `LIVE_STATE_UNCHECKED`. The boot context says that
+  records are history, and the `record-keeping` skill (plugin and chat edition) adds rule 6: check the live system,
+  and a hand-over lists the one-way actions already taken so the new Coordinator checks each one live. Project
+  instructions (Template A), the README and the chat-edition README carry the same rule.
+
 ## 1.0.3 — 2026-12-12
 
 `rk-guard` 1.0.3, records starter 1.0.3 and chat edition 1.0.3, released together. The final GO fixes, the sign-off

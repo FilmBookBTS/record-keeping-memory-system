@@ -19,12 +19,24 @@ ran.
 | `SessionStart` (fresh) | A boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
 | `SessionStart` (after compaction) | The recovery obligations still open | never | never | — | opens recovery if `PreCompact` did not run |
 | `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
-| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; push to `main`, force-push, `gh pr merge` without the owner's go; a commit whose records, validator or privacy check fails or does not finish in time | an unchecked status claim or owner question; a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
-| `PostToolUse` | — | never | never | — | a successful read of a required records file, a records check, a skill load; a failed or unrecognised result never counts |
+| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; push to `main`, force-push, `gh pr merge` without the owner's go; a commit whose records, validator or privacy check fails or does not finish in time | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) without a live check of that system in this session (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
+| `PostToolUse` | — | never | never | — | a successful read of a required records file, a records check, a skill load, a live check (`gh`, `git ls-remote`, a GitHub tool); a failed or unrecognised result never counts |
 | `Stop` (local CLI only) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
 
 What a hook cannot see: tools outside the `hooks.json` matchers, anything the host does before a tool call (such
 as assembling a thread's context), and anything in regular claude.ai chat, where hooks do not run.
+
+---
+
+## Live-state claims (`REG-055`)
+
+The `LIVE_STATE_UNCHECKED` gate is a soft gate built on wording. It looks for a live-system noun (repository,
+pull request, release, deployment, CI and a few more) followed by a state word (public, private, merged, open,
+released, live, passing...), plus "going public" and "merged to main". It checks that a live check ran in this
+session within `RK_FRESH_MINUTES`; it does not check that the check was of the same system or that the reply
+matches what the check returned. A claim worded outside the pattern is not caught, and the gate runs only where
+rk-guard is enabled (a `records/` folder, `RK_GUARD_ENABLED=1`, or the project marker file). The skill rule and the
+hand-over rule are guidance.
 
 ---
 

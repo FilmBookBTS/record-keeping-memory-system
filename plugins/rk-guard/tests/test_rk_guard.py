@@ -1567,6 +1567,114 @@ class TestReg016NegativeAnswerRule(unittest.TestCase):
         self.assertIn("date window", text)
 
 
+
+class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
+    setUp = TestRKGuard.setUp
+    tearDown = TestRKGuard.tearDown
+
+    # REG-055: a fresh Coordinator told the owner that making the repository public was still the next step. It
+    # went by the last project-chat post ("the repo is still private") and never asked GitHub; the repository had
+    # been public for days. A chat post or a record is history: the state of a live system needs a live check.
+    def _coord(self, sid, tool, tool_input, event="PreToolUse", response=None):
+        coord = self.tmp / "coordinator"
+        coord.mkdir(exist_ok=True)
+        ev = {"hook_event_name": event, "session_id": sid, "cwd": str(coord), "tool_name": tool,
+              "tool_input": tool_input}
+        if response is not None:
+            ev["tool_response"] = response
+        return run_hook(ev, str(coord), {**self.base_env, "RK_GUARD_ENABLED": "1"})
+
+    INCIDENT_REPLY = ("Release 1.0.3 is merged to main, so the next step is the one only you can take: going public. "
+                      "The repo is still private. SOURCE: project chat 2026-12-13 (PRE-ASK CHECK RUN).")
+
+    def test_reg055_incident_replay_chat_read_is_not_a_live_check(self):
+        sid = "sess-reg055-replay"
+        rc, _, _ = self._coord(sid, "mcp__hearthbot__read_project_chat", {}, "PostToolUse",
+                               {"content": [{"type": "text", "text": "2026-12-13: repo is still private"}]})
+        self.assertEqual(rc, 0)
+        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message", {"text": self.INCIDENT_REPLY})
+        self.assertEqual(rc, 2, err)
+        self.assertIn("LIVE_STATE_UNCHECKED", err)
+
+    def test_reg055_a_successful_live_check_allows_the_claim(self):
+        sid = "sess-reg055-live"
+        self._coord(sid, "mcp__hearthbot__read_project_chat", {}, "PostToolUse",
+                    {"content": [{"type": "text", "text": "chat"}]})
+        rc, _, _ = self._coord(sid, "Bash", {"command": "gh api repos/example-org/example-kit --jq .private"},
+                               "PostToolUse", {"stdout": "false", "stderr": "", "exit_code": 0})
+        self.assertEqual(rc, 0)
+        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message",
+                                 {"text": "The repo is public (checked with gh api just now). Next step: the cleanup. "
+                                          "SOURCE: PRE-ASK CHECK RUN"})
+        self.assertEqual(rc, 0, err)
+
+    def test_reg055_failed_or_non_live_commands_do_not_count(self):
+        sid = "sess-reg055-failed"
+        self._coord(sid, "Bash", {"command": "gh api repos/example-org/example-kit"}, "PostToolUse",
+                    {"stdout": "", "stderr": "HTTP 404", "exit_code": 1})
+        self._coord(sid, "Bash", {"command": "cat notes/release.md"}, "PostToolUse",
+                    {"stdout": "repo is private", "exit_code": 0})
+        self._coord(sid, "mcp__hearthbot__read_thread", {}, "PostToolUse",
+                    {"content": [{"type": "text", "text": "PR 12 merged"}]})
+        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message",
+                                 {"text": "PR 12 is merged and the site is live. SOURCE: PRE-ASK CHECK RUN"})
+        self.assertEqual(rc, 2, err)
+        self.assertIn("LIVE_STATE_UNCHECKED", err)
+
+    def test_reg055_live_check_tools_and_commands_are_recognized(self):
+        for i, (tool, ti, resp) in enumerate((
+                ("Bash", {"command": "git -C /tmp/x ls-remote origin"},
+                 {"stdout": "abc refs/heads/main", "exit_code": 0}),
+                ("Bash", {"command": "cd kit && gh pr view 12 --json state"}, {"stdout": "{}", "exit_code": 0}),
+                ("mcp__hearthbot__list_prs", {}, {"content": [{"type": "text", "text": "[]"}]}),
+                ("mcp__github__get_pull_request", {"pullNumber": 1},
+                 {"content": [{"type": "text", "text": "{}"}]}))):
+            sid = f"sess-reg055-tools-{i}"
+            self._coord(sid, tool, ti, "PostToolUse", resp)
+            rc, _, err = self._coord(sid, "mcp__hearthbot__post_message",
+                                     {"text": "PR 12 is merged. SOURCE: PRE-ASK CHECK RUN"})
+            self.assertEqual(rc, 0, f"{tool}: {err}")
+
+    def test_reg055_not_checked_yet_and_non_claims_pass(self):
+        sid = "sess-reg055-hedge"
+        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message",
+                                 {"text": "The last chat post says the repo is still private; not checked yet."})
+        self.assertEqual(rc, 0, err)
+        self._coord(sid, "mcp__hearthbot__read_thread", {}, "PostToolUse",
+                    {"content": [{"type": "text", "text": "x"}]})
+        for text in ("I drafted the lesson and the new rule.", "Is the repo public?",
+                     "The plan is open to changes and the draft reads well. SOURCE: PRE-ASK CHECK RUN"):
+            rc, _, err = self._coord(sid, "mcp__hearthbot__post_message", {"text": text})
+            self.assertEqual(rc, 0, f"{text!r}: {err}")
+
+    def test_reg055_repo_thread_records_read_is_not_a_live_check(self):
+        sid = "sess-reg055-repo"
+        run_hook({"hook_event_name": "PostToolUse", "session_id": sid, "cwd": str(self.repo), "tool_name": "Read",
+                  "tool_input": {"file_path": str(self.repo / "records" / "STATE.md")},
+                  "tool_response": {"file": {"content": "x"}}}, str(self.repo), self.base_env)
+        rc, _, err = run_hook({"hook_event_name": "PreToolUse", "session_id": sid, "cwd": str(self.repo),
+                               "tool_name": "mcp__hearthbot__post_message",
+                               "tool_input": {"text": "Current status: the release is published. "
+                                                      "SOURCE: records@main:abc1234"}},
+                              str(self.repo), self.base_env)
+        self.assertEqual(rc, 2, err)
+        self.assertIn("LIVE_STATE_UNCHECKED", err)
+
+    def test_reg055_boot_context_says_records_are_history(self):
+        coord = self.tmp / "coordinator"
+        coord.mkdir(exist_ok=True)
+        rc, out, _ = run_hook({"hook_event_name": "SessionStart", "session_id": "sess-reg055-boot",
+                               "cwd": str(coord), "source": "startup"}, str(coord),
+                              {**self.base_env, "RK_GUARD_ENABLED": "1"})
+        self.assertEqual(rc, 0)
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("live", ctx)
+        self.assertLessEqual(len(ctx), 1000)
+
+    def test_reg055_live_state_rule_in_plugin_skill(self):
+        text = (HOOK_SCRIPT.parent.parent / "skills" / "record-keeping" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Live state beats records", text)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

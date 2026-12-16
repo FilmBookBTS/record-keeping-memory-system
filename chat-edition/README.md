@@ -17,6 +17,7 @@ This folder provides the **three standalone skills** (`SKILL.md` files) so regul
 ## When tools are missing
 Regular chat usually has no Git, no shell and no file-writing tool. The skills then work like this:
 - **No Git or shell:** there is no `check_records.sh` and no `SOURCE: records@<branch>:<sha>`. Say "not checked yet" for any status you cannot read from a file or message in this chat, and cite the file or message you did read.
+- **Live systems:** a repository's visibility, a pull request, a release or a deployment is "not checked yet" unless a tool in this chat read it just now. Name the record and its date you went by; a past chat message is history, not the current state.
 - **No file writes:** keep the decision log as text the owner copies into their records, and mark it "not saved yet" until they confirm.
 - **No worker threads:** Rapid Fire still splits answers per workstream, but you send nothing; the owner forwards each part.
 
