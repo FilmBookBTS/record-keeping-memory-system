@@ -229,6 +229,42 @@ class TestPublishedResultsAreFrozen(unittest.TestCase):
             self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
             self.assertIn("unpublished", p.stdout)
 
+    def test_reg057_check_fails_when_the_candidate_is_not_exactly_the_three_suites(self):
+        path = self.copy / CANDIDATE
+        good = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.check("--inventory-only").returncode, 0)
+        suites = good["suites"]
+        first = suites[0]
+        cases = {
+            "no suites": [],
+            "a suite left out": suites[:-1],
+            "an extra suite": suites + [{"suite": "x", "path": "x.py", "tests": [["test_fake", "fail"]]}],
+            "a suite twice": suites + [first],
+            "suites in another order": suites[::-1],
+            "a suite under another name": [dict(first, suite="x")] + suites[1:],
+            "a suite with another path": [dict(first, path="x.py")] + suites[1:],
+            "a suite that is not an object": ["x"] + suites[1:],
+            "no tests key": [{"suite": first["suite"], "path": first["path"]}] + suites[1:],
+            "a test without a result": [dict(first, tests=[[n] for n, _ in first["tests"]])] + suites[1:],
+            "a test twice": [dict(first, tests=first["tests"][:1] + first["tests"])] + suites[1:],
+            "suites is not a list": None,
+        }
+        texts = {name: json.dumps(dict(good, suites=value)) for name, value in cases.items()}
+        texts["not an object"] = "[]"
+        texts["not JSON"] = "{"
+        for name, text in texts.items():
+            for flags in ((), ("--inventory-only",)):
+                with self.subTest(case=name, flags=flags):
+                    path.write_text(text, encoding="utf-8")
+                    p = self.check(*flags)
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertIn("record_results:", p.stdout)
+                    self.assertEqual(p.stderr, "")
+        path.unlink()
+        p = self.check("--inventory-only")
+        self.assertEqual((p.returncode, p.stderr), (1, ""), p.stdout)
+        self.assertIn("missing", p.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

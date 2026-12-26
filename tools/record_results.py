@@ -3,8 +3,8 @@
 
 Usage: python3 -I tools/record_results.py          run the three suites, write
                                                     docs/examples/test-results-candidate.json
-       python3 -I tools/record_results.py --check  without running anything: exit 1 if the recorded inventory is
-                                                    not exactly the test methods in the suites, or if any recorded
+       python3 -I tools/record_results.py --check  without running anything: exit 1 if the candidate does not
+                                                    list exactly the three suites and their test methods, or if any recorded
                                                     result is not a pass (--inventory-only: names only; used by
                                                     tests/test_repository.py, which is itself one of the suites),
                                                     or if the published record below is not the released one
@@ -98,30 +98,57 @@ def published_problem():
     return None
 
 
+def candidate_problems(inventory_only):
+    """(problems, number of tests recorded) for the candidate record: exactly SUITES, in order (REG-057)."""
+    rel = os.path.relpath(OUT, REPO)
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError:
+        return [f"the candidate record {rel} is missing"], 0
+    except ValueError:
+        return [f"the candidate record {rel} is not valid JSON"], 0
+    if not isinstance(data, dict) or not isinstance(data.get("suites"), list):
+        return [f"the candidate record {rel} has no list of suites"], 0
+    problems = []
+    if data.get("published") is not False:
+        problems.append("the candidate record is not marked unpublished (\"published\": false)")
+    want = [(label, path) for label, path, _cwd in SUITES]
+    got = [(s.get("suite"), s.get("path")) if isinstance(s, dict) else None for s in data["suites"]]
+    if got != want:
+        problems.append("the candidate record must list exactly these suites, in this order: "
+                        + ", ".join(label for label, _path in want))
+        return problems, 0
+    total = 0
+    for (label, path, _cwd), rec in zip(SUITES, data["suites"]):
+        tests = rec.get("tests")
+        if not isinstance(tests, list) or not all(
+                isinstance(t, list) and len(t) == 2 and all(isinstance(x, str) for x in t) for t in tests):
+            problems.append(f"{label}: tests must be a list of [name, result] pairs")
+            continue
+        total += len(tests)
+        if [n for n, _ in tests] != inventory(path):
+            problems.append(f"{label}: recorded tests differ from the test methods in {path}")
+        bad = [n for n, r in tests if r != "pass"]
+        if bad and not inventory_only:
+            problems.append(f"{label}: not passing: {', '.join(bad)}")
+    return problems, total
+
+
 def main():
     if "--check" in sys.argv[1:]:
         frozen = published_problem()
         if frozen:
             print("record_results:", frozen)
             sys.exit(1)
-        with open(OUT, encoding="utf-8") as f:
-            data = json.load(f)
-        problems = []
-        if data.get("published") is not False:
-            problems.append("the candidate record is not marked unpublished (\"published\": false)")
-        for (label, path, _cwd), rec in zip(SUITES, data["suites"]):
-            names = [n for n, _ in rec["tests"]]
-            if rec["path"] != path or names != inventory(path):
-                problems.append(f"{label}: recorded tests differ from the test methods in {path}")
-            bad = [n for n, r in rec["tests"] if r != "pass"]
-            if bad and "--inventory-only" not in sys.argv[1:]:
-                problems.append(f"{label}: not passing: {', '.join(bad)}")
+        problems, total = candidate_problems("--inventory-only" in sys.argv[1:])
         for p in problems:
             print("record_results:", p)
         if problems:
             print("record_results: run python3 -I tools/record_results.py")
             sys.exit(1)
-        print("record_results: %d tests recorded, all passing" % sum(len(s["tests"]) for s in data["suites"]))
+        print("record_results: %d tests recorded, %s" % (
+            total, "names only" if "--inventory-only" in sys.argv[1:] else "all passing"))
         return
     out = {"published": False,
            "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. "
