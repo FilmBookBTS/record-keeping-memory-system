@@ -6,8 +6,8 @@ Usage: python3 -I tools/readme_art.py          write docs/images/readme/*.svg
 
 The demo and hero graphics replay lines from docs/examples/demo-session.txt (written by tools/record_demo.py from
 the 1.0.3 tools' real output on the synthetic fixture of tools/demo_fixture.py); the script fails if a quoted line
-is not in that file. The results graphic is drawn from docs/examples/test-results-1.0.3.json (written by
-tools/record_results.py), one dot per test. Nothing is read from the private v1.x archive (Codex RK-060).
+is not in that file. The results graphic is drawn from docs/examples/test-results-1.0.3.json (the
+results published with release 1.0.3), one dot per test. Nothing is read from the private v1.x archive (Codex RK-060).
 Every animation stops under prefers-reduced-motion, and the still frame is the finished picture.
 Standard library only.
 """
@@ -275,7 +275,7 @@ def results():
     body.append(t(W - 44, H - 19, "Source: docs/examples/test-results-1.0.3.json", 14, MUTED, anchor="end"))
     desc = (f"One dot per automated test in rk-guard {data['version']}: " + "; ".join(
         f"{su['suite']} {sum(1 for _n, r in su['tests'] if r == 'pass')} of {len(su['tests'])} pass" for su in suites)
-        + ". Source: docs/examples/test-results-1.0.3.json, written by tools/record_results.py.")
+        + ". Source: docs/examples/test-results-1.0.3.json, the results published with release 1.0.3.")
     return svg(W, H, f"Test results: rk-guard {data['version']}", desc, "".join(st), body)
 
 

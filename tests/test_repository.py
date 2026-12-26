@@ -11,12 +11,14 @@ other, or the documentation with the code, lives here:
   - one version, 1.0.3, everywhere a version is stated;
   - docs/COMPATIBILITY.md matches the hook's host matrix (RK-040);
   - the README graphics, the walkthrough page and the demo session build with no docs/archive/ (RK-060);
-  - docs/examples/test-results-1.0.3.json lists exactly the tests that exist, all passing (RK-075).
+  - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), and the
+    published record, docs/examples/test-results-1.0.3.json, never changes (REG-056).
 
 Standard library only. Run from anywhere: python3 -I tests/test_repository.py
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -29,6 +31,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "1.0.3"
+PUBLISHED = "docs/examples/test-results-1.0.3.json"
+CANDIDATE = "docs/examples/test-results-candidate.json"
+# The record as published with release 1.0.3 (tag v1.0.3). Written out here, not read from the tool it checks.
+PUBLISHED_SHA256 = "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b"
 SKILLS = ("record-keeping", "verify-facts", "roast")
 
 
@@ -148,8 +154,8 @@ class TestDocsBuildWithoutArchive(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_readme_test_counts_match_the_recorded_results(self):
-        data = json.loads((ROOT / "docs/examples/test-results-1.0.3.json").read_text(encoding="utf-8"))
+    def test_readme_test_counts_match_the_published_results(self):
+        data = json.loads((ROOT / PUBLISHED).read_text(encoding="utf-8"))
         want = [(len(su["tests"]), len(su["tests"])) for su in data["suites"]]
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         got = [(int(a), int(b)) for a, b in re.findall(r"\*\*(\d+) of (\d+) pass\*\*", readme)]
@@ -161,6 +167,103 @@ class TestDocsBuildWithoutArchive(unittest.TestCase):
     def test_recorded_test_results_list_exactly_the_tests_that_exist(self):
         p = run(sys.executable, "-I", "tools/record_results.py", "--check", "--inventory-only")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+class TestPublishedResultsAreFrozen(unittest.TestCase):
+    """REG-056: recording results for unreleased code rewrote the published 1.0.3 record."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rk_results_"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), ignore_errors=True)
+        self.copy = self.tmp / "repo"
+        for rel in repo_files():
+            if rel.startswith("docs/examples/") or rel.endswith(".py"):
+                if (ROOT / rel).is_file():
+                    (self.copy / rel).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / rel, self.copy / rel)
+
+    def check(self, *flags):
+        return run(sys.executable, "-I", "tools/record_results.py", "--check", *flags, cwd=self.copy)
+
+    def test_reg056_the_published_record_is_the_released_one(self):
+        self.assertEqual(hashlib.sha256((ROOT / PUBLISHED).read_bytes()).hexdigest(), PUBLISHED_SHA256)
+
+    def test_reg056_recording_writes_the_candidate_and_never_the_published_record(self):
+        # Runs the tool's real main() with the suites stubbed: running them here would run this test again.
+        stub = ("import importlib.util, sys\n"
+                "spec = importlib.util.spec_from_file_location('rr', 'tools/record_results.py')\n"
+                "rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)\n"
+                "rr.run_suite = lambda path, cwd: ([(n, 'pass') for n in rr.inventory(path)], 0)\n"
+                "sys.argv = ['record_results.py']\n"
+                "rr.main()\n")
+        (self.copy / CANDIDATE).unlink(missing_ok=True)
+        p = run(sys.executable, "-I", "-c", stub, cwd=self.copy)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(hashlib.sha256((self.copy / PUBLISHED).read_bytes()).hexdigest(), PUBLISHED_SHA256)
+        data = json.loads((self.copy / CANDIDATE).read_text(encoding="utf-8"))
+        self.assertIs(data["published"], False)
+        p = self.check()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_reg056_check_fails_when_the_published_record_changes_or_is_missing(self):
+        path = self.copy / PUBLISHED
+        original = path.read_bytes()
+        for flags in ((), ("--inventory-only",)):
+            path.write_bytes(original + b"\n")
+            p = self.check(*flags)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("published", p.stdout)
+            path.unlink()
+            p = self.check(*flags)
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("published", p.stdout)
+            path.write_bytes(original)
+
+    def test_reg056_check_fails_when_the_candidate_is_not_marked_unpublished(self):
+        path = self.copy / CANDIDATE
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for value in (True, None, 0):
+            data["published"] = value
+            path.write_text(json.dumps(data), encoding="utf-8")
+            p = self.check("--inventory-only")
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("unpublished", p.stdout)
+
+    def test_reg057_check_fails_when_the_candidate_is_not_exactly_the_three_suites(self):
+        path = self.copy / CANDIDATE
+        good = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(self.check("--inventory-only").returncode, 0)
+        suites = good["suites"]
+        first = suites[0]
+        cases = {
+            "no suites": [],
+            "a suite left out": suites[:-1],
+            "an extra suite": suites + [{"suite": "x", "path": "x.py", "tests": [["test_fake", "fail"]]}],
+            "a suite twice": suites + [first],
+            "suites in another order": suites[::-1],
+            "a suite under another name": [dict(first, suite="x")] + suites[1:],
+            "a suite with another path": [dict(first, path="x.py")] + suites[1:],
+            "a suite that is not an object": ["x"] + suites[1:],
+            "no tests key": [{"suite": first["suite"], "path": first["path"]}] + suites[1:],
+            "a test without a result": [dict(first, tests=[[n] for n, _ in first["tests"]])] + suites[1:],
+            "a test twice": [dict(first, tests=first["tests"][:1] + first["tests"])] + suites[1:],
+            "suites is not a list": None,
+        }
+        texts = {name: json.dumps(dict(good, suites=value)) for name, value in cases.items()}
+        texts["not an object"] = "[]"
+        texts["not JSON"] = "{"
+        for name, text in texts.items():
+            for flags in ((), ("--inventory-only",)):
+                with self.subTest(case=name, flags=flags):
+                    path.write_text(text, encoding="utf-8")
+                    p = self.check(*flags)
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertIn("record_results:", p.stdout)
+                    self.assertEqual(p.stderr, "")
+        path.unlink()
+        p = self.check("--inventory-only")
+        self.assertEqual((p.returncode, p.stderr), (1, ""), p.stdout)
+        self.assertIn("missing", p.stdout)
 
 
 if __name__ == "__main__":
