@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
-"""Record which tests exist and whether they pass, for the README results graphic and its counts (Codex RK-075).
+"""Record which tests exist in this copy of the code and whether they pass (Codex RK-075).
 
-Usage: python3 -I tools/record_results.py          run the three suites, write docs/examples/test-results-1.0.3.json
-       python3 -I tools/record_results.py --check  without running anything: exit 1 if the recorded inventory is
-                                                    not exactly the test methods in the suites, or if any recorded
+Usage: python3 -I tools/record_results.py          run the three suites, write
+                                                    docs/examples/test-results-candidate.json
+       python3 -I tools/record_results.py --check  without running anything: exit 1 if the candidate does not
+                                                    list exactly the three suites and their test methods, or if any recorded
                                                     result is not a pass (--inventory-only: names only; used by
-                                                    tests/test_repository.py, which is itself one of the suites)
+                                                    tests/test_repository.py, which is itself one of the suites),
+                                                    or if the published record below is not the released one
+Two records (REG-056):
+  docs/examples/test-results-1.0.3.json      the results published with release 1.0.3. Frozen: this tool never writes
+                                             it, and --check compares its SHA-256. The README graphic, the README and
+                                             docs/ counts and the walkthrough page use this one.
+  docs/examples/test-results-candidate.json  the tests in this copy of the code, marked "published": false.
 Recording twice converges: the repository suite checks this file's inventory, so after a test is added the first
 recording marks that check failed and the second records it passing.
 
 The suites: the rk-guard plugin (plugins/rk-guard/tests/test_rk_guard.py), the records starter
 (starter-template/records/tools/tests/test_starter_tools.py) and the repository-level checks
-(tests/test_repository.py). Test counts in README.md and docs/ come from this file. Standard library only.
+(tests/test_repository.py). Standard library only.
 """
 import ast
+import hashlib
 import json
 import os
 import subprocess
@@ -21,7 +29,9 @@ import sys
 
 sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
+OUT = os.path.join(REPO, "docs", "examples", "test-results-candidate.json")
+PUBLISHED = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
+PUBLISHED_SHA256 = "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b"  # as in tag v1.0.3
 SUITES = [
     ("rk-guard plugin", "plugins/rk-guard/tests/test_rk_guard.py", "plugins/rk-guard"),
     ("records starter", "starter-template/records/tools/tests/test_starter_tools.py", "starter-template"),
@@ -75,26 +85,74 @@ def run_suite(path, cwd):
     return sorted(results.items()), p.returncode
 
 
-def main():
-    if "--check" in sys.argv[1:]:
+def published_problem():
+    """Why the published record is not the released one, or None."""
+    rel = os.path.relpath(PUBLISHED, REPO)
+    try:
+        with open(PUBLISHED, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return f"the published record {rel} is missing; restore it from tag v1.0.3"
+    if digest != PUBLISHED_SHA256:
+        return f"the published record {rel} was changed; restore it from tag v1.0.3"
+    return None
+
+
+def candidate_problems(inventory_only):
+    """(problems, number of tests recorded) for the candidate record: exactly SUITES, in order (REG-057)."""
+    rel = os.path.relpath(OUT, REPO)
+    try:
         with open(OUT, encoding="utf-8") as f:
             data = json.load(f)
-        problems = []
-        for (label, path, _cwd), rec in zip(SUITES, data["suites"]):
-            names = [n for n, _ in rec["tests"]]
-            if rec["path"] != path or names != inventory(path):
-                problems.append(f"{label}: recorded tests differ from the test methods in {path}")
-            bad = [n for n, r in rec["tests"] if r != "pass"]
-            if bad and "--inventory-only" not in sys.argv[1:]:
-                problems.append(f"{label}: not passing: {', '.join(bad)}")
+    except OSError:
+        return [f"the candidate record {rel} is missing"], 0
+    except ValueError:
+        return [f"the candidate record {rel} is not valid JSON"], 0
+    if not isinstance(data, dict) or not isinstance(data.get("suites"), list):
+        return [f"the candidate record {rel} has no list of suites"], 0
+    problems = []
+    if data.get("published") is not False:
+        problems.append("the candidate record is not marked unpublished (\"published\": false)")
+    want = [(label, path) for label, path, _cwd in SUITES]
+    got = [(s.get("suite"), s.get("path")) if isinstance(s, dict) else None for s in data["suites"]]
+    if got != want:
+        problems.append("the candidate record must list exactly these suites, in this order: "
+                        + ", ".join(label for label, _path in want))
+        return problems, 0
+    total = 0
+    for (label, path, _cwd), rec in zip(SUITES, data["suites"]):
+        tests = rec.get("tests")
+        if not isinstance(tests, list) or not all(
+                isinstance(t, list) and len(t) == 2 and all(isinstance(x, str) for x in t) for t in tests):
+            problems.append(f"{label}: tests must be a list of [name, result] pairs")
+            continue
+        total += len(tests)
+        if [n for n, _ in tests] != inventory(path):
+            problems.append(f"{label}: recorded tests differ from the test methods in {path}")
+        bad = [n for n, r in tests if r != "pass"]
+        if bad and not inventory_only:
+            problems.append(f"{label}: not passing: {', '.join(bad)}")
+    return problems, total
+
+
+def main():
+    if "--check" in sys.argv[1:]:
+        frozen = published_problem()
+        if frozen:
+            print("record_results:", frozen)
+            sys.exit(1)
+        problems, total = candidate_problems("--inventory-only" in sys.argv[1:])
         for p in problems:
             print("record_results:", p)
         if problems:
             print("record_results: run python3 -I tools/record_results.py")
             sys.exit(1)
-        print("record_results: %d tests recorded, all passing" % sum(len(s["tests"]) for s in data["suites"]))
+        print("record_results: %d tests recorded, %s" % (
+            total, "names only" if "--inventory-only" in sys.argv[1:] else "all passing"))
         return
-    out = {"version": "1.0.3", "note": "Written by tools/record_results.py. Counts in README.md come from here.",
+    out = {"published": False,
+           "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. "
+                   "The published 1.0.3 results are in test-results-1.0.3.json.",
            "suites": []}
     failed = False
     for label, path, cwd in SUITES:

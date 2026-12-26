@@ -42,6 +42,8 @@ Also:
   `python3 -I tools/record_results.py` (twice, so the recorded results include themselves),
   `python3 -I tools/record_demo.py`, `python3 -I tools/readme_art.py` and
   `python3 -I tools/build_site.py`, and commit the output; each `--check` run must pass.
+- `tools/record_results.py` writes `docs/examples/test-results-candidate.json`. Never edit or regenerate the published
+  `docs/examples/test-results-1.0.3.json`; its checks fail if it changes (`REG-056`).
 - Use invented names and IDs only (for example `example-store`, `ST-Q1`). Never copy a real record.
 
 ## Things to avoid

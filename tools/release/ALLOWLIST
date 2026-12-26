@@ -34,6 +34,7 @@
 + docs/PROMPT_TEMPLATES.md
 + docs/examples/demo-session.txt
 + docs/examples/test-results-1.0.3.json
++ docs/examples/test-results-candidate.json
 + docs/images/readme/demo.svg
 + docs/images/readme/hero.svg
 + docs/images/readme/how-it-works.svg

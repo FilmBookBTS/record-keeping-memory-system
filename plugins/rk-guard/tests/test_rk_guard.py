@@ -1567,22 +1567,58 @@ class TestReg016NegativeAnswerRule(unittest.TestCase):
         self.assertIn("date window", text)
 
 
-
 class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
     setUp = TestRKGuard.setUp
     tearDown = TestRKGuard.tearDown
 
     # REG-055: a fresh Coordinator told the owner that making the repository public was still the next step. It
     # went by the last project-chat post ("the repo is still private") and never asked GitHub; the repository had
-    # been public for days. A chat post or a record is history: the state of a live system needs a live check.
-    def _coord(self, sid, tool, tool_input, event="PreToolUse", response=None):
+    # been public for days. A chat post or a record is history: the state of a live system needs a read of that
+    # system, and the read must support the claim.
+    KIT = "repos/example-org/example-kit"
+    HEAD, OLD = "a" * 40, "b" * 40
+    PR_JQ = "{state,merged,draft,head:.head.sha,base:.base.ref}"
+    CI_JQ = "{total_count,check_runs:[.check_runs[]|{name,status,conclusion}]}"
+    CITE = " SOURCE: PRE-ASK CHECK RUN"
+
+    def _coord(self, sid, tool, tool_input, event="PreToolUse", response=None, env=None):
         coord = self.tmp / "coordinator"
         coord.mkdir(exist_ok=True)
         ev = {"hook_event_name": event, "session_id": sid, "cwd": str(coord), "tool_name": tool,
               "tool_input": tool_input}
         if response is not None:
             ev["tool_response"] = response
-        return run_hook(ev, str(coord), {**self.base_env, "RK_GUARD_ENABLED": "1"})
+        return run_hook(ev, str(coord), env or {**self.base_env, "RK_GUARD_ENABLED": "1"})
+
+    def _bash(self, sid, cmd, out, code=0):
+        out = out if isinstance(out, str) else json.dumps(out)
+        rc, _, err = self._coord(sid, "Bash", {"command": cmd}, "PostToolUse",
+                                 {"stdout": out, "stderr": "", "exit_code": code})
+        self.assertEqual(rc, 0, err)
+
+    def _get(self, sid, path, out, jq=None, code=0):
+        self._bash(sid, f"gh api {path}" + (f" --jq '{jq}'" if jq else ""), out, code)
+
+    def _pr(self, sid, n, repo=None, **over):
+        self._get(sid, f"{repo or self.KIT}/pulls/{n}",
+                  {"state": "open", "merged": False, "draft": False, "head": self.HEAD, "base": "main", **over},
+                  self.PR_JQ)
+
+    def _runs(self, sid, sha, conclusions, total=None):
+        runs = [{"name": f"job {i}", "status": "completed" if c else "in_progress", "conclusion": c}
+                for i, c in enumerate(conclusions)]
+        self._get(sid, f"{self.KIT}/commits/{sha}/check-runs",
+                  {"total_count": len(runs) if total is None else total, "check_runs": runs}, self.CI_JQ)
+
+    def _reply(self, sid, text, blocked, why=""):
+        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message", {"text": text})
+        if blocked:
+            self.assertEqual(rc, 2, f"{text!r}: {err}")
+            self.assertIn("RK_GUARD[LIVE_STATE_UNCHECKED]", err, text)
+            self.assertIn(why, err, text)
+        else:  # another gate may still want a records citation ("is open", "next step")
+            self.assertNotIn("LIVE_STATE_UNCHECKED", err, text)
+        return err
 
     INCIDENT_REPLY = ("Release 1.0.3 is merged to main, so the next step is the one only you can take: going public. "
                       "The repo is still private. SOURCE: project chat 2026-12-13 (PRE-ASK CHECK RUN).")
@@ -1592,60 +1628,282 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
         rc, _, _ = self._coord(sid, "mcp__hearthbot__read_project_chat", {}, "PostToolUse",
                                {"content": [{"type": "text", "text": "2026-12-13: repo is still private"}]})
         self.assertEqual(rc, 0)
-        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message", {"text": self.INCIDENT_REPLY})
-        self.assertEqual(rc, 2, err)
-        self.assertIn("LIVE_STATE_UNCHECKED", err)
+        self._reply(sid, self.INCIDENT_REPLY, True)
+        # Even after the read, the reply is refused: the repository is public.
+        self._get(sid, self.KIT, "false", ".private")
+        self._reply(sid, "The next step is going public." + self.CITE, True, "says otherwise")
 
-    def test_reg055_a_successful_live_check_allows_the_claim(self):
-        sid = "sess-reg055-live"
-        self._coord(sid, "mcp__hearthbot__read_project_chat", {}, "PostToolUse",
-                    {"content": [{"type": "text", "text": "chat"}]})
-        rc, _, _ = self._coord(sid, "Bash", {"command": "gh api repos/example-org/example-kit --jq .private"},
-                               "PostToolUse", {"stdout": "false", "stderr": "", "exit_code": 0})
-        self.assertEqual(rc, 0)
-        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message",
-                                 {"text": "The repo is public (checked with gh api just now). Next step: the cleanup. "
-                                          "SOURCE: PRE-ASK CHECK RUN"})
-        self.assertEqual(rc, 0, err)
+    def test_reg055_a_supporting_read_allows_the_claim(self):
+        for i, (path, jq, out, text) in enumerate((
+                (self.KIT, ".private", "false", "The repo is public (checked with gh api just now)."),
+                (self.KIT, ".visibility", "public", "The example-kit repo is public."),
+                (self.KIT, None, {"full_name": "example-org/example-kit", "private": True, "archived": False},
+                 "The repo is still private and not archived."),
+                (self.KIT + "/pulls/12", ".merged", "true", "PR 12 in example-kit is merged."),
+                (self.KIT + "/pulls/12", "{state, merged}", {"state": "closed", "merged": True},
+                 "[PR 12](https://github.com/example-org/example-kit/pull/12) is merged."),
+                (self.KIT + "/pulls/12", "[.state,.draft]", ["open", True], "PR 12 is open and still a draft."),
+                (self.KIT + "/pulls/12", None, {"number": 12, "state": "open", "merged": False,
+                                                "base": {"ref": "main", "repo": {"full_name": "Example-Org/example-kit"}}},
+                 "PR 12 is not merged yet."),
+                (self.KIT + "/releases/tags/v1.0.3", "{tag_name,draft,published_at}",
+                 {"tag_name": "v1.0.3", "draft": False, "published_at": "2026-12-13T00:00:00Z"},
+                 "Release 1.0.3 is published."),
+                (self.KIT + "/issues/7", ".state", "closed", "Issue 7 is closed."))):
+            with self.subTest(text=text):
+                self._get(f"sess-reg055-ok-{i}", path, out, jq)
+                self._reply(f"sess-reg055-ok-{i}", text, False)
 
-    def test_reg055_failed_or_non_live_commands_do_not_count(self):
-        sid = "sess-reg055-failed"
-        self._coord(sid, "Bash", {"command": "gh api repos/example-org/example-kit"}, "PostToolUse",
-                    {"stdout": "", "stderr": "HTTP 404", "exit_code": 1})
-        self._coord(sid, "Bash", {"command": "cat notes/release.md"}, "PostToolUse",
-                    {"stdout": "repo is private", "exit_code": 0})
-        self._coord(sid, "mcp__hearthbot__read_thread", {}, "PostToolUse",
-                    {"content": [{"type": "text", "text": "PR 12 merged"}]})
-        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message",
-                                 {"text": "PR 12 is merged and the site is live. SOURCE: PRE-ASK CHECK RUN"})
-        self.assertEqual(rc, 2, err)
-        self.assertIn("LIVE_STATE_UNCHECKED", err)
+    # --- the thirteen cases of the plan
 
-    def test_reg055_live_check_tools_and_commands_are_recognized(self):
-        for i, (tool, ti, resp) in enumerate((
-                ("Bash", {"command": "git -C /tmp/x ls-remote origin"},
-                 {"stdout": "abc refs/heads/main", "exit_code": 0}),
-                ("Bash", {"command": "cd kit && gh pr view 12 --json state"}, {"stdout": "{}", "exit_code": 0}),
-                ("mcp__hearthbot__list_prs", {}, {"content": [{"type": "text", "text": "[]"}]}),
-                ("mcp__github__get_pull_request", {"pullNumber": 1},
-                 {"content": [{"type": "text", "text": "{}"}]}))):
-            sid = f"sess-reg055-tools-{i}"
-            self._coord(sid, tool, ti, "PostToolUse", resp)
-            rc, _, err = self._coord(sid, "mcp__hearthbot__post_message",
-                                     {"text": "PR 12 is merged. SOURCE: PRE-ASK CHECK RUN"})
-            self.assertEqual(rc, 0, f"{tool}: {err}")
+    def test_reg055_case01_a_read_of_another_repository(self):
+        sid = "c1"
+        self._get(sid, "repos/other-org/unrelated-repo", "unrelated-repo", ".name")
+        self._reply(sid, "PR 12 in example-kit is merged.", True)
+        sid = "c1b"  # the same number in another repository
+        self._pr(sid, 12, repo="repos/other-org/unrelated-repo", merged=True, state="closed")
+        for text in ("PR 12 in example-kit is merged.", "PR 12 is merged in example-kit.",
+                     "example-org/example-kit#12 is merged.",
+                     "https://github.com/example-org/example-kit/pull/12 is merged."):
+            self._reply(sid, text, True, "nothing was read from")
+        self._reply(sid, "PR 12 in unrelated-repo is merged.", False)
+        self._pr(sid, 12)  # now two repositories were read, and the claim names neither
+        self._reply(sid, "PR 12 is merged.", True, "name the repository")
 
-    def test_reg055_not_checked_yet_and_non_claims_pass(self):
-        sid = "sess-reg055-hedge"
-        rc, _, err = self._coord(sid, "mcp__hearthbot__post_message",
-                                 {"text": "The last chat post says the repo is still private; not checked yet."})
-        self.assertEqual(rc, 0, err)
-        self._coord(sid, "mcp__hearthbot__read_thread", {}, "PostToolUse",
+    def test_reg055_case01_an_unnamed_repository_is_the_one_of_the_folder(self):
+        coord = self.tmp / "coordinator"
+        (coord / ".git").mkdir(parents=True)
+        (coord / ".git" / "config").write_text(
+            '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/example-org/example-kit.git\n',
+            encoding="utf-8")
+        self._get("c1c", "repos/other-org/unrelated-repo", "false", ".private")
+        self._reply("c1c", "The repo is public.", True, "example-org/example-kit")
+        self._get("c1c", self.KIT, "false", ".private")
+        self._reply("c1c", "The repo is public.", False)
+
+    def test_reg055_case02_a_response_without_the_field(self):
+        for i, (jq, out) in enumerate(((None, {}), (None, []), (None, ""), (None, {"title": "x"}),
+                                       ("{merged}", {"merged": None}), (".merged", ""), (".title", "merged"),
+                                       ("{state}", {"state": "closed"}), (".merged", "maybe"))):
+            with self.subTest(jq=jq, out=out):
+                self._get(f"c2-{i}", self.KIT + "/pulls/12", out, jq)
+                self._reply(f"c2-{i}", "PR 12 is merged.", True)
+
+    def test_reg055_case03_the_read_contradicts_the_claim(self):
+        self._pr("c3", 1)
+        self._reply("c3", "PR 1 is merged.", True, "says otherwise")
+        self._reply("c3", "PR 1 is not merged yet, and it is open.", False)
+        self._reply("c3", "PR 1 is closed.", True, "says otherwise")
+
+    def test_reg055_case04_a_later_read_replaces_an_earlier_one(self):
+        self._pr("c4", 1)
+        self._reply("c4", "PR 1 is open.", False)
+        self._pr("c4", 1, state="closed", merged=True)
+        self._reply("c4", "PR 1 is open.", True, "says otherwise")
+        self._reply("c4", "PR 1 is merged.", False)
+        self._get("c4", self.KIT + "/pulls/1", "HTTP 404", ".merged", code=1)  # a failed later read
+        self._reply("c4", "PR 1 is merged.", True)
+
+    def test_reg055_case05_each_claim_in_a_sentence_needs_its_own_read(self):
+        self._pr("c5", 1, state="closed", merged=True)
+        self._reply("c5", "PR 1 is merged.", False)
+        err = self._reply("c5", "PR 1 is merged and the release is published.", True)
+        self.assertIn('"the release is published"', err)
+        self.assertNotIn('"PR 1 is merged"', err)
+        for text in ("PR 1 and PR 2 are merged.", "PRs 1 and 2 are merged.", "PR 1 is merged, and so CI is green.",
+                     "PR 1 is merged; the repo is public.", "Merged PR 1 and PR 2."):
+            self._reply("c5", text, True)
+
+    def test_reg055_case06_an_implied_state_needs_a_read(self):
+        text = "Next I'll delete the merged branch." + self.CITE
+        self._reply("c6", text, True)
+        self._pr("c6", 1)
+        self._reply("c6", text, True, "says otherwise")
+        self._pr("c6", 1, merged=True, state="closed")
+        self._coord("c6", "mcp__hearthbot__read_thread", {}, "PostToolUse", {"content": [{"type": "text", "text": "x"}]})
+        self._reply("c6", text, False)
+
+    def test_reg055_case07_two_pull_requests_read_and_none_named(self):
+        self._pr("c7", 1, merged=True, state="closed")
+        self._reply("c7", "The PR is merged.", False)
+        self._pr("c7", 2, merged=True, state="closed")
+        self._reply("c7", "The PR is merged.", True, "name the one you mean")
+        self._reply("c7", "PR 2 is merged.", False)
+
+    def test_reg055_case08_a_repository_read_is_not_merge_proof(self):
+        self._get("c8", self.KIT, {"full_name": "example-org/example-kit", "private": False, "archived": False})
+        self._reply("c8", "PR 12 is merged.", True, "no read of pull request 12")
+        self._reply("c8", "We merged the fix.", True)
+
+    def test_reg055_case09_a_tag_read_is_not_proof_of_publication(self):
+        self._get("c9", self.KIT + "/git/ref/tags/v1.0.3", self.HEAD, ".object.sha")
+        for text in ("Release 1.0.3 is published.", "v1.0.3 is released.", "The tag v1.0.3 is published."):
+            self._reply("c9", text, True, "no read of release")
+        self._get("c9", self.KIT + "/releases/tags/v1.0.3", "true", ".draft")
+        self._reply("c9", "v1.0.3 is released.", True, "says otherwise")
+
+    def test_reg055_case10_ci_needs_every_check_run_of_the_current_head(self):
+        ok = ["success"] * 6
+        self._runs("c10", self.HEAD, ok)
+        self._reply("c10", "CI is green.", True, "current commit is unknown")
+        self._pr("c10", 1)
+        for text in ("CI is green.", "PR 1 has 6 green checks.", "Checks on PR 1 passed.", "6 of 6 checks passed on PR 1."):
+            self._reply("c10", text, False)
+        self._reply("c10", "PR 1 has 7 green checks.", True)
+        self._pr("c10", 1, head=self.OLD)  # the head moved; the runs belong to another commit
+        self._reply("c10", "CI is green.", True, "current commit bbbbbbb")
+        for i, (runs, total) in enumerate(((ok[:5], 6), (ok[:5] + ["failure"], None), (ok[:5] + [None], None),
+                                           ([], None), (ok[:5] + ["skipped"], None))):
+            with self.subTest(runs=runs, total=total):
+                self._pr(f"c10-{i}", 1)
+                self._runs(f"c10-{i}", self.HEAD, runs, total)
+                self._reply(f"c10-{i}", "CI is green.", True)
+        for query in ("?check_name=lint", "?status=completed", "?filter=all"):
+            self._pr("c10-q" + query, 1)
+            self._get("c10-q" + query, f"{self.KIT}/commits/{self.HEAD}/check-runs{query}",
+                      {"total_count": 1, "check_runs": [{"status": "completed", "conclusion": "success"}]})
+            self._reply("c10-q" + query, "CI is green.", True)
+
+    def test_reg055_case11_a_read_from_before_compaction_is_forgotten(self):
+        self._get("c11", self.KIT, "false", ".private")
+        self._reply("c11", "The repo is public.", False)
+        self._coord("c11", "", {}, "PreCompact")
+        self._coord("c11", "mcp__hearthbot__read_thread", {}, "PostToolUse",
                     {"content": [{"type": "text", "text": "x"}]})
-        for text in ("I drafted the lesson and the new rule.", "Is the repo public?",
-                     "The plan is open to changes and the draft reads well. SOURCE: PRE-ASK CHECK RUN"):
-            rc, _, err = self._coord(sid, "mcp__hearthbot__post_message", {"text": text})
-            self.assertEqual(rc, 0, f"{text!r}: {err}")
+        self._reply("c11", "The context was compacted. The repo is public.", True)
+        self._get("c11", self.KIT, "false", ".private")
+        self._reply("c11", "The context was compacted. The repo is public.", False)
+
+    def test_reg055_case12_a_qualifier_covers_only_its_own_clause(self):
+        err = self._reply("c12", "PR 12 is merged and CI is green, not checked yet.", True)
+        self.assertIn('"PR 12 is merged"', err)
+        self.assertNotIn("CI is green", err)
+        self._reply("c12", "PR 12 is merged and CI is green. The release notes: not checked yet.", True)
+        self._reply("c12", "PR 12 is merged (not checked yet; going by STATE.md).", False)
+        self._reply("c12", "The last chat post says the repo is still private; not checked yet.", False)
+        self.assertNotIn("not checked yet", err)  # the gate never suggests a blanket qualifier
+
+    def test_reg055_case13_the_third_try_passes_once_and_stays_unresolved(self):
+        text = "PR 12 is merged."
+        for expected in (2, 2, 0, 2):
+            rc, _, err = self._coord("c13", "mcp__hearthbot__post_message", {"text": text})
+            self.assertEqual(rc, expected, err)
+        logged = [json.loads(ln) for ln in (self.state_dir / "rk_guard_audit.jsonl").read_text().splitlines()]
+        passed = [r for r in logged if r["action"] == "ESCAPE_HATCH_BYPASS"]
+        self.assertEqual([(r["code"], r["status"]) for r in passed], [("LIVE_STATE_UNCHECKED", "UNRESOLVED")])
+        self.assertIn("no read" if "no read" in passed[0]["msg"] else "nothing was read", passed[0]["msg"])
+
+    # --- what counts as a read, what counts as a claim
+
+    def test_reg055_operations_that_establish_no_live_state(self):
+        pub = json.dumps({"full_name": "example-org/example-kit", "private": False, "visibility": "public"})
+        old = {"content": [{"type": "text", "text": pub}]}
+        k = self.KIT
+        cases = [("Bash", {"command": c}, {"stdout": pub, "stderr": "", "exit_code": 0}) for c in (
+            "gh api --help", "gh repo list --limit 1", "gh issue list -R o/r --limit 1",
+            "gh search repos rk-guard --limit 1", "echo remember to run gh api later", "git fetch --dry-run",
+            "gh repo view --json visibility", "cat notes/release.md", f"echo gh api {k}", f"gh api {k} | cat",
+            f"gh api {k} > out.json", f"gh api {k} && echo ok", f"gh api {k}; true", f"gh api $(echo {k})",
+            f"gh api {k} -f private=false", f"gh api {k} -F private=false", f"gh api {k} --input body.json",
+            f"gh api -X PATCH {k}", f"gh api --method=PATCH {k}", f"gh api {k} --cache 1h",
+            f"gh api --hostname ghe.example.com {k}", f"gh api {k} --jq '\"false\"'", f"gh api {k} --jq '.private // false'",
+            "gh api repos/{owner}/{repo}", "gh api user", f"GH_HOST=x gh api {k}", f"gh api {k} # note",
+            f"gh api {k}\necho '{{}}'", f"gh api {k}/contents/records/STATE.md")]
+        cases += [("mcp__github__get_file_contents", {"owner": "example-org", "repo": "example-kit",
+                                                      "path": "records/STATE.md"}, old),
+                  ("mcp__hearthbot__list_prs", {}, old), ("mcp__github__search_repositories", {"query": "x"}, old),
+                  ("mcp__hearthbot__read_thread", {}, old)]
+        for i, (tool, ti, resp) in enumerate(cases):
+            with self.subTest(tool=tool, ti=ti):
+                self._coord(f"nolive-{i}", tool, ti, "PostToolUse", resp)
+                self._reply(f"nolive-{i}", "The repo is public.", True)
+
+    def test_reg055_connector_reads_name_the_resource(self):
+        body = {"number": 12, "state": "closed", "merged": True}
+        resp = {"content": [{"type": "text", "text": json.dumps(body)}]}
+        full = {"owner": "example-org", "repo": "example-kit", "pullNumber": 12}
+        for i, (tool, ti, blocked) in enumerate((
+                ("mcp__github__get_pull_request", full, False),
+                ("mcp__github__pull_request_read", {**full, "method": "get"}, False),
+                ("mcp__github__pull_request_read", {**full, "method": "get_comments"}, True),
+                ("mcp__github__get_pull_request", {"pullNumber": 12}, True),
+                ("mcp__github__get_pull_request", {**full, "pullNumber": 13}, True),
+                ("mcp__notes__get_pull_request", full, True))):
+            with self.subTest(tool=tool, ti=ti):
+                self._coord(f"conn-{i}", tool, ti, "PostToolUse", resp)
+                self._reply(f"conn-{i}", "PR 12 is merged.", blocked)
+        env = {**self.base_env, "RK_GUARD_ENABLED": "1", "RK_LIVE_CHECK_TOOLS": "mcp__notes__get_pull_request"}
+        self._coord("conn-env", "mcp__notes__get_pull_request", full, "PostToolUse", resp, env)
+        self._reply("conn-env", "PR 12 is merged.", False)
+
+    def test_reg055_a_write_to_github_makes_earlier_reads_stale(self):
+        for i, (tool, ti) in enumerate((
+                ("Bash", {"command": "git add -A && git commit -m x && git push -u origin feature"}),
+                ("Bash", {"command": "gh pr close 1"}),
+                ("Bash", {"command": f"gh api -X PATCH {self.KIT}/pulls/1 -f state=closed"}),
+                ("mcp__github__merge_pull_request", {"owner": "example-org", "repo": "example-kit", "pullNumber": 1}))):
+            with self.subTest(tool=tool, ti=ti):
+                self._pr(f"stale-{i}", 1)
+                self._reply(f"stale-{i}", "PR 1 is open.", False)
+                self._coord(f"stale-{i}", tool, ti, "PostToolUse", {"stdout": "ok", "exit_code": 0})
+                self._reply(f"stale-{i}", "PR 1 is open.", True)
+
+    def test_reg055_wording_table(self):
+        claims = ("We merged the fix.", "main now has the fix.", "Checks on PR 1 passed.", "PR 1 has 6 green checks.",
+                  "The release v1.0.3 exists.", "The rk-guard repository went public.",
+                  "Version 1.0.3 was released on 2026-12-13 and is installed on the account.",
+                  "Your records repo is private, which is right.", "PR 1 is \"merged\".", "PR 1: merged",
+                  "CI: green", "| PR 1 | merged |", "**PR 1** is merged.", "PR 1 isn't merged.",
+                  "PR 1 was checked. It is merged.", "The repo is no longer private.",
+                  "None of the PRs are merged.", "PR 1, which fixes the hook, is merged.", "It was pushed to main.",
+                  "The site is live.", "PR 1 is merged, right?", "If you agree, PR 1 is merged.",
+                  "Please make the repo public.", "The deployment failed.", "CI is failing.",
+                  "The PR has been squash-merged.", "Everything is merged.", "PR 1 \u2192 merged", "PR 1 has landed.",
+                  "The fix is on main.", "PR 1's status is merged.", "example-kit is public.",
+                  "The repository has already been made public.", "They're all merged: PR 1, PR 2.")
+        others = ("If the PR is merged, I will update the notes.", "Is the repo public?",
+                  "You wrote yesterday: \"the repo is still private\".",
+                  "The repository name is rk-guard and the plugin is installed.", "The plugin was installed last week.",
+                  "I drafted the lesson and the new rule.", "The plan is open to changes and the draft reads well.",
+                  "Once PR 1 is merged, I will tag it.", "I will merge PR 1 tomorrow.", "PR 1 will be merged by you.",
+                  "An open PR needs a review.", "I merged the two files.", "All 139 tests pass.",
+                  "Open the PR and press Merge.", "The release notes are open in the editor.",
+                  "The repo was private last week.", "> The repo is private.", "```\nPR 1 is merged\n```",
+                  "The PR should be merged after your review.", "PR 1's title is wrong.", "The build is broken.",
+                  "The two lists are merged.")
+        for blocked, texts in ((True, claims), (False, others)):
+            for i, text in enumerate(texts):
+                with self.subTest(text=text):
+                    rc, _, err = self._coord(f"words-{blocked}-{i}", "mcp__hearthbot__post_message", {"text": text})
+                    self.assertEqual("LIVE_STATE_UNCHECKED" in err, blocked, err)
+
+    def test_reg055_reads_expire(self):
+        env = {**self.base_env, "RK_GUARD_ENABLED": "1", "RK_FRESH_MINUTES": "0.02"}
+        self._get("exp", self.KIT, "false", ".private")
+        time.sleep(3)
+        rc, _, err = self._coord("exp", "mcp__hearthbot__post_message", {"text": "The repo is public."}, env=env)
+        self.assertEqual(rc, 2, err)
+        # A timestamp left by an earlier build of this gate is not a read.
+        state = next(self.state_dir.glob("rk_guard_state_*.json"))
+        data = json.loads(state.read_text())
+        data.update(live_facts={"x": "y"}, last_live_check_utc=data["updated_utc"])
+        state.write_text(json.dumps(data))
+        self._reply("exp", "The repo is public. ", True)
+
+    def test_reg055_every_reply_finding_is_reported(self):
+        text = "Status: the release is published and the next step is the cleanup."
+        ev = {"hook_event_name": "PreToolUse", "session_id": "both", "cwd": str(self.repo),
+              "tool_name": "mcp__hearthbot__post_message", "tool_input": {"text": text}}
+        for expected in (2, 2, 0):
+            rc, _, err = run_hook(ev, str(self.repo), self.base_env)
+            self.assertEqual(rc, expected, err)
+            self.assertIn("RK_GUARD[LIVE_STATE_UNCHECKED]", err)
+            self.assertIn("RK_GUARD[UNCHECKED_STATUS_OR_QUESTION]", err)
+        run_hook({**ev, "session_id": "both-observe"}, str(self.repo), {**self.base_env, "RK_GUARD_MODE": "observe"})
+        logged = [json.loads(ln) for ln in (self.state_dir / "rk_guard_audit.jsonl").read_text().splitlines()]
+        seen = {r["code"] for r in logged if r.get("session_id") == "both-observe"
+                and r["action"] == "OBSERVE_WOULD_BLOCK"}
+        self.assertEqual(seen, {"LIVE_STATE_UNCHECKED", "UNCHECKED_STATUS_OR_QUESTION"})
 
     def test_reg055_repo_thread_records_read_is_not_a_live_check(self):
         sid = "sess-reg055-repo"
@@ -1660,20 +1918,38 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
         self.assertEqual(rc, 2, err)
         self.assertIn("LIVE_STATE_UNCHECKED", err)
 
-    def test_reg055_boot_context_says_records_are_history(self):
+    def _boot(self, sid, env, source="startup", marker=False):
         coord = self.tmp / "coordinator"
         coord.mkdir(exist_ok=True)
-        rc, out, _ = run_hook({"hook_event_name": "SessionStart", "session_id": "sess-reg055-boot",
-                               "cwd": str(coord), "source": "startup"}, str(coord),
-                              {**self.base_env, "RK_GUARD_ENABLED": "1"})
+        mark = self.tmp / "rk_enabled.json"
+        if marker:
+            mark.write_text("{}", encoding="utf-8")
+        rc, out, _ = run_hook({"hook_event_name": "SessionStart", "session_id": sid, "cwd": str(coord),
+                               "source": source}, str(coord), {**self.base_env, "RK_MARKER_PATH": str(mark), **env})
         self.assertEqual(rc, 0)
         ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(ctx), 1000 if source == "startup" else 2800)
+        return ctx
+
+    def test_reg055_boot_context_says_records_are_history(self):
+        ctx = self._boot("sess-reg055-boot", {"RK_GUARD_ENABLED": "1"})
+        self.assertIn("history", ctx)
         self.assertIn("live", ctx)
-        self.assertLessEqual(len(ctx), 1000)
+
+    def test_reg055_session_start_says_whether_reply_gates_are_on_and_why(self):
+        off = self._boot("gates-off", {})
+        self.assertIn("Reply gates: OFF", off)
+        self.assertIn("rk_enabled.json", off)
+        self.assertIn("Reply gates: ON (RK_GUARD_ENABLED=1)", self._boot("gates-env", {"RK_GUARD_ENABLED": "1"}))
+        self.assertIn("Reply gates: OBSERVE ONLY", self._boot("gates-obs", {"RK_GUARD_ENABLED": "1",
+                                                                          "RK_GUARD_MODE": "observe"}))
+        self.assertIn("Reply gates: ON", self._boot("gates-compact", {"RK_GUARD_ENABLED": "1"}, "compact"))
+        self.assertIn("Reply gates: ON (the marker file", self._boot("gates-mark", {}, marker=True))
 
     def test_reg055_live_state_rule_in_plugin_skill(self):
         text = (HOOK_SCRIPT.parent.parent / "skills" / "record-keeping" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("Live state beats records", text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

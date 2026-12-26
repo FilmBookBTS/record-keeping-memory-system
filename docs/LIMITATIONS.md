@@ -19,8 +19,8 @@ ran.
 | `SessionStart` (fresh) | A boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
 | `SessionStart` (after compaction) | The recovery obligations still open | never | never | — | opens recovery if `PreCompact` did not run |
 | `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
-| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; push to `main`, force-push, `gh pr merge` without the owner's go; a commit whose records, validator or privacy check fails or does not finish in time | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) without a live check of that system in this session (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
-| `PostToolUse` | — | never | never | — | a successful read of a required records file, a records check, a skill load, a live check (`gh`, `git ls-remote`, a GitHub tool); a failed or unrecognised result never counts |
+| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; push to `main`, force-push, `gh pr merge` without the owner's go; a commit whose records, validator or privacy check fails or does not finish in time | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
+| `PostToolUse` | — | never | never | — | a successful read of a required records file, a records check, a skill load, what a live read returned (a plain `gh api` GET, a GitHub connector read); a failed or unrecognised result never counts |
 | `Stop` (local CLI only) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
 
 What a hook cannot see: tools outside the `hooks.json` matchers, anything the host does before a tool call (such
@@ -30,13 +30,29 @@ as assembling a thread's context), and anything in regular claude.ai chat, where
 
 ## Live-state claims (`REG-055`)
 
-The `LIVE_STATE_UNCHECKED` gate is a soft gate built on wording. It looks for a live-system noun (repository,
-pull request, release, deployment, CI and a few more) followed by a state word (public, private, merged, open,
-released, live, passing...), plus "going public" and "merged to main". It checks that a live check ran in this
-session within `RK_FRESH_MINUTES`; it does not check that the check was of the same system or that the reply
-matches what the check returned. A claim worded outside the pattern is not caught, and the gate runs only where
-rk-guard is enabled (a `records/` folder, `RK_GUARD_ENABLED=1`, or the project marker file). The skill rule and the
-hand-over rule are guidance.
+The `LIVE_STATE_UNCHECKED` gate is a soft gate: the third identical attempt passes and is logged as `UNRESOLVED`.
+It finds claims by wording, clause by clause, and compares each one with what live reads returned in this session
+within `RK_FRESH_MINUTES`. When it cannot tell, it blocks.
+
+**What counts as a read.** One plain `gh api` GET whose path names `repos/OWNER/REPO/...`: the repository, `pulls/N`,
+`issues/N`, `branches/NAME`, `git/ref/...`, `releases/...`, `commits/REF/check-runs`, `actions/runs/ID` or
+`deployments/ID/statuses`. `--jq` may only select fields. Anything else on the line (a pipe, `&&`, a redirect, a
+variable) and any other command, including `gh pr view`, is not a read. A connector read counts when its inputs name
+the owner, repository and number. A very long answer that the host cuts off is not a read either: select fields.
+
+**What it does not prove.**
+
+- A claim worded outside its patterns is not caught, and neither is one inside a code block or a quotation.
+- "CI is green" means that every check run listed for the head commit succeeded. A skipped run counts as not
+  proven, a job that has not been created yet cannot be seen, and commit statuses from older integrations are not read.
+- A failed read proves nothing, so "the release does not exist" cannot be supported. Neither can "renamed".
+- A site, a package registry, a scheduler or any system other than GitHub has no recognised read. Say what you saw and
+  mark that clause "not checked yet".
+- Someone else can change GitHub after the read. The time limit narrows that gap; it does not close it.
+
+**Where it runs.** Only where rk-guard is enabled: a `records/` folder, `RK_GUARD_ENABLED=1`, or the
+`rk_enabled.json` marker file. A Coordinator without any of these is not protected. The SessionStart message says
+whether the reply gates are on, and why. The skill rule and the hand-over rule are guidance.
 
 ---
 

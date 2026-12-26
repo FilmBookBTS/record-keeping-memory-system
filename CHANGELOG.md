@@ -5,15 +5,25 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 ## Unreleased
 
 ### Fixed
-- **Live state needs a live check** (`REG-055`): a fresh Coordinator named "make the repository public" as the next
-  step from a three-day-old chat post, when the repository was already public. A reply that states the state of a
-  live system (a repository's visibility or name, a pull request, a release, a deployment, CI), negated or not, now
-  needs a successful live check of that system in the same session (`gh api`, `gh pr view`, `git ls-remote`, a
-  GitHub or pull-request tool, or a tool named in `RK_LIVE_CHECK_TOOLS`) or the words "not checked yet". Reading a
-  thread, the project chat or `records/` never counts. Soft gate `LIVE_STATE_UNCHECKED`. The boot context says that
-  records are history, and the `record-keeping` skill (plugin and chat edition) adds rule 6: check the live system,
-  and a hand-over lists the one-way actions already taken so the new Coordinator checks each one live. Project
-  instructions (Template A), the README and the chat-edition README carry the same rule.
+- **Live state needs a live read** (`REG-055`): a fresh Coordinator named "make the repository public" as the next
+  step from a three-day-old chat post, when the repository was already public. Each claim in a reply about a live
+  system (a repository's visibility, a pull request, a branch, a release, a deployment, CI) now needs a read of that
+  same resource in the session, and what the read returned must support the claim. A read is one plain `gh api` GET
+  that names `repos/OWNER/REPO/...`, or a GitHub connector read that names the owner, repository and number
+  (`RK_LIVE_CHECK_TOOLS` adds pull-request tools with other names). The latest read wins; a push, a write to GitHub or
+  a compaction makes earlier reads stale. "CI is green" needs every check run of the current head commit. "not checked
+  yet" excuses only its own clause. Soft gate `LIVE_STATE_UNCHECKED`; the records gate still runs, so a reply reports
+  every finding. The `record-keeping` skill (plugin and chat edition) adds rule 6, and the project instructions
+  (Template A), the README and the chat-edition README carry the same rule.
+- **SessionStart says whether the reply gates are on, and why** (`REG-055`): without a `records/` folder, the
+  `rk_enabled.json` marker or `RK_GUARD_ENABLED=1` they are off, and nothing said so.
+- **Published test results stay as published** (`REG-056`): `tools/record_results.py` wrote the results of unreleased
+  code over `docs/examples/test-results-1.0.3.json`, the record published with 1.0.3. It now writes
+  `docs/examples/test-results-candidate.json`, marked `"published": false`, and `--check` fails if the published record
+  is missing or its SHA-256 changes, or if the candidate is not marked unpublished. README, graphic and walkthrough counts stay those of release 1.0.3.
+- **The recorded results must cover every suite** (`REG-057`): `tools/record_results.py --check` passed a record with no
+  suites, a suite left out or an extra failing suite. It now needs exactly the three suites, in order, with the test
+  methods that exist, and names the problem when the record is missing or malformed.
 
 ## 1.0.3 — 2026-12-12
 
