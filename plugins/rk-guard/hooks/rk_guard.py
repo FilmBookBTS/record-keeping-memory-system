@@ -685,6 +685,8 @@ class LazyRe:
 
 
 LIVE_MAX_RESOURCES = 60
+LIVE_MAX_WORD = 600       # characters; longer runs without a space are cut
+LIVE_MAX_SENTENCE = 1000
 _OWNER_REPO = r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)"
 _SHA_RE = LazyRe(r"[0-9a-f]{7,40}")
 # (kind, path below repos/OWNER/REPO). The group is the resource id. No other endpoint is a live read.
@@ -722,11 +724,10 @@ CI_JQ = "{total_count,check_runs:[.check_runs[]|{name,status,conclusion}]}"
 PR_JQ = "{state,merged,draft,head:.head.sha,base:.base.ref}"
 # Anything that may change GitHub makes earlier reads stale: a push, a gh write, or a connector tool that writes.
 LIVE_WRITE_CMD_RE = LazyRe(
-    r"\bgit\b[^\n;&|]*\bpush\b"
-    r"|\bgh\s+(?:pr|release|repo|issue|run|workflow|variable|secret|ruleset)\s+(?:merge|close|reopen|create|edit|"
+    r"\bgh\s+(?:pr|release|repo|issue|run|workflow|variable|secret|ruleset)\s+(?:merge|close|reopen|create|edit|"
     r"delete|ready|rename|archive|unarchive|upload|rerun|cancel|run|enable|disable|sync|review|lock|unlock|transfer|"
-    r"update-branch|set)\b"
-    r"|\bgh\s+api\b[^\n]*(?:\s-X|\s--method|\s-f|\s-F|\s--field|\s--raw-field|\s--input|\bgraphql\b)")
+    r"update-branch|set)\b")
+LIVE_WRITE_API_RE = LazyRe(r"\s-X|\s--method|\s-f|\s-F|\s--field|\s--raw-field|\s--input|\bgraphql\b")
 LIVE_TOOL_PR_RE = LazyRe(r"^mcp__[^_]*github.*__(?:get_pull_request|pull_request_read)$", re.I)
 LIVE_TOOL_RELEASE_RE = LazyRe(r"^mcp__[^_]*github.*__get_release_by_tag$", re.I)
 LIVE_TOOL_READ_NAME_RE = LazyRe(r"^(?:get|list|search|read|view)_|_(?:read|get|list)$", re.I)
@@ -869,7 +870,7 @@ def decode_live_output(out: str, jq: str | None):
         for p, v in zip(paths, vals):
             _plant(obj, p, v)
         return obj, paths
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -984,6 +985,22 @@ def live_tool_target(tool: str, ti: dict) -> tuple | None:
     return None
 
 
+def may_write_to_github(cmd: str) -> bool:
+    """A push, a gh write or a `gh api` call with a method or fields, anywhere in a command."""
+    cmd = re.sub(r"[ \t]+", " ", cmd.replace("\\\n", " "))
+    if LIVE_WRITE_CMD_RE.search(cmd):
+        return True
+    for line in cmd.splitlines():
+        api = re.search(r"\bgh api\b", line)
+        if api and LIVE_WRITE_API_RE.search(line, api.end()):
+            return True
+        for part in re.split(r"[;&|]", line):
+            git = re.search(r"\bgit\b", part)
+            if git and re.compile(r"\bpush\b").search(part, git.end()):
+                return True
+    return False
+
+
 def live_reads_from_event(tool: str, ti: dict, resp, ok, st: dict) -> None:
     """Record what a recognised live read returned. A read that failed, or whose answer cannot be understood,
     removes what was known about that resource; a write to GitHub removes everything."""
@@ -993,7 +1010,7 @@ def live_reads_from_event(tool: str, ti: dict, resp, ok, st: dict) -> None:
         call = parse_gh_api_get(cmd)
         target = parse_live_path(call[0]) if call else None
         if not target:
-            if LIVE_WRITE_CMD_RE.search(cmd):
+            if may_write_to_github(cmd):
                 facts.clear()
             return
         path, jq = call
@@ -1164,11 +1181,28 @@ def _link_words(m) -> str:
     return f"{text} {words}" if url.group(2) else f"{text} in {url.group(1)}"
 
 
+def _bounded(text: str) -> str:
+    """Break up endless words, so that no pattern below can take a time that grows with the square of the reply."""
+    return re.sub(rf"(\S{{{LIVE_MAX_WORD}}})(?=\S)", r"\1 ", text)
+
+
+def _sentences(text: str):
+    """Sentences, with an endless one cut into pieces at a space (same reason)."""
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        while len(sentence) > LIVE_MAX_SENTENCE:
+            cut = sentence.rfind(" ", LIVE_MAX_SENTENCE // 2, LIVE_MAX_SENTENCE)
+            cut = cut if cut > 0 else LIVE_MAX_SENTENCE
+            yield sentence[:cut]
+            sentence = sentence[cut:]
+        yield sentence
+
+
 def _clean_reply(text: str) -> str:
     """The reply without code blocks, quoted lines and Markdown marks, with GitHub links spelled out."""
     text = re.sub(r"```.*?(?:```|\Z)", "\n", text, flags=re.S)
-    text = re.sub(r"(?m)^\s*>.*$", "", text)
-    text = re.sub(r"!?\[([^\]\n]*)\]\(([^)\n]*)\)", _link_words, text)
+    lines = (" ".join(ln.split()) for ln in text.splitlines())
+    text = _bounded("\n".join(ln for ln in lines if ln and not ln.startswith(">")))
+    text = re.sub(r"!?\[([^\[\]\n]{0,300})\]\(([^()\n]{0,600})\)", _link_words, text)
     text = _GH_URL_RE.sub(_url_words, text)
     text = re.sub(r"\b(?:squash|auto|rebase)-(?=merged\b)", "", text, flags=re.I)
     text = re.sub(r"\s*(?:\u2192|->|=>|\s=\s)\s*", ": ", text)
@@ -1378,7 +1412,8 @@ def split_clauses(sentence: str) -> list:
             out[-1] += " and " + seg
             continue
         buf += seg
-        if STATE_RE.search(buf) or _QUALIFIER_RE.search(buf) or _GO_PUBLIC_RE.search(buf) or _MAIN_HAS_RE.search(buf):
+        new = buf[-len(seg) - 200:]  # the rest was searched before
+        if STATE_RE.search(new) or _QUALIFIER_RE.search(new) or _GO_PUBLIC_RE.search(new) or _MAIN_HAS_RE.search(new):
             out.append(buf)
             buf = ""
         else:
@@ -1392,7 +1427,7 @@ def split_clauses(sentence: str) -> list:
 def live_claims(text: str, quoted: bool = False) -> list:
     """Every live-state claim in a reply that its own clause does not mark "not checked yet"."""
     claims, ctx = [], []
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text if quoted else _clean_reply(text)):
+    for sentence in _sentences(text if quoted else _clean_reply(text)):
         if not quoted:
             sentence = _drop_quoted_claims(sentence)
         asks = sentence.rstrip().endswith("?")

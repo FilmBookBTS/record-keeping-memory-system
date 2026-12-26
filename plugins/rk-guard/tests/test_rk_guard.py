@@ -1841,6 +1841,7 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                 ("Bash", {"command": "git add -A && git commit -m x && git push -u origin feature"}),
                 ("Bash", {"command": "gh pr close 1"}),
                 ("Bash", {"command": f"gh api -X PATCH {self.KIT}/pulls/1 -f state=closed"}),
+                ("Bash", {"command": f"gh api {self.KIT}/pulls/1 \\\n  -f state=closed"}),
                 ("mcp__github__merge_pull_request", {"owner": "example-org", "repo": "example-kit", "pullNumber": 1}))):
             with self.subTest(tool=tool, ti=ti):
                 self._pr(f"stale-{i}", 1)
@@ -1876,6 +1877,27 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                 with self.subTest(text=text):
                     rc, _, err = self._coord(f"words-{blocked}-{i}", "mcp__hearthbot__post_message", {"text": text})
                     self.assertEqual("LIVE_STATE_UNCHECKED" in err, blocked, err)
+
+    def test_reg055_a_long_reply_is_checked_in_time(self):
+        # The host stops a hook after 15 seconds, and a stopped hook checks nothing.
+        for i, unit in enumerate(("PR 1, ", "- PR 1: ", " ", "\n", "x.y/", "[", "\n >", '"PR 1 is merged" ')):
+            with self.subTest(unit=unit):
+                text = unit * (30000 // len(unit)) + "\n\nPR 1 is merged"
+                start = time.monotonic()
+                self._reply(f"long-{i}", text, True)
+                self.assertLess(time.monotonic() - start, 8)
+
+    def test_reg055_a_huge_command_or_answer_does_not_stop_the_hook(self):
+        for i, (cmd, out) in enumerate((("gh api " * 8000, "x"), ("git " * 15000, "x"),
+                                        (f"gh api {self.KIT}/pulls/1", '{"a":' * 20000 + "1" + "}" * 20000))):
+            with self.subTest(cmd=cmd[:40]):
+                self._pr(f"huge-{i}", 1)
+                start = time.monotonic()
+                rc, _, err = self._coord(f"huge-{i}", "Bash", {"command": cmd}, "PostToolUse",
+                                         {"stdout": out, "exit_code": 0})
+                self.assertEqual(rc, 0, err[-300:])
+                self.assertLess(time.monotonic() - start, 8)
+        self._reply("huge-2", "PR 1 is open.", True)  # an answer nobody can read supports nothing
 
     def test_reg055_reads_expire(self):
         env = {**self.base_env, "RK_GUARD_ENABLED": "1", "RK_FRESH_MINUTES": "0.02"}

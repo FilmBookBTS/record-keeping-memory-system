@@ -167,6 +167,14 @@
      "pass"
     ],
     [
+     "test_reg055_a_huge_command_or_answer_does_not_stop_the_hook",
+     "pass"
+    ],
+    [
+     "test_reg055_a_long_reply_is_checked_in_time",
+     "pass"
+    ],
+    [
      "test_reg055_a_supporting_read_allows_the_claim",
      "pass"
     ],
