@@ -119,7 +119,7 @@ https://github.com/user-attachments/assets/736d4625-1d7f-4d34-99d7-86c330b98619
 
 ## Does it work?
 
-All suites run offline with no external dependencies and build their fixtures in throwaway temporary folders. Counts come from [docs/examples/test-results-1.0.3.json](docs/examples/test-results-1.0.3.json), written by [tools/record_results.py](tools/record_results.py).
+All suites run offline with no external dependencies and build their fixtures in throwaway temporary folders. Counts are the published 1.0.3 results, frozen in [docs/examples/test-results-1.0.3.json](docs/examples/test-results-1.0.3.json). Code changed since that release may have more tests: [tools/record_results.py](tools/record_results.py) records them in [docs/examples/test-results-candidate.json](docs/examples/test-results-candidate.json), marked unpublished.
 
 | Suite | What it checks | Result |
 |---|---|---|
@@ -235,7 +235,7 @@ The full enforcement matrices: [docs/LIMITATIONS.md](docs/LIMITATIONS.md). Host 
 plugins/rk-guard/                 the Claude Code plugin: hooks, validator, 3 skills, REGRESSIONS.md, 43 tests
 chat-edition/                     standalone SKILL.md files for regular claude.ai chat
 starter-template/                 private-records repository starter: CI, tools, 80 tests
-tests/test_repository.py          11 checks across components
+tests/test_repository.py          checks across components (11 in release 1.0.3)
 docs/
   INSTALL.md                      setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration
   COMPATIBILITY.md                host compatibility matrix (matrix version 1.0.3)

@@ -2,6 +2,14 @@
 
 All notable changes to the Record-Keeping Memory System and `rk-guard` plugin are documented here.
 
+## Unreleased
+
+### Fixed
+- **Published test results stay as published** (`REG-056`): `tools/record_results.py` wrote the results of unreleased
+  code over `docs/examples/test-results-1.0.3.json`, the record published with 1.0.3. It now writes
+  `docs/examples/test-results-candidate.json`, marked `"published": false`, and `--check` fails if the published record
+  is missing or its SHA-256 changes. README, graphic and walkthrough counts stay those of release 1.0.3.
+
 ## 1.0.3 — 2026-12-12
 
 `rk-guard` 1.0.3, records starter 1.0.3 and chat edition 1.0.3, released together. The final GO fixes, the sign-off

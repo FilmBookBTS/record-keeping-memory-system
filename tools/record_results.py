@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
-"""Record which tests exist and whether they pass, for the README results graphic and its counts (Codex RK-075).
+"""Record which tests exist in this copy of the code and whether they pass (Codex RK-075).
 
-Usage: python3 -I tools/record_results.py          run the three suites, write docs/examples/test-results-1.0.3.json
+Usage: python3 -I tools/record_results.py          run the three suites, write
+                                                    docs/examples/test-results-candidate.json
        python3 -I tools/record_results.py --check  without running anything: exit 1 if the recorded inventory is
                                                     not exactly the test methods in the suites, or if any recorded
                                                     result is not a pass (--inventory-only: names only; used by
-                                                    tests/test_repository.py, which is itself one of the suites)
+                                                    tests/test_repository.py, which is itself one of the suites),
+                                                    or if the published record below is not the released one
+Two records (REG-056):
+  docs/examples/test-results-1.0.3.json      the results published with release 1.0.3. Frozen: this tool never writes
+                                             it, and --check compares its SHA-256. The README graphic, the README and
+                                             docs/ counts and the walkthrough page use this one.
+  docs/examples/test-results-candidate.json  the tests in this copy of the code, marked "published": false.
 Recording twice converges: the repository suite checks this file's inventory, so after a test is added the first
 recording marks that check failed and the second records it passing.
 
 The suites: the rk-guard plugin (plugins/rk-guard/tests/test_rk_guard.py), the records starter
 (starter-template/records/tools/tests/test_starter_tools.py) and the repository-level checks
-(tests/test_repository.py). Test counts in README.md and docs/ come from this file. Standard library only.
+(tests/test_repository.py). Standard library only.
 """
 import ast
+import hashlib
 import json
 import os
 import subprocess
@@ -21,7 +29,9 @@ import sys
 
 sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
+OUT = os.path.join(REPO, "docs", "examples", "test-results-candidate.json")
+PUBLISHED = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
+PUBLISHED_SHA256 = "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b"  # as in tag v1.0.3
 SUITES = [
     ("rk-guard plugin", "plugins/rk-guard/tests/test_rk_guard.py", "plugins/rk-guard"),
     ("records starter", "starter-template/records/tools/tests/test_starter_tools.py", "starter-template"),
@@ -75,11 +85,30 @@ def run_suite(path, cwd):
     return sorted(results.items()), p.returncode
 
 
+def published_problem():
+    """Why the published record is not the released one, or None."""
+    rel = os.path.relpath(PUBLISHED, REPO)
+    try:
+        with open(PUBLISHED, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return f"the published record {rel} is missing; restore it from tag v1.0.3"
+    if digest != PUBLISHED_SHA256:
+        return f"the published record {rel} was changed; restore it from tag v1.0.3"
+    return None
+
+
 def main():
     if "--check" in sys.argv[1:]:
+        frozen = published_problem()
+        if frozen:
+            print("record_results:", frozen)
+            sys.exit(1)
         with open(OUT, encoding="utf-8") as f:
             data = json.load(f)
         problems = []
+        if data.get("published") is not False:
+            problems.append("the candidate record is not marked unpublished (\"published\": false)")
         for (label, path, _cwd), rec in zip(SUITES, data["suites"]):
             names = [n for n, _ in rec["tests"]]
             if rec["path"] != path or names != inventory(path):
@@ -94,7 +123,9 @@ def main():
             sys.exit(1)
         print("record_results: %d tests recorded, all passing" % sum(len(s["tests"]) for s in data["suites"]))
         return
-    out = {"version": "1.0.3", "note": "Written by tools/record_results.py. Counts in README.md come from here.",
+    out = {"published": False,
+           "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. "
+                   "The published 1.0.3 results are in test-results-1.0.3.json.",
            "suites": []}
     failed = False
     for label, path, cwd in SUITES:
