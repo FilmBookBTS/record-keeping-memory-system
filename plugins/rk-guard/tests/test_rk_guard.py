@@ -3487,6 +3487,635 @@ class TestShellReader(unittest.TestCase):
                 self.assertLess(time.process_time() - t0, 4)
 
 
+# ------------------------------------------------------------------------------- one-way doors (hooks/rk_git.py)
+
+GIT_READER = HOOK_SCRIPT.with_name("rk_git.py")
+
+
+def _load_git_reader():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rk_git_under_test", str(GIT_READER))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["rk_git_under_test"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestReg067OneWayDoors(unittest.TestCase):
+    """REG-067: every spelling of a push to main, a force push, a merge or a settings change is found, and a text
+    that only mentions one is not. `topic` is checked out in the folder `topic`, `main` in the folder `main`."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="rk_doors_")).resolve()
+        (cls.tmp / "home").mkdir()
+        cls.env = {"HOME": str(cls.tmp / "home"), "GIT_CONFIG_NOSYSTEM": "1", "PATH": os.environ["PATH"]}
+
+        def git(folder, *args):
+            p = _git(folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args)
+            assert p.returncode == 0, p.stderr
+
+        for name in ("main", "topic", "upstream", "refspecs", "mirror", "matching", "nothing", "detached"):
+            folder = cls.tmp / name
+            git(cls.tmp, "init", "-q", "-b", "main", str(folder))
+            git(folder, "commit", "-q", "--allow-empty", "-m", "x")
+            git(folder, "remote", "add", "origin", "https://example.invalid/o/r.git")
+            for branch in ("topic", "other"):
+                git(folder, "branch", branch)
+            if name != "main":
+                git(folder, "checkout", "-q", "topic")
+        for name, key, value in (
+                ("upstream", "push.default", "upstream"), ("upstream", "branch.topic.remote", "origin"),
+                ("upstream", "branch.topic.merge", "refs/heads/main"),
+                ("refspecs", "remote.origin.push", "refs/heads/topic:refs/heads/main"),
+                ("mirror", "remote.origin.mirror", "true"), ("matching", "push.default", "matching"),
+                ("nothing", "push.default", "nothing"), ("topic", "alias.p", "push origin main"),
+                ("topic", "alias.up", "!git push -u origin HEAD"), ("main", "alias.up", "!git push -u origin HEAD")):
+            git(cls.tmp / name, "config", key, value)
+        git(cls.tmp / "detached", "checkout", "-q", "--detach")
+        git(cls.tmp, "init", "-q", "-b", "trunk", str(cls.tmp / "trunk"))
+        git(cls.tmp / "trunk", "commit", "-q", "--allow-empty", "-m", "x")
+        (cls.tmp / "topic" / "sub").mkdir()
+        for name, text in (("merge.graphql", "mutation { mergePullRequest(input: {}) { x } }\n"),
+                           ("read.graphql", "query { viewer { login } }\n"), ("main.json", '{"branch": "main"}'),
+                           ("topic.json", '{"branch": "topic"}')):
+            (cls.tmp / "topic" / name).write_text(text, encoding="utf-8")
+        (cls.tmp / "plain").mkdir()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def check(self, want, texts, folder="topic"):
+        reader = _load_git_reader()
+        for text in texts:
+            with self.subTest(text=text, folder=folder):
+                found = reader.Call(text, str(self.tmp / folder), self.env).doors()
+                self.assertEqual(sorted({d.kind for d in found}), sorted(want), [d.what for d in found])
+
+    def hook(self, command, folder="topic", **env):
+        return run_hook({"hook_event_name": "PreToolUse", "session_id": "doors", "cwd": str(self.tmp / folder),
+                         "tool_name": "Bash", "tool_input": {"command": command}}, str(self.tmp / folder),
+                        {"RK_STATE_DIR": str(self.tmp / "state"), **self.env, **env})
+
+    # ---- pushes
+
+    def test_reg067_a_push_that_names_main_in_any_spelling(self):
+        self.check(["push"], [
+            "git push origin main", "/usr/bin/git push origin main", "\\git push origin main",
+            "g\"it\" push origin 'main'", "sh -c \"git push origin main\"", "bash -c 'git push origin main'",
+            "bash -lc 'cd x; git push origin main'", "env A=b git push origin main", "command git push origin main",
+            "sudo -u me git push origin main", "timeout 60 git push origin main", "nohup git push origin main &",
+            "eval \"git push origin main\"", "if x; then git push origin main; fi", "x || git push origin main",
+            "(git push origin main)", "B=main; git push origin $B", "B=main; git push origin \"HEAD:$B\"",
+            "git push origin $(echo main)", "for b in topic main; do git push origin $b; done",
+            "f() { git push origin \"$1\"; }; f main", "cat <<'EOF' | sh\ngit push origin main\nEOF",
+            "bash <<< 'git push origin main'", "echo main | xargs -I{} git push origin {}:main",
+            "find . -maxdepth 0 -exec git push origin main \\;", "echo \"$(git push origin main)\"",
+            "git-push origin main", "hub push origin main", "$GIT push origin main", "git $OPTIONS push origin main",
+            "GIT=$(which git); \"$GIT\" push origin main", "git p", "alias p='git push origin main'\np",
+            "git submodule foreach 'git push origin main'", "git rebase -x 'git push origin main' other",
+            "git push origin HEAD:main", "git push origin HEAD:refs/heads/main", "git push origin heads/main",
+            "git push origin refs/heads/main", "git push origin topic:main", "git push origin topic:heads/main",
+            "git push origin topic:refs/heads/main", "git push origin :main", "git push origin --delete main",
+            "git push -d origin topic main", "git push origin topic main", "git push origin tag v1 main",
+            "git push -u origin master", "git push --no-verify origin main", "git push -o ci.skip origin main",
+            "git push -- origin main", "git push --dry-run origin main", "git push https://example.invalid/o/r main",
+            "git push --all origin", "git push origin --branches", "git push --al origin", "git push origin :",
+            "git push origin 'refs/heads/*'", "git push origin 'refs/heads/*:refs/heads/*'",
+            "git push origin 'refs/*'",
+            "git subtree push --prefix docs origin main", "git subtree push -P docs origin x:main",
+            "git send-pack origin main", "git send-pack origin", "git -c push.default=matching push",
+            "git push --repo=origin origin main", "git -c alias.x='push origin main' x",
+            "B=$(git -C ../main branch --show-current); git push origin $B",
+            "git push origin topic:HEAD",  # git makes a branch called HEAD there; a server may take it for its main one
+        ])
+
+    def test_reg067_a_push_that_names_no_branch_pushes_the_current_one(self):
+        here = ["git push", "git push origin", "git push -u origin HEAD", "git push origin @",
+                "git push --follow-tags",
+                "git push --set-upstream origin \"$(git branch --show-current)\"", "git push --repo=origin",
+                "git push origin `git rev-parse --abbrev-ref HEAD`", "cd sub; git push", "git push -u origin HEAD",
+                "B=$(git symbolic-ref --short HEAD)\ngit push -u origin \"$B\"", "git -C . push", "git up",
+                "git --git-dir=.git push", "GIT_DIR=.git git push", "$GIT push",
+                "gh repo create o/new --source=. --push --private"]
+        self.check(["push"], here, "main")
+        self.check([], here, "topic")
+        self.check(["push"], [
+            "git -C ../main push", "cd ../main && git push", "cd ../main; git push origin HEAD",
+            "git checkout main && git push", "git switch main; git push origin HEAD",
+            "git switch - ; git switch main; git push",
+            "git --git-dir=../main/.git push", "GIT_DIR=../main/.git git push", "git checkout -B main && git push",
+            "git checkout topic && git merge main && git checkout main && git push",
+            "git branch -M main && git push -u origin HEAD",
+            "mkdir -p new && cd new && git checkout main && cd .. && git push",
+            "git checkout -b new && git --git-dir=../main/.git push",
+            "git checkout -b new; GIT_DIR=../main/.git git push"])
+        self.check(["push"], ["git checkout README.md && git push", "git checkout v1.0; git push"],
+                   "main")  # not a branch
+        self.check(["push"], ["git fetch origin main:main && git checkout main && git push"], "trunk")
+        self.check([], [
+            "git checkout -b new && git push -u origin HEAD", "git switch other && git push", "cd sub && git push",
+            "git checkout -b fix-$(date +%s) && git push -u origin HEAD", "mkdir -p new && cd new && git push",
+            "git worktree add ../new -b new && cd ../new && git push -u origin HEAD",
+            "git -C ../main log -1; B=$(git branch --show-current); git push origin \"$B\""])
+        self.check(["push"], ["git checkout -b new; git push -u origin HEAD"],
+                   "main")  # it stays on main when that fails
+        self.check([], ["git checkout -b new && git push -u origin HEAD", "$DOCKER push \"$IMAGE\"",
+                        "docker push main", "gh repo create o/new --private",
+                        "gh repo create o/new --push=false --source=."], "main")
+        self.check([], ["git push", "git push origin HEAD"], "detached")  # git refuses these itself
+
+    def test_reg067_the_push_settings_count(self):
+        """What git does with these was tried with real repositories."""
+        self.check(["push"], ["git push", "git push origin", "git push origin topic"], "upstream")
+        self.check([], ["git push origin HEAD", "git push origin other", "git -c push.default=current push"],
+                   "upstream")
+        self.check(["push"], ["git push", "git push origin", "git push origin topic"], "refspecs")
+        self.check([], ["git push origin other", "git push origin HEAD"], "refspecs")
+        self.check(["force"], ["git push", "git push origin"], "mirror")
+        self.check(["push"], ["git push", "git push origin"], "matching")
+        self.check([], ["git push", "git push origin"], "nothing")
+        # A new branch can get main as its upstream, and then push.default=upstream sends it there.
+        self.check(["unknown"], ["git checkout -b t2 origin/main && git push -u origin t2",
+                                 "git branch t2 origin/main && "
+                                 "git switch t2 && git push", "git branch -m other fix && git push origin fix",
+                                 "git worktree add ../w -b w origin/main && cd ../w && git push origin w",
+                                 "git branch -u origin/main other && git push origin other"], "upstream")
+        self.check([], ["git checkout -b t2 origin/main && git push -u origin t2:t2",
+                        "git checkout -b t2 && git push -u origin t2", "git -c push.default=simple push origin topic",
+                        "git worktree add ../w -b w && cd ../w && git push -u origin w"], "upstream")
+        self.check(["unknown"], ["git -c branch.autoSetupMerge=always checkout -b t2 && git push -u origin t2",
+                                 "git config branch.autoSetupMerge always; git checkout -b t2; git push -u origin t2"], "upstream")
+        self.check([], ["git checkout -b t2 origin/main && git push -u origin t2"], "topic")
+        self.check(["push"], ["git push origin main"], "nothing")
+        self.check(["push"], ["git -c remote.origin.push=refs/heads/other:refs/heads/main push",
+                              "git -c branch.topic.merge=refs/heads/main -c push.default=upstream push",
+                              "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=matching git push"])
+        self.check(["force"], ["git -c remote.origin.push=+refs/heads/topic push"])
+
+    def test_reg067_git_that_does_not_answer_opens_nothing(self):
+        stub = self.tmp / "slow"
+        stub.mkdir()
+        (stub / "git").write_text("#!/bin/sh\nexec sleep 9\n", encoding="utf-8")
+        (stub / "git").chmod(0o755)
+        reader = _load_git_reader()
+        reader.ASK_S = 0.2
+        start = time.monotonic()
+        for text in ["git push", "git push origin HEAD", "git push origin topic"]:
+            with self.subTest(text=text):
+                found = reader.Call(text, str(self.tmp / "topic"),
+                                    {**self.env, "PATH": f"{stub}:/usr/bin:/bin"}).doors()
+                self.assertEqual({d.kind for d in found}, {"unknown"})
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_reg067_every_force_push(self):
+        self.check(["force"], [
+            "git push --force origin topic", "git push -f origin topic", "git push -uf origin topic",
+            "git push origin topic -f", "git push -fu origin topic", "git push --force-with-lease",
+            "git push --force-with-lease=topic:abc origin topic", "git push --force-w origin topic",
+            "git push origin +topic", "git push origin +HEAD:topic", "git push origin +HEAD",
+            "git push --force-if-includes -f origin topic", "git push --mirror origin", "git push origin --mir",
+            "bash -c 'git push -f origin topic'", "git -c push.default=current push origin +HEAD",
+            "git send-pack --force origin topic", "git subtree push -P docs origin +x:pages",
+        ])
+        self.check(["force", "push"], ["git push -f origin main", "git push origin +main"])
+
+    def test_reg067_a_push_that_nobody_can_place_is_refused(self):
+        self.check(["unknown"], [
+            "git push origin $B", "git push origin \"$B\"", "git push $ARGS", "git push origin \"HEAD:$B\"",
+            "git push origin \"HEAD:refs/heads/$B\"", "cd $D && git push", "git -C \"$D\" push origin HEAD",
+            "git clone u r && cd r && git push", "git init new && cd new && git push -u origin HEAD",
+            "cat list | xargs git push origin", "for b in $(cat list); do git push origin $b; done",
+            "read -r b < list; git push origin \"$b\"", "git push origin \"$(cat name)\"", "git $DO origin main",
+            "git checkout $B && git push", "{ git checkout -b new && git push origin HEAD; } & git checkout main",
+            "git push $FLAGS origin topic", "git push origin $A $B", "git clone u new; cd new; git push",
+            "cd sub && git init && git push origin HEAD", "gh repo clone o/r sub && git -C sub push",
+            "git config push.default matching && git push", "git config set push.default matching; git push",
+            "git config --add remote.origin.push refs/heads/topic:refs/heads/main; git push",
+            "git config --unset push.default; git push", "git remote add --mirror=push x u && git push x",
+        ])
+        self.check(["unknown"], ["git push", "git push origin HEAD"], "plain")
+        # The reader is not sure of these.
+        self.check(["unknown"], ["select x in a b; do git push origin topic; done"])
+        self.check(["settings", "unknown"], ["select x in a b; do gh repo delete o/r; done"])
+        self.check(["merge", "unknown"], ["coproc gh pr merge 3"])
+        self.check([], ["select x in a b; do gh pr view $x; done"])
+        self.check([], ["cd $D && git push origin topic", "git push origin \"topic-$N\"",
+                        "git push -u origin \"fix/$B\"",
+                        "git push origin HEAD:refs/heads/fix-$(date +%s)", "git push origin \"refs/tags/$TAG\"",
+                        "git push origin v$VERSION", "git push \"$REMOTE\" topic", "git $DO", "git status; $DO x",
+                        "git config push.default; git push", "git config --get push.default; git push",
+                        "git config user.name main; git push", "git remote add x u; git push x topic"])
+        self.check([], ["git push origin topic"], "plain")
+
+    def test_reg067_what_stays_allowed(self):
+        self.check([], [
+            "git push origin topic", "git push -u origin topic other", "git push origin docs/main-notes",
+            "git push origin main:docs/main-notes", "git push origin main:topic", "git push origin :other",
+            "git push origin --delete other", "git push -d origin other", "git push --tags", "git push origin --tags",
+            "git push origin v1.0", "git push origin tag main", "git push origin refs/tags/main",
+            "git push origin 'refs/tags/*'", "git push origin 'refs/heads/fix/*:refs/heads/fix/*'",
+            "git push --no-force origin topic", "git push origin topic 2>&1 | tail -3",
+            "git push -o main origin topic",
+            "git subtree push --prefix main origin pages", "git lfs push origin main", "git stash push -m main",
+            "git -C ../main push origin topic", "git pull origin main", "git fetch origin main:main",
+            "git merge main",
+            "git status", "ls", "git switch main && git pull && git switch topic && git push",
+            # a text that only mentions it
+            "echo 'never run: git push origin main'", "echo \"use git push --force\" >&2",
+            "git commit -m 'docs: explain why git push origin main is blocked'",
+            "git commit -F - <<'EOF'\ngit push origin main\nEOF",
+            "git commit -m \"$(cat <<'EOF'\ngit push origin main\nEOF\n)\"",
+            "grep -rn 'gh pr merge' README.md", "git log --oneline --grep='push origin main'",
+            "ls # git push origin main", "cat > notes.md <<'EOF'\ngit push origin main\nEOF",
+            "gh pr create --title x --body 'never git push origin main'",
+            "gh pr comment 5 --body 'gh pr merge is blocked'",
+        ])
+
+    # ---- merges and the API
+
+    def test_reg067_every_merge(self):
+        self.check(["merge"], [
+            "gh pr merge 3", "sh -c \"gh pr merge 3\"", "gh pr -R o/r merge 3", "gh -R o/r pr merge 3",
+            "gh pr merge --auto", "/usr/local/bin/gh pr merge 3 --squash", "gh pr merge 3 --repo o/r",
+            "$GH pr merge 3",
+            "echo 3 | xargs gh pr merge", "for n in 1 2; do gh pr merge $n; done",
+            "gh api -X PUT repos/o/r/pulls/12/merge -f merge_method=squash", "gh api repos/o/r/pulls/12/merge -X PUT",
+            "gh api --method=PUT /repos/o/r/pulls/12/merge", "gh api -XPUT 'repos/{owner}/{repo}/pulls/12/merge'",
+            "gh api https://api.github.com/repos/o/r/pulls/12/merge --method put",
+            "gh api repos/o/r//pulls/12/merge/ -X PUT", "gh api repos/o/r/pulls/12/%6Derge?a=b -X PUT",
+            "gh api -X PUT repos/o/r/issues/../pulls/12/merge",
+            "gh api --hostname github.com -H 'a: b' --method PUT repos/o/r/pulls/3/merge",
+            "gh api repos/o/r/pulls/12/merge -f merge_method=squash",
+            "gh api -X PUT repos/o/r/pulls/3/ccr/auto_merge",
+            "R=o/r; gh api -X PUT repos/$R/pulls/5/merge", "gh api -X PUT repos/$R/pulls/$N/merge",
+            "gh api -X PUT \"repos/$O/$R/pulls/$N/merge\"", "gh api -X PUT \"$API/repos/o/r/pulls/3/merge\"",
+            "gh api -X PUT repositories/7/pulls/5/merge",
+            "gh api -X \"$M\" repos/o/r/pulls/5/merge", "$GH api -X PUT repos/o/r/pulls/5/merge",
+            "gh api repos/o/r/merges -f base=main -f head=topic", "gh api repos/o/r/merges -f base=$B -f head=topic",
+            "gh api repos/o/r/merges --input body.json",
+            "curl -X PUT -H 'Authorization: token $GH' https://api.github.com/repos/o/r/pulls/12/merge",
+            "curl -sSfLXPUT https://api.github.com/repos/o/r/pulls/12/merge",
+            "curl --request PUT \"$API/repos/o/r/pulls/1/merge\"",
+            "curl -d '{}' -X PUT --url https://api.github.com/repos/o/r/pulls/12/merge",
+            "curl -T body.json https://ghe.example.invalid/api/v3/repos/o/r/pulls/12/merge",
+            "curl -X POST https://forge.example.invalid/api/v1/repos/o/r/pulls/12/merge",
+            "wget -q --method=PUT https://api.github.com/repos/o/r/pulls/12/merge -O -",
+            "http PUT https://api.github.com/repos/o/r/pulls/12/merge", "hub api -X PUT repos/o/r/pulls/12/merge",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+            "gh api graphql -f query='mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id}) { x } }'",
+            "gh api graphql -f query='mutation { a: mergeBranch(input: {base: \"main\"}) { x } }'",
+            "gh api graphql -F query=@merge.graphql",
+            "gh api graphql --input - <<< '{\"query\":\"mutation {mergePullRequest}\"}'",
+            "http https://api.github.com/graphql query='mutation { mergePullRequest(input: {}) { x } }'",
+            "curl https://api.github.com/graphql -d '{\"query\":\"mutation { enqueuePullRequest(input: {}) { x } }\"}'",
+            "curl https://ghe.example.invalid/api/graphql -d '{\"query\":\"mutation { mergePullRequest(input: {}) { x } }\"}'",
+        ])
+        self.check(["unknown"], ["gh pr $DO 3", "gh $GROUP merge 3", "cat list | xargs gh api -X DELETE"])
+        self.check([], [
+            "gh pr view 3", "gh pr checks 3", "gh pr create --fill", "gh pr list --search merge", "hub merge URL",
+            "gh $DO",
+            "gh api repos/o/r/pulls/12/merge", "gh api -X GET repos/o/r/pulls/12/merge", "gh api repos/o/r/pulls/3",
+            "gh api repos/o/r/merges -f base=topic -f head=main", "gh api -X PUT repos/o/r/pulls/3/update-branch",
+            "gh api -X PUT \"repos/o/r/pulls/$N/update-branch\"",
+            "gh api -X POST \"repos/$R/$KIND/$N/comments\" -f body=x",
+            "gh pr edit 3 --title x", "gh issue $DO 3", "gh api -X PUT", "gh issue delete 3 --yes",
+            "gh release edit v1 --notes x", "gh api graphql",
+            "gh api -X PATCH user -f bio=x", "gh api -X DELETE user/starred/o/r", "gh api user/repos -f name=x",
+            "gh api -X DELETE repos",
+            "gh api -X DELETE repos/o/r/pulls/3/ccr/auto_merge", "gh api repos/o/r/pulls -f head=topic -f base=main",
+            "gh api -X PATCH \"repos/$R/pulls/$N\" -f title=x",
+            "gh api -X PATCH \"repos/$O/$R/issues/$N\" -f state=closed",
+            "curl -s https://api.github.com/repos/o/r/pulls/12/merge",
+            "curl -I https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl -X POST -d @x https://example.invalid/hook", "curl -X POST \"$URL\" -d x",
+            "gh api graphql -f query='query { viewer { login } }'", "gh api graphql -F query=@read.graphql",
+            "gh api graphql -f query=\"query { viewer { issues(first: $N) { x } } }\"",
+            "gh api graphql -f query=\"query { repository(owner: \\\"$O\\\", name: \\\"$N\\\") { id } }\"",
+            "gh api graphql -f query='mutation { addComment(input: {body: \"mergePullRequest\"}) { x } }'",
+            "gh api repos/o/r/issues/3/comments -f body='please run gh pr merge 3'",
+        ])
+
+    def test_reg067_a_write_to_main_through_the_api(self):
+        put = "gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA=="
+        on = "gh api graphql -f query='mutation($b: String!) { createCommitOnBranch(input: {branch: {branchName: $b}}) { x } }'"
+        self.check(["push"], [
+            put + " -f branch=main", put, "gh api -X DELETE repos/o/r/contents/a -f sha=1 -f message=m",
+            "gh api -X PUT repos/o/r/contents/a --input main.json",
+            "curl -T main.json https://api.github.com/repos/o/r/contents/a",
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc",
+            "gh api -X DELETE repos/o/r/git/refs/heads/main",
+            "gh api -X PATCH repos/o/r/git/refs/heads%2Fmain -f sha=abc",
+            "gh api repos/o/r/git/refs -f ref=refs/heads/main -f sha=1",
+            "gh api repos/o/r/merge-upstream -f branch=main",
+            "gh repo sync o/fork", "gh repo sync o/fork --branch main", "gh repo sync -b main o/fork",
+            "curl -X PUT -d '{\"branch\":\"main\",\"content\":\"eA==\"}' https://api.github.com/repos/o/r/contents/a",
+            "curl -X PUT -d '{\"content\":\"eA==\"}' https://api.github.com/repos/o/r/contents/a",
+            "gh api -X PUT repos/o/r/contents/a --input - <<'EOF'\n{\"branch\": \"main\"}\nEOF",
+            "gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {branchName: \"main\"}}) { x } }'",
+            on + " -f b=main",
+            "wget --method=PUT --body-data='{\"branch\":\"main\"}' https://api.github.com/repos/o/r/contents/a",
+            "gh api graphql -f query='mutation { createRef(input: {name: \"refs/heads/main\", oid: \"x\"}) { x } }'",
+            "wget --post-data='{\"ref\":\"refs/heads/main\"}' https://api.github.com/repos/o/r/git/refs",
+            "wget --meth=DELETE https://api.github.com/repos/o/r/git/refs/heads/main",
+            "wget --method=DELETE https://api.github.com/repos/o/r/contents/a",
+            "curl -X PUT -d '{\"branch\":\"main\"}' 'https://api.github.com/repos/o/r/contents/a?branch=topic'",
+            "curl -X DELETE 'https://api.github.com/repos/o/r/contents/a?branch=main&sha=1'",
+            "wget --method=PUT --body-file=main.json https://api.github.com/repos/o/r/contents/a",
+            "http PUT https://api.github.com/repos/o/r/contents/a branch=main content=x",
+            "xhs PUT api.github.com/repos/o/r/contents/a branch:='\"main\"' content=x",
+        ])
+        self.check(["force", "push"], ["gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc -F force=true"])
+        self.check(["force"], ["gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=abc -F force=true",
+                               "gh repo sync o/fork -b topic --force"])
+        self.check(["unknown"], [
+            put + " -f branch=$B", "gh api -X PUT repos/o/r/contents/a --input nowhere.json",
+            "echo '{}' > topic.json; gh api -X PUT repos/o/r/contents/a --input topic.json",
+            "cd $D; gh api -X PUT repos/o/r/contents/a --input topic.json",
+            "curl -X PUT -d @nowhere.json https://api.github.com/repos/o/r/contents/a",
+            "gh api -X PATCH repos/o/r/git/refs/heads/$B -f sha=1", "gh api -X PUT \"$PATH_TO_IT\"",
+            "gh api graphql -f query=\"$Q\"", "gh api graphql -F query=@nowhere.graphql",
+            "gh api graphql -f query='mutation { updateRef(input: {refId: \"x\", oid: \"y\"}) { x } }'", on,
+            "cat x | http PUT https://api.github.com/repos/o/r/contents/a", "gh api -X PUT \"repos/$WHERE\"",
+            "gh api -X PATCH repos/o/r/git/refs/heads/topic -F force=$F",
+            "gh api graphql -f query=\"mutation { $DO { x } }\"",
+        ])
+        self.check([], [
+            put + " -f branch=topic", put + " -f branch=fix-$N",
+            "gh api -X PUT repos/o/r/contents/a --input topic.json",
+            "gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=abc",
+            "gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=abc -F force=false",
+            "gh api -X DELETE repos/o/r/git/refs/heads/topic",
+            "gh api repos/o/r/git/refs -f ref=refs/heads/topic -f sha=1",
+            "gh api repos/o/r/git/refs -f \"ref=refs/heads/$B\" -f sha=1",
+            "gh api -X PATCH repos/o/r/git/refs/tags/main -f sha=abc", "gh repo sync",
+            "gh repo sync o/fork --branch topic",
+            "gh api repos/o/r/contents/README.md", "gh api repos/o/r/git/refs/heads/main",
+            "curl -X PUT -d '{\"branch\":\"topic\"}' https://api.github.com/repos/o/r/contents/a",
+            "gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {branchName: \"topic\"}}) { x } }'",
+            on + " -f b=topic", "gh api -X GET repos/o/r/git/refs -f ref=refs/heads/main",
+            "gh api graphql -f query='mutation { createRef(input: {name: \"refs/heads/topic\", oid: \"x\"}) { x } }'",
+            "curl -X DELETE 'https://api.github.com/repos/o/r/contents/a?branch=topic&sha=1'",
+            "gh api -X DELETE 'repos/o/r/contents/a?branch=topic&sha=1'",
+            "wget --post-file=topic.json https://api.github.com/repos/o/r/merge-upstream",
+            *(f"curl -X PUT {option} '{{\"branch\":\"topic\"}}' https://api.github.com/repos/o/r/contents/a" for option in (
+                "--data", "--data-raw", "--data-ascii", "--data-binary", "--data-urlencode", "--json")),
+            "wget --method=PUT --body-data='{\"branch\":\"topic\"}' https://api.github.com/repos/o/r/contents/a",
+            "wget -q https://api.github.com/repos/o/r/contents/a",
+            "http https://api.github.com/repos/o/r/contents/a ref==main",
+            "http PUT https://api.github.com/repos/o/r/contents/a branch=topic content=x",
+        ])
+
+    def test_reg067_every_change_of_the_repository_settings(self):
+        texts = [
+            "gh api repos/o/r/branches/main/protection -X DELETE", "gh api -X DELETE repos/o/r/rulesets/7",
+            "gh api -X PUT repos/o/r/branches/main/protection/required_status_checks --input x.json",
+            "gh api -X PUT repos/o/r/branches/a/b/protection --input x.json",
+            "gh api repos/o/r/rulesets --input rules.json", "gh api -X PUT repos/o/r/rulesets/7 --input -",
+            "gh api -X PATCH repos/o/r -F private=false", "gh api -X DELETE repos/o/r",
+            "gh api -X PATCH repos/$R -F private=false", "gh api -X PATCH \"repos/$O/$R\" -F private=false",
+            "gh api repos/o/r/transfer -f new_owner=x", "gh api repos/o/r/branches/topic/rename -f new_name=main",
+            "gh api -X PUT repos/o/r/actions/permissions -F enabled=true",
+            "gh api -X PUT repos/o/r/environments/prod",
+            "gh api -X PUT repos/o/r/collaborators/x", "gh api repos/o/r/keys -f key=x",
+            "gh api repos/o/r/hooks --input x",
+            "gh api repos/o/r/tags/protection -f pattern='v*'", "gh api -X PUT repos/o/r/immutable-releases",
+            "gh api -X DELETE repos/o/r/keys/3", "gh api -X DELETE repos/o/r/hooks/3",
+            "gh api -X PATCH repos/o/r/hooks/3/config",
+            "gh api -X DELETE repos/o/r/tags/protection/3", "gh api -X DELETE repos/o/r/vulnerability-alerts",
+            "gh api -X DELETE repos/o/r/automated-security-fixes",
+            "gh api -X PUT repos/o/r/private-vulnerability-reporting",
+            "gh api -X PUT repos/o/r/actions/permissions/workflow -f a=b",
+            "gh api -X DELETE repos/o/r/environments/a%2Fb",
+            "gh api repos/o/r/environments/p/deployment-branch-policies -f name=x",
+            "gh api -X DELETE repos/o/r/environments/p/deployment-branch-policies/3",
+            "gh api repos/o/r/environments/p/deployment_protection_rules --input x",
+            "gh api -X DELETE repos/o/r/environments/p/deployment_protection_rules/3",
+            "gh api -X PUT orgs/o/rulesets/3 --input x", "gh api -X PUT orgs/o/actions/permissions/workflow -f a=b",
+            "gh api -X PATCH repos/o/labels -F private=false",
+            "curl -X DELETE https://ghe.example.invalid/api/v3/repos/o/r/rulesets/7",
+            "curl -X DELETE \"$API/repos/o/r/rulesets/7\"",
+            "gh api -X DELETE \"$API/repos/o/r/rulesets/7\"", "gh api -X DELETE \"$API/orgs/o/rulesets/7\"",
+            "curl -X DELETE \"$API/orgs/o/rulesets/7\"", "curl -X DELETE \"https://$HOST/api/v3/orgs/o/rulesets/7\"",
+            "gh api -X POST orgs/o/rulesets --input x",
+            "gh api -X PUT orgs/o/actions/permissions -f enabled_repositories=all",
+            "hub delete o/r", "hub api -X DELETE repos/o/r", "wget --method=DELETE https://api.github.com/repos/o/r",
+            "http DELETE https://api.github.com/repos/o/r", "gh repo edit --visibility public",
+            "gh repo edit o/r --description x",
+            "gh repo delete o/r --yes", "gh repo archive o/r", "gh repo unarchive o/r", "gh repo rename new",
+            "gh repo deploy-key add k.pub", "bash -c 'gh repo delete o/r --yes'",
+            "curl -X DELETE https://api.github.com/repos/o/r/rulesets/7",
+            "curl -X DELETE https://api.github.com/repos/o/r",
+            "gh api graphql -f query='mutation { updateBranchProtectionRule(input: {}) { x } }'",
+            "gh api graphql -f query='mutation { deleteRepositoryRuleset(input: {}) { x } }'",
+        ]
+        self.check(["settings"], texts)
+        self.check(["unknown"], ["gh repo $DO o/r", "gh api -X \"$M\" repos/o/r/$PLACE",
+                                 "gh api -X DELETE \"repos/o/r/branches/main/$WHAT\""])
+        self.check([], [
+            "http https://api.github.com/repos/o/r/rulesets page==2",
+            "gh api repos/o/r/rulesets", "gh api repos/o/r/branches/main/protection", "gh api repos/o/r",
+            "gh repo view o/r",
+            "gh repo clone o/r", "gh repo create o/new --private", "gh repo list", "gh secret set X",
+            "gh release create v1",
+            "gh repo deploy-key list", "gh ruleset list", "gh api -X PATCH repos/o/r/pulls/3 -f title=x",
+            "gh api -X POST repos/o/r/actions/runs/7/rerun-failed-jobs",
+            "gh api -X POST repos/$R/actions/runs/$N/rerun",
+            "gh api -X PUT repos/o/r/environments/p/secrets/X -f a=b", "gh api repos/o/r/issues -f title='rulesets'",
+            "gh api -X PATCH repos/o/r/issues/3 -f state=closed",
+            "curl -X DELETE https://example.invalid/api/repos/o/r",
+        ])
+
+    # ---- the gate itself
+
+    def test_reg067_the_gate_blocks_them_and_says_what_to_do(self):
+        for command, folder, code, words in [
+                ("sh -c \"git push origin main\"", "topic", "ONE_WAY_DOOR_PUSH", "open a PR"),
+                ("git push", "main", "ONE_WAY_DOOR_PUSH", "main"),
+                ("git push origin +topic", "topic", "ONE_WAY_DOOR_PUSH", "force"),
+                ("git push origin $B", "topic", "ONE_WAY_DOOR_PUSH", "git push -u origin BRANCH:BRANCH"),
+                ("gh api -X PUT repos/o/r/pulls/12/merge", "topic", "ONE_WAY_DOOR_MERGE", "owner"),
+                ("gh api -X DELETE repos/o/r/rulesets/7", "topic", "ONE_WAY_DOOR_SETTINGS", "owner"),
+                ("gh api -X PUT \"$PATH_TO_IT\"", "topic", "ONE_WAY_DOOR_SETTINGS", "address")]:
+            with self.subTest(command=command):
+                rc, _, err = self.hook(command, folder)
+                self.assertEqual(rc, 2, err)
+                self.assertIn(code, err)
+                self.assertIn(words, err)
+        for command, folder in [("git push", "topic"), ("git push -u origin HEAD", "topic"), ("git push origin topic",
+        "main"),
+                                ("echo 'never run: git push origin main'", "main"),
+                                ("gh api repos/o/r/pulls/12", "main"),
+                                ("git commit --allow-empty -m 'why git push origin main is blocked'", "topic")]:
+            with self.subTest(command=command):
+                rc, _, err = self.hook(command, folder)
+                self.assertEqual(rc, 0, err)
+
+    def test_reg067_the_message_shows_no_secret(self):
+        """A command can hold a token. What the gate says goes into a log."""
+        for command in ["git push https://u:s3cr3t@example.invalid/o/r main",
+                        "git push https://u:s3cr3t@example.invalid/o/r $B",
+                        "curl -H 'Authorization: token s3cr3t' -X PUT https://api.github.com/repos/o/r/pulls/1/merge?t=s3cr3t",
+                        "gh api -X PUT repos/o/r/contents/a -f content=s3cr3t -f branch=$B"]:
+            with self.subTest(command=command):
+                rc, _, err = self.hook(command)
+                self.assertEqual(rc, 2)
+                self.assertNotIn("s3cr3t", err)
+
+    def test_reg067_an_owner_go_covers_pushes_and_merges_but_not_the_settings(self):
+        for command in ["git push origin main", "git push -f origin topic", "gh pr merge 3", "git push origin $B",
+                        "gh api -X PUT repos/o/r/pulls/12/merge"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.hook(command, RK_OWNER_GO="1")[0], 0)
+        for command in ["gh api -X DELETE repos/o/r/rulesets/7", "gh repo delete o/r --yes",
+                        "gh api -X PUT \"$PATH_TO_IT\""]:
+            with self.subTest(command=command):
+                rc, _, err = self.hook(command, RK_OWNER_GO="1")
+                self.assertEqual(rc, 2)
+                self.assertIn("ONE_WAY_DOOR_SETTINGS", err)
+
+    def test_reg067_a_setting_in_the_command_itself_is_no_owner_go(self):
+        self.assertEqual(self.hook("RK_OWNER_GO=1 git push origin main")[0], 2)
+        self.assertEqual(self.hook("export RK_OWNER_GO=1; gh pr merge 3")[0], 2)
+
+    def test_reg067_a_text_the_reader_cannot_follow_is_judged_by_its_words(self):
+        for command in ["git push origin main 'x", "select x in a; do git push origin main; done",
+                        "coproc gh pr merge 3", "echo $(git push origin main",
+                        "select x in a; do git push -u origin topic; done"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.hook(command)[0], 2)
+        for command in ["echo 'open quote", "select x in a; do echo $x; done"]:
+            with self.subTest(command=command):
+                self.assertEqual(self.hook(command)[0], 0)
+
+    def test_reg067_the_gate_never_opens_because_a_part_of_it_is_missing(self):
+        """A copy of the hook without its readers, or with a broken one, refuses such commands and says why."""
+        for name, parts in [("alone", {}), ("half", {"rk_git.py": None}), ("broken", {"rk_git.py": None,
+        "rk_shell.py": "x = ("})]:
+            alone = self.tmp / name
+            alone.mkdir()
+            shutil.copy(HOOK_SCRIPT, alone / "rk_guard.py")
+            for part, text in parts.items():
+                (alone / part).write_text(HOOK_SCRIPT.with_name(part).read_text(encoding="utf-8") if text is None else text,
+                                          encoding="utf-8")
+            for command, want in [("git push origin topic", 2), ("ls -la", 0)]:
+                with self.subTest(copy=name, command=command):
+                    p = subprocess.run([sys.executable, str(alone / "rk_guard.py")], input=json.dumps({
+                        "hook_event_name": "PreToolUse", "session_id": "alone", "cwd": str(self.tmp / "topic"),
+                        "tool_name": "Bash", "tool_input": {"command": command}}), capture_output=True, text=True,
+                        env={**self.env, "RK_STATE_DIR": str(self.tmp / "state")}, timeout=30)
+                    self.assertEqual(p.returncode, want, p.stderr)
+                    if want:
+                        self.assertIn("rk_shell.py", p.stderr)
+                        self.assertIn("ONE_WAY_DOOR", p.stderr)
+
+    def test_reg067_the_github_connector_tools(self):
+        here = {"owner": "o", "repo": "r"}
+        doors = _load_git_reader().tool_doors
+        for name, ti, want in [
+                ("mcp__github__merge_pull_request", {"pullNumber": 3}, "merge"),
+                ("mcp__github__enable_pr_auto_merge", {"pullNumber": 3}, "merge"),
+                ("mcp__github__enqueue_pull_request", {"pullNumber": 3}, "merge"),
+                ("mcp__github__merge_branch", {"base": "main"}, "merge"),
+                ("mcp__plugin_engineering_github__merge_pull_request", {"pullNumber": 3}, "merge"),
+                ("mcp__0a1b__merge_pull_request", {}, "merge"),
+                ("mcp__gitlab__merge_merge_request", {"id": 3}, "merge"),
+                ("mcp__github__create_or_update_file", {"path": "a", "branch": "main"}, "push"),
+                ("mcp__github__create_or_update_file", {"path": "a"}, "push"),
+                ("mcp__github__push_files", {"branch": "refs/heads/main"}, "push"),
+                ("mcp__0a1b__push_files", {**here, "branch": "main"}, "push"),
+                ("mcp__github__delete_file", {"path": "a", "branch": "master"}, "push"),
+                ("mcp__github__update_file_contents", {"path": "a"}, "push"),
+                ("mcp__github__create_commit_on_branch", {"branch": "main"}, "push"),
+                ("mcp__github__sync_fork", {"branch": "main"}, "push"), ("mcp__github__merge_upstream", {}, "push"),
+                ("mcp__github__update_ref", {"ref": "heads/main"}, "push"),
+                ("mcp__github__delete_git_reference", {"ref": "refs/heads/main"}, "push"),
+                ("mcp__github__update_ref", {"ref": "heads/topic", "force": True}, "force"),
+                ("mcp__github__update_branch_protection", {"branch": "main"}, "settings"),
+                ("mcp__github__delete_repository_ruleset", {"id": 3}, "settings"),
+                ("mcp__github__add_repo_collaborator", here, "settings"),
+                ("mcp__github__create_webhook", here, "settings"),
+                ("mcp__github__edit_repo_settings", here, "settings"),
+                ("mcp__0a1b__delete_repository", here, "settings"),
+                ("mcp__github__update_repository", {"private": False}, "settings"),
+                ("mcp__github__push_files", {"branch": "topic"}, None),
+                ("mcp__github__get_file_contents", {"path": "a"}, None),
+                ("mcp__github__create_or_update_file", {"path": "a", "branch": "topic"}, None),
+                ("mcp__github__create_branch", {"branch": "topic"}, None),
+                ("mcp__github__create_pull_request", {}, None),
+                ("mcp__github__list_repository_rulesets", {}, None), ("mcp__github__pull_request_read", {}, None),
+                ("mcp__github__disable_pr_auto_merge", {"pullNumber": 3}, None),
+                ("mcp__github__create_repository", {}, None),
+                ("mcp__github__update_pull_request_branch", {"pullNumber": 3}, None),
+                ("mcp__github__sync_fork", {"branch": "topic"}, None),
+                ("mcp__github__get_commit", {"branch": "main"}, None),
+                ("mcp__github__update_ref", {"ref": "heads/topic", "force": False}, None),
+                ("mcp__github__add_issue_comment", {"body": "merge"}, None),
+                ("mcp__docs__update_repository", {}, None),
+                ("mcp__drive__delete_file", {"path": "a"}, None),
+                ("mcp__video__merge_clips", {"branch": "main"}, None),
+                ("mcp__docs__delete_file", {"owner": "o"}, None)]:
+            with self.subTest(tool=name, input=ti):
+                self.assertEqual([d.kind for d in doors(name, ti)], [want] if want else [])
+
+    def test_reg067_the_gate_reads_the_connector_tools_too(self):
+        def tool(name, go="", **ti):
+            return run_hook({"hook_event_name": "PreToolUse", "session_id": "doors", "cwd": str(self.tmp / "topic"),
+                             "tool_name": name, "tool_input": ti}, str(self.tmp / "topic"),
+                            {"RK_STATE_DIR": str(self.tmp / "state"), **self.env,
+                             **({"RK_OWNER_GO": go} if go else {})})
+        here = {"owner": "o", "repo": "r"}
+        for name, ti, code in [
+                ("mcp__github__merge_pull_request", {"pullNumber": 3}, "ONE_WAY_DOOR_MERGE"),
+                ("mcp__0a1b__merge_pull_request", {}, "ONE_WAY_DOOR_MERGE"),
+                ("mcp__0a1b__push_files", {**here, "branch": "main"}, "ONE_WAY_DOOR_PUSH"),
+                ("mcp__github__update_ref", {"ref": "heads/topic", "force": True}, "ONE_WAY_DOOR_PUSH"),
+                ("mcp__github__delete_repository_ruleset", {"id": 3}, "ONE_WAY_DOOR_SETTINGS")]:
+            with self.subTest(tool=name, input=ti):
+                rc, _, err = tool(name, **ti)
+                self.assertEqual(rc, 2, err)
+                self.assertIn(code, err)
+                self.assertEqual(tool(name, go="1", **ti)[0], 2 if "SETTINGS" in code else 0)
+        for name, ti in [("mcp__github__push_files", {"branch": "topic"}), ("mcp__github__pull_request_read", here),
+                         ("mcp__drive__delete_file", {"path": "a"})]:
+            with self.subTest(tool=name, input=ti):
+                rc, _, err = tool(name, **ti)
+                self.assertEqual(rc, 0, err)
+
+    def test_reg067_a_shell_behind_a_connector_is_read_too(self):
+        """It runs on another machine: the branch that is checked out there is not known here."""
+        for command, want in [("git push origin main", 2), ("gh pr merge 3", 2), ("git push", 2),
+        ("cd /w && git push", 2),
+                              (["bash", "-lc", "git push origin main"], 2),
+                              (f"cd {self.tmp / 'topic'} && git push", 2),
+                              ("git push -u origin topic", 0), (["git", "push", "origin", "topic"], 0),
+                              ("cd /w && git status", 0), ("grep -ril push /library", 0), (["ls", 3], 0), (None, 0)]:
+            with self.subTest(command=command):
+                rc, _, err = run_hook({"hook_event_name": "PreToolUse", "session_id": "doors",
+                "cwd": str(self.tmp / "topic"),
+                                       "tool_name": "mcp__remote-devices__device_bash",
+                                       "tool_input": {"command": command}},
+                                      str(self.tmp / "topic"), {"RK_STATE_DIR": str(self.tmp / "state"), **self.env})
+                self.assertEqual(rc, want, err)
+
+    def test_reg067_a_command_without_git_starts_nothing_more(self):
+        """git is asked only when a push needs an answer."""
+        marker = self.tmp / "asked"
+        stub = self.tmp / "stub"
+        stub.mkdir(exist_ok=True)
+        (stub / "git").write_text(f"#!/bin/sh\necho x >> '{marker}'\nexec {shutil.which('git')} \"$@\"\n",
+                                  encoding="utf-8")
+        (stub / "git").chmod(0o755)
+        env = {"PATH": f"{stub}:{self.env['PATH']}"}
+        for command, asks in [("ls -la && echo done", False), ("git status", False), ("git log --oneline", False),
+                              ("echo 'git push'", False), ("git push origin HEAD", True)]:
+            with self.subTest(command=command):
+                marker.unlink(missing_ok=True)
+                self.assertEqual(self.hook(command, **env)[0], 0)
+                self.assertEqual(marker.exists(), asks)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
