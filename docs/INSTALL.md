@@ -43,6 +43,11 @@ Choose the setup that matches where you work:
    python3 -I records/tools/privacy_check.py
    python3 -I records/tools/tests/test_starter_tools.py
    ```
+   The last command tests the tools on example records of its own, never on yours. A repository made from the 1.0.3
+   starter has an older copy of that file: it fails once the clocks are started or an example workstream is replaced,
+   and the `verify-records` check fails with it (`REG-060`). Replace it with
+   [the current file](../starter-template/records/tools/tests/test_starter_tools.py), then run
+   `bash records/tools/refresh_sums.sh`.
 
 ### Step C — Create Your Claude Project & Scheduled Audit (3 minutes)
 1. Create one Project in Claude Code Projects Beta connected to your private records repo.

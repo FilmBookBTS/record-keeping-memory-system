@@ -12,7 +12,8 @@ other, or the documentation with the code, lives here:
   - docs/COMPATIBILITY.md matches the hook's host matrix (RK-040);
   - the README graphics, the walkthrough page and the demo session build with no docs/archive/ (RK-060);
   - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), and the
-    published record, docs/examples/test-results-1.0.3.json, never changes (REG-056).
+    published record, docs/examples/test-results-1.0.3.json, never changes (REG-056);
+  - a records repository made from the starter passes the starter's own checks once it is in use (REG-060).
 
 Standard library only. Run from anywhere: python3 -I tests/test_repository.py
 """
@@ -22,11 +23,13 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -271,6 +274,125 @@ class TestPublishedResultsAreFrozen(unittest.TestCase):
         p = self.check("--inventory-only")
         self.assertEqual((p.returncode, p.stderr), (1, ""), p.stdout)
         self.assertIn("missing", p.stdout)
+
+
+class TestStarterRepositoryInUse(unittest.TestCase):
+    """REG-060: a records repository made from the starter failed the starter's own tests from its first day. They ran
+    on a copy of its live records and expected the untouched examples, so its required GitHub check stayed red."""
+
+    # What each of these guides tells you to run, in this order.
+    CHECKS = ("bash records/tools/check_records.sh", "python3 -I records/tools/privacy_check.py",
+              "python3 -I records/tools/tests/test_starter_tools.py")
+    GUIDES = ("docs/INSTALL.md", "starter-template/README.md", "starter-template/.github/workflows/records-ci.yml",
+              "starter-template/records/ops/THREE_DAY_CHECK.md")
+    SUITE = "starter-template/records/tools/tests/test_starter_tools.py"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rk_in_use_"))
+        self.addCleanup(shutil.rmtree, str(self.tmp), ignore_errors=True)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("RK_")}
+        self.env.update(RK_NOW="2027-02-10T09:00Z")
+
+    def starter_files(self):
+        """(path inside the starter, file) for every file the starter ships."""
+        return [(rel[len("starter-template/"):], ROOT / rel) for rel in repo_files()
+                if rel.startswith("starter-template/") and (ROOT / rel).is_file()]
+
+    def do(self, repo, *cmd):
+        p = run(*[sys.executable if c == "python3" else c for c in cmd], cwd=repo, env=self.env)
+        self.assertEqual(p.returncode, 0, f"{repo.name}: {' '.join(cmd)}\n{p.stdout[-3000:]}{p.stderr[-3000:]}")
+        return p
+
+    def commit(self, repo, message):
+        self.do(repo, "bash", "records/tools/refresh_sums.sh")
+        self.do(repo, "git", "add", "-A")
+        self.do(repo, "git", "commit", "-q", "-m", message)
+
+    def new_repository(self, name):
+        """A records repository made from the starter and initialized, as docs/INSTALL.md says."""
+        repo = self.tmp / name
+        for rel, path in self.starter_files():
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, repo / rel)
+        self.do(repo, "git", "init", "-q", "-b", "main")
+        self.do(repo, "git", "config", "user.name", "Test")
+        self.do(repo, "git", "config", "user.email", "test@example.invalid")
+        self.commit(repo, "starter")
+        self.do(repo, "python3", "-I", "records/tools/rk_validate.py", "init")
+        self.commit(repo, "initialized")
+        return repo
+
+    def put_to_use(self, repo):
+        """Replace the example workstreams with a real one, as the starter's README says, and record some work."""
+        def edit(path, *changes, add=""):
+            text = path.read_text(encoding="utf-8")
+            for old, new in changes:
+                self.assertIn(old, text, path)
+                text = text.replace(old, new)
+            path.write_text(text + add, encoding="utf-8")
+
+        records = repo / "records"
+        shop = records / "workstreams/tea-shop"
+        shutil.rmtree(records / "workstreams/example-podcast")
+        (records / "workstreams/example-store").rename(shop)
+        for name in ("DECISION_LOG.md", "REGRESSIONS.md", "STATE.md", "WORK_LEDGER.csv"):
+            edit(shop / name, *[c for c in (("example-store", "tea-shop"), ("Example Store", "Tea Shop"), ("ST-", "TEA-"))
+                                if c[0] in (shop / name).read_text(encoding="utf-8")])
+        registry = [ln for ln in (records / "REGISTRY.md").read_text(encoding="utf-8").splitlines()
+                    if not ln.startswith("| `example-")]
+        registry.append("| `tea-shop` | `TEA` | Tea Shop | Active | `thread-tea` | `menu v3` | "
+                        "`records/workstreams/tea-shop/` | `CloudDrive/tea-shop/` |")
+        (records / "REGISTRY.md").write_text("\n".join(registry) + "\n", encoding="utf-8")
+        (repo / "docs").mkdir()
+        (repo / "docs/supplier.md").write_text("# Supplier\n\nAssam, 20 kg a month.\n", encoding="utf-8")
+        header = "| Owner Words (Verbatim) | Source |\n|---|---|---|---|---|\n"
+        edit(records / "DECISION_LOG.md", (header, header + '| D-01 | 2027-02-08 | quote | "Buy from Assam" | msg-7 |\n'))
+        edit(records / "WORK_LEDGER.csv", add="RK-03,1,Choose a tea supplier,Done,Owner,docs/supplier.md,2027-02-08\n"
+                                              "RK-04,1,Open the shop,Open,Owner,,\n")
+        edit(records / "ops/THREE_DAY_CHECK.md", ("Scheduled task: NONE (not yet asked)", "Scheduled task: task-tea-1"))
+        edit(records / "ops/CHECK_LOG.md", add="\n```text\nCHECK 2027-02-09 09:00 UTC | run #1 | prev: none\n"
+                                               "SOURCE: records@main:abc1234\nOPEN: RK-04, TEA-01\n"
+                                               "RESULT: COMPLETE\nNEXT: 2027-02-12\n```\n")
+        (records / "SEARCH_ALIASES.tsv").write_text("# subject\taliases\nsupplier\tAssam\n", encoding="utf-8")
+        (records / "tools/sources.conf").write_text("uploads none this project has no uploads\n", encoding="utf-8")
+        for cmd in (("rk_validate.py", "review", "--ledger", "RK-03", "--ref", "docs/supplier.md"),
+                    ("route_answer.py", "ask", "tea-shop", "TEA-Q1", "--question", "Which blend comes first?"),
+                    ("route_answer.py", "capture", "tea-shop", "TEA-Q1", "--answer", "Masala", "--ref", "msg-9"),
+                    ("route_answer.py", "ask", "tea-shop", "TEA-Q2", "--question", "Which cups?")):
+            self.do(repo, "python3", "-I", "records/tools/" + cmd[0], *cmd[1:])
+        self.commit(repo, "a week of work")
+
+    def test_reg060_starter_suite_passes_on_an_adopted_copy(self):
+        for guide in self.GUIDES:
+            text = (ROOT / guide).read_text(encoding="utf-8")
+            for cmd in self.CHECKS:
+                self.assertIn(cmd, text, guide)
+        day_one, in_use = self.new_repository("day-one"), self.new_repository("in-use")
+        self.put_to_use(in_use)
+        *checks, suite = (cmd.split() for cmd in self.CHECKS)
+        for repo in (day_one, in_use):
+            for cmd in checks:
+                self.do(repo, *cmd)
+        count = len(re.findall(r"^    def test_", (ROOT / self.SUITE).read_text(encoding="utf-8"), re.M))
+        with ThreadPoolExecutor(2) as pool:   # the whole suite, twice, side by side
+            results = list(pool.map(lambda repo: run(sys.executable, *suite[1:], cwd=repo, env=self.env),
+                                    (day_one, in_use)))
+        for state, p in zip(("on its first day", "in use"), results):
+            with self.subTest(repository=state):
+                failed = sorted(set(re.findall(r"^(?:FAIL|ERROR): (\w+)", p.stderr, re.M)))
+                self.assertEqual(failed, [], f"{len(failed)} of the starter's {count} tests fail in a repository {state}")
+                self.assertRegex(p.stderr[-200:], rf"\nRan {count} tests in [\d.]+s\n\nOK\n$")   # and none is skipped
+                self.assertEqual(p.returncode, 0)
+
+    def test_reg060_fixture_matches_the_template_examples(self):
+        """The tool tests bring their own example records: the ones the starter ships, byte for byte."""
+        shipped = {rel[len("records/"):]: path.read_bytes() for rel, path in self.starter_files()
+                   if rel.startswith("records/") and not rel.startswith(("records/tools/", "records/SHA256SUMS"))}
+        self.assertIn("workstreams/example-store/STATE.md", shipped)
+        examples = runpy.run_path(str(ROOT / self.SUITE)).get("EXAMPLE_RECORDS", {})
+        self.assertEqual(sorted(examples), sorted(shipped))
+        self.assertEqual([name for name in shipped if examples[name].encode("utf-8") != shipped[name]], [],
+                         f"starter-template/records/ and EXAMPLE_RECORDS in {self.SUITE} must stay the same")
 
 
 if __name__ == "__main__":
