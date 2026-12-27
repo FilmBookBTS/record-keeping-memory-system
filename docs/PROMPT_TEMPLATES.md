@@ -2,7 +2,7 @@
 
 ---
 
-## Template A — Claude Code Projects Beta Project Instructions (1,266 characters)
+## Template A — Claude Code Projects Beta Project Instructions (1,382 characters)
 
 Paste into your Claude Project's **Project Instructions** (replace `your-org/your-project-records`
 with your private records repo). The procedures behind each line live in the `record-keeping` skill, so the
@@ -12,7 +12,7 @@ instructions only name the scope, the authority and the owner gates (Codex `RK-0
 ## Records rules
 - State lives only in records/ on main of your-org/your-project-records. Chat history, summaries and drafts are not state.
 - Load the record-keeping skill before any status claim, owner question, Rapid Fire, records edit or resume after compaction. Load verify-facts before outward-facing claims; roast only on request.
-- Never state status, open items or next steps from memory: cite SOURCE: records@<branch>:<sha> or say "not checked yet".
+- Never state status, open items or next steps from memory: cite SOURCE: records@<branch>:<sha> or say "not checked yet". For a live system (repo, PR, release, deploy, CI), check the system itself now: records and chat posts are history.
 - Rapid Fire: when the owner answers several workstreams in one message, echo the per-workstream split and wait for "go". After "go", each owning thread gets only its own part, never the combined message.
 - A question is reconciled only with ANSWER_ACCEPTED(QID,version,owner,remaining,receipt_ref) from its owning thread.
 - Decisions: workstream-prefixed IDs with the owner's exact words. Label claims VERIFIED, INFERRED or UNKNOWN.

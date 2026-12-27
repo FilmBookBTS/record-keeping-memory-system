@@ -47,8 +47,9 @@ Choose the setup that matches where you work:
 ### Step C — Create Your Claude Project & Scheduled Audit (3 minutes)
 1. Create one Project in Claude Code Projects Beta connected to your private records repo.
 2. Paste **Template A** from [docs/PROMPT_TEMPLATES.md](PROMPT_TEMPLATES.md) into **Project Instructions**.
-3. *(Optional, for Coordinator activation without a local repo clone)* Upload a tiny project file
-   named `rk_enabled.json` containing `{"enabled": true}`.
+3. *(Needed for the Coordinator's reply gates when it has no local repo clone)* Upload a tiny project file
+   named `rk_enabled.json` containing `{"enabled": true}`. Without it, a `records/` folder or
+   `RK_GUARD_ENABLED=1`, no reply is checked; the SessionStart message says so.
 4. Set up one **Cloud Scheduled Task** at `claude.ai/code/routines`:
    - **Schedule:** Daily at `09:07` (skips cleanly unless `CHECK_LOG.md` is >=72h old)
    - **Repository:** your private records repo
@@ -87,6 +88,8 @@ Choose the setup that matches where you work:
      (`RK_STATE_DIR`, else `$XDG_STATE_HOME/rk-guard`, else `~/.local/state/rk-guard`).
    - `RK_THREAD_SEND_TOOLS` / `RK_THREAD_READ_TOOLS` — comma-separated overrides if platform
      MCP tool names change.
+   - `RK_LIVE_CHECK_TOOLS` — comma-separated names of extra connector tools that read one pull request from GitHub
+     and take the owner, repository and number (see [LIMITATIONS.md](LIMITATIONS.md#live-state-claims-reg-055)).
    - `RK_WORKSTREAM_SCOPE=<slug>` — explicitly binds a worker session to one workstream.
    - `RK_HOST` — names the host when it cannot be detected (see [COMPATIBILITY.md](COMPATIBILITY.md)).
 

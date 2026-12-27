@@ -110,7 +110,7 @@ https://github.com/user-attachments/assets/736d4625-1d7f-4d34-99d7-86c330b98619
 - After compaction, the hooks block edits until the skills are reloaded and the scoped records are re-read, and block owner messages until that is done and the compaction is announced (only a one-line recovery notice such as "Context was compacted; reloading skills and re-reading records before continuing." may go first).
 - Rapid Fire **echoes a clean split and waits for `"go"`**; each worker's dispatch carries only `"go"` and its own quote, and a bound worker is hook-locked to `records/workstreams/<slug>/`. This isolates the dispatch and the records, not the worker's whole context ([details](docs/LIMITATIONS.md#the-go-protocol-what-is-and-is-not-isolated-codex-35)).
 - `check_records.sh` blocks multi-finding rows, missing `[A1]`/`[A2]` evidence, unquoted decisions and evidence that changed since its recorded review (SHA-256 `verified_digest`) in CI.
-- Every status report cites `SOURCE: records@<branch>:<sha>` or says "not checked yet".
+- Every status report cites `SOURCE: records@<branch>:<sha>` or says "not checked yet". Unreleased, after 1.0.3: a claim about a live system (a repository, pull request, release, deployment or CI) also needs a read of that same system in the session, and the read must support it (soft hook gate, `REG-055`).
 - A daily Cloud Scheduled Task inspects production systems read-only, runs the integrity checks and an offline audit, and proposes its report to the records repository as a pull request.
 
 </td>
