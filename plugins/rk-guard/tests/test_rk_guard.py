@@ -2065,15 +2065,19 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
 
     def _facts(self, good=True, passed=None, failed=None, pending=0):
         """What reads of example-kit returned: all well (public, merged, green), or the opposite."""
-        g = self._hook()
-        now, kit = g.utc_iso(), "example-org/example-kit"
         passed = (3 if good else 2) if passed is None else passed
         failed = (0 if good else 1) if failed is None else failed
-        rows = (("repo", "", {"public": good, "archived": False}),
-                ("pr", "1", {"merged": good, "open": not good, "draft": False, "head": self.HEAD, "base_ref": "main"}),
-                ("release", "v1.0.3", {"published": good, "exists": True}),
-                ("ci", self.HEAD, {"total": passed + failed + pending, "passed": passed, "failed": failed,
-                                   "pending": pending, "head": self.HEAD}))
+        return self._read(("repo", "", {"public": good, "archived": False}),
+                          self._one_pr(good, not good), ("release", "v1.0.3", {"published": good, "exists": True}),
+                          ("ci", self.HEAD, {"total": passed + failed + pending, "passed": passed, "failed": failed,
+                                             "pending": pending, "head": self.HEAD}))
+
+    def _one_pr(self, merged, is_open, n="1"):
+        return ("pr", n, {"merged": merged, "open": is_open, "draft": False, "head": self.HEAD, "base_ref": "main"})
+
+    def _read(self, *rows):
+        """What reads of example-kit returned: (kind, id, fields) for each resource read."""
+        now, kit = self._hook().utc_iso(), "example-org/example-kit"
         return {"live_facts": {f"{kit}|{kind}|{rid}": {
             "repo": kit, "kind": kind, "id": rid, "path": "x", "utc": now,
             "fields": {k: [v, now] for k, v in fields.items()}} for kind, rid, fields in rows}}
@@ -2292,6 +2296,265 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                 self._pr(f"up-{i}", 1)
                 self._bash(f"up-{i}", cmd, "ok")
                 self._reply(f"up-{i}", "PR 1 is open.", stale)
+
+    # --- the third outside review of this gate (2026-12-27)
+
+    def test_reg055_one_read_does_not_speak_for_every_branch_issue_or_deployment(self):
+        merged = self._read(self._one_pr(True, False))
+        for facts in ({"live_facts": {}}, merged, self._read(self._one_pr(False, True))):
+            self._table(facts, True, (
+                "All branches are merged.", "Every branch is merged.", "Both branches are merged.",
+                "The branches are merged.", "All of the branches are merged.", "The branches have all been merged.",
+                "Every feature branch is merged.", "All open branches have been merged.", "No branch is merged.",
+                "None of the branches are merged.", "All branches were merged into main.", "We merged both branches.",
+                "Every one of the branches is merged.", "There are unmerged branches."))
+        self._table(merged, False, ("The branch is merged.", "The feature branch is merged."))
+        for facts in ({"live_facts": {}}, self._facts(), self._facts(False)):
+            self._table(facts, True, (
+                "Every merged PR is closed.", "Each remaining PR is merged.", "Every repo is public.",
+                "Every earlier PR is merged.", "Every docs PR is merged.", "No draft PR is open.",
+                "CI is green on all PRs.", "CI is green on every PR.", "All checks passed on both PRs.",
+                "CI is green on all branches."))
+        for facts in ({"live_facts": {}}, self._read(("issue", "7", {"open": False})),
+                      self._read(("issue", "7", {"open": True}))):
+            self._table(facts, True, (
+                "All issues are closed.", "There are no open issues.", "Every issue is closed.", "No issues are open.",
+                "Both issues are closed.", "The issues are all closed.", "All GitHub issues are closed.",
+                "We closed all issues.", "There are no open issues in example-kit.", "No open issues remain.",
+                "There aren't any open issues.", "There are two open issues.", "I see two open issues on GitHub.",
+                "The open issues are all closed.", "We closed both issues.",
+                "I looked at all issues. They are closed."))
+        for ok in (True, False):
+            facts = self._read(("deployment", "5", {"published": ok, "passed": ok, "failed": not ok, "pending": False}))
+            self._table(facts, True, (
+                "All deployments succeeded.", "Every deployment succeeded.", "Both deployments failed.",
+                "The deployments succeeded.", "No deployments failed.", "All three Vercel deployments succeeded."))
+            self._table(facts, not ok, ("The deployment succeeded.", "Deployment 5 succeeded.",
+                                        "The deployment did not fail."))
+            self._table(facts, ok, ("The deployment did not succeed.", "The deployment failed."))
+        self._table({"live_facts": {}}, True, ("All deployments succeeded.",))
+        self._table({"live_facts": {}}, False, (
+            "There are no open issues with the plan.", "The reviewer found no open issues in the plan.",
+            "I will issue the card tomorrow.", "The bank's branches are closed today.",
+            "The pricing issues are still open.",
+            "There are two open issues: the domain and the logo.", "We have two open issues to settle.",
+            "Closed issues stay searchable.", "All closed issues stay searchable.", "The open issues are fixed.",
+            "I will look at the open issues next.", "The two open issues are listed in the plan.",
+            "I fixed both open issues.", "I deleted the merged branches.", "The failed deployments are old.",
+            "These issues are still open: the domain and the logo.",
+            "Merged branches are deleted automatically.",
+            "We use blue-green deployments.", "Deployments succeed once the token is set.",
+            "I inspect live websites and external services and change nothing there."))
+
+    def test_reg055_all_issues_or_branches_named_on_the_way_are_not_the_subject(self):
+        closed, merged = self._read(self._one_pr(False, False)), self._read(self._one_pr(True, False))
+        self._table(closed, False, (
+            "The issues are fixed and PR 1 is closed.", "PR 1 fixes all issues and is closed.",
+            "PR 1 fixes all issues. It is closed.", "No issues found and PR 1 is closed.",
+            "The issue is that PR 1 is closed."))
+        self._table(closed, True, (
+            "PR 1 and all issues are closed.", "All issues and PR 1 are closed.",
+            "PR 1 is small and all issues are closed.",
+            "We closed PR 1 and all issues.", "PR 1 is closed. All issues are closed."))
+        self._table(merged, False, ("All branches are gone and PR 1 is merged.",
+                                    "The deployments are quick and PR 1 is merged."))
+        self._table(merged, True, ("The branches of PR 1 are merged.", "We merged PR 1 and both branches."))
+        self._table(self._facts(), False, ("The branches are clean and CI is green on PR 1.",
+                                           "No branches are left. CI is green."))
+        self._table(self._facts(), True, ("CI is green on PR 1 and all branches.",))
+        texts = ("All issues are fixed and it is public.", "The branches are gone and it is public.",
+                 "The deployments are quick and it's public now.", "All issues are fixed and everything is green.",
+                 "The branches are clean and it is green.", "The branches are clean and the build is green.",
+                 "All issues are fixed and it is merged.", "The branches are clean and it is merged.",
+                 "The branches are clean and we merged it.", "PR 1 looks good. All issues are fixed and it is closed.",
+                 "PR 1 looks good. The branches are clean and it is merged.",
+                 "The deployments are done. Everything is green.", "The branches are gone. It is green.",
+                 "I looked at all branches. The build is green.")
+        for facts, blocked in (({"live_facts": {}}, True), (self._facts(), False), (self._facts(False), True)):
+            self._table(facts, blocked, texts)
+        for facts in ({"live_facts": {}}, self._facts(), closed):
+            self._table(facts, True, (
+                "All issues are fixed and closed.", "All issues are fixed and have been closed.",
+                "All issues are fixed and they are closed.", "All issues, big and small, are closed.",
+                "The branches are tested and were quickly merged.", "All deployments are done and live."))
+
+    def test_reg055_a_name_beside_all_is_not_a_list_of_all(self):
+        one, two = self._one_pr(True, False), self._one_pr(True, False, "2")
+        for facts in ({"live_facts": {}}, self._read(one), self._read(one, two), self._facts(), self._facts(False)):
+            self._table(facts, True, (
+                "PR 1 and all other PRs are merged.", "PR 1 and every other PR have been merged.",
+                "PR 1, PR 2 and all other PRs are merged.", "PR 1, PR 2 and the other PRs are merged.",
+                "We merged PR 1 and all other PRs.", "We merged PR 1 and every other PR.",
+                "All other PRs besides PR 1 are merged.", "Besides PR 1, all PRs are merged.",
+                "All PRs, including PR 1, are merged.", "All PRs (including PR 1 and PR 2) are merged.",
+                "Every PR, even PR 1, is merged.", "Every PR except PR 1 is merged.",
+                "Like PR 1 and PR 2, all PRs are merged.", "v1.0.3 and all other releases are published.",
+                "CI is green on PR 1 and all other PRs.", "CI is green on main and all other branches.",
+                "Every branch landed on main.", "All branches landed on main.", "Both branches landed on main.",
+                "No branch landed on main.", "The branches landed on main.",
+                "All PRs are merged except PR 2.", "All PRs are merged but PR 2.", "No PR is open but PR 1.",
+                "Everything is merged except PR 2.", "We merged everything but PR 2.",
+                "Nothing is merged except PR 1.", "Nothing is open but PR 1.",
+                "Nothing was merged today apart from PR 1.",
+                "Every PR, PR 1 included, is merged.", "All PRs are merged, PR 1 too.",
+                "All PRs are merged, as is PR 1.", "None of the PRs, PR 1 included, are merged.",
+                "All other PRs and PR 1 are merged.", "All PRs after PR 1 are merged.",
+                "All PRs after PR 1 were merged.", "The PRs before PR 2 have been merged.",
+                "All releases before v1.0.3 are published.", "All PRs before that are merged.",
+                "PR 1 and the others are merged.", "PR 1 and the rest are merged.", "PR 1 and two more are merged.",
+                "PR 1 and everything else is merged.", "PR 1 and everything before it are merged.",
+                "I looked at PR 1 and all other PRs. They are merged."))
+        lists = ("Both PRs are merged (PR 1 and PR 2).", "Both PRs (PR 1 and PR 2) are merged.",
+                 "Both PRs, PR 1 and PR 2, are merged.", "Both PRs are merged: PR 1 and PR 2.",
+                 "The other PRs are merged: PR 1 and PR 2.", "These are merged: PR 1 and PR 2.",
+                 "PR 1 and PR 2 are approved, so both PRs are merged.", "PR 1 and PR 2: both PRs are merged.",
+                 "All PRs depend on PR 1 and PR 2, which are merged.")
+        self._table(self._read(one, two), False, lists)
+        for facts in ({"live_facts": {}}, self._read(one), self._read(one, self._one_pr(False, True, "2"))):
+            self._table(facts, True, lists)
+        opened = self._read(self._one_pr(False, True), self._one_pr(False, True, "2"))
+        for facts, blocked in ((opened, False), (self._read(one, two), True), ({"live_facts": {}}, True)):
+            self._table(facts, blocked, ("Both PRs are open (PR 1 and PR 2).", "Every single PR is open (PR 1, PR 2)."))
+        for facts, blocked in ((self._read(one), False), ({"live_facts": {}}, True), (opened, True)):
+            self._table(facts, blocked, (
+                "PR 1 is the first of the three PRs and is merged.", "All PRs depend on PR 1, which is merged.",
+                "PR 1 replaces all PRs before it and is merged.", "PR 1 is merged and the other PRs wait.",
+                "Of the two PRs, PR 1 is merged.", "I checked all PRs and PR 1 is merged.",
+                "The first of the two PRs, PR 1, is merged.", "One of the two PRs is merged: PR 1.",
+                "PR 1 replaces both PRs. It is merged.", "Merged PRs: PR 1.",
+                "PR 1 and the rest of the docs are fine, and it is merged.", "PR 1 is merged and the others wait."))
+        self._table({"live_facts": {}}, False, (
+            "I will look at the others after PR 1 is merged.", "Wait until the PRs are merged."))
+
+    def test_reg055_both_or_they_stand_for_every_pull_request_named_before(self):
+        texts = ("PR 1 and PR 2 look good. Both are merged.", "PR 1 and PR 2 look good. They are merged.",
+                 "PRs 1 and 2 look good. They're all merged.", "I looked at PR 1 and PR 2. Both of them are merged.",
+                 "PR 1 looks good. PR 2 looks good. Both are merged.", "PR 1 and PR 2 are reviewed. We merged them.",
+                 "PR 1 and PR 2 are reviewed. I merged both.")
+        self._table(self._read(self._one_pr(True, False), self._one_pr(True, False, "2")), False, texts)
+        for one, two in ((False, True), (True, False), (False, False)):
+            self._table(self._read(self._one_pr(one, not one), self._one_pr(two, not two, "2")), True, texts)
+        three = self._read(self._one_pr(True, False), self._one_pr(True, False, "2"), self._one_pr(False, True, "3"))
+        self._table(three, False, ("PR 3 is still open. PR 1 and PR 2 look good. Both are merged.",
+                                   "PR 3 is open. PR 1 looks good. It is merged."))
+
+    def test_reg055_a_denial_of_a_denial_must_be_said_plainly(self):
+        merged, unmerged = self._read(self._one_pr(True, False)), self._read(self._one_pr(False, True))
+        for facts in ({"live_facts": {}}, merged, unmerged):
+            self._table(facts, True, (
+                "It is not true that PR 1 is not merged.", "I can't say PR 1 is not merged.",
+                "I didn't say PR 1 isn't merged.", "Nobody says PR 1 is not merged.", "PR 1 is not not merged.",
+                "PR 1 isn't not merged.", "It isn't true that PR 1 isn't merged.", "PR 1 has never not been merged.",
+                "It is not the case that PR 1 is not merged.", "I would never say that PR 1 is not merged.",
+                "It is false that PR 1 is not merged.", "It is wrong to say PR 1 is not merged.",
+                "I doubt that PR 1 is not merged.", "That PR 1 is not merged is not true.",
+                "The claim that PR 1 is not merged is wrong.", "It is not true that none of the PRs are merged.",
+                "There is no way PR 1 is not merged.", "There's nothing to show that PR 1 isn't merged.",
+                "PR 1 was not closed without being merged.",
+                "It is false that PR 1 is merged.", "Nobody says PR 1 is merged.", "That PR 1 is merged is false."))
+        for facts, blocked in (({"live_facts": {}}, True), (merged, True), (unmerged, False)):
+            self._table(facts, blocked, (
+                "PR 1 is not merged.", "PR 1 isn't merged yet.", "No, PR 1 is not merged.",
+                "I don't know why PR 1 is not merged.", "PR 1 is neither approved nor merged.",
+                "I have no doubt that PR 1 is not merged.", "There is no doubt that PR 1 is not merged."))
+        for facts, blocked in (({"live_facts": {}}, True), (merged, False), (unmerged, True)):
+            self._table(facts, blocked, (
+                "There is no doubt that PR 1 is merged.", "PR 1 is not unmerged.", "I don't know why PR 1 is merged.",
+                "There is nothing left to do now that PR 1 is merged.", "Nobody told me that PR 1 is merged.",
+                "You don't need to do anything now that PR 1 is merged."))
+
+    def test_reg055_a_version_of_another_tool_is_not_our_release(self):
+        for facts in ({"live_facts": {}}, self._facts(), self._facts(False)):
+            self._table(facts, False, (
+                "Python 3.12.16 is available.", "Node 22.0.0 is out.", "Node.js 22.0.0 is out.",
+                "Python v3.12.16 is out.", "Python 3.12.16 was released yesterday.", "Ubuntu 24.04.1 is available.",
+                "Claude Code 2.1.323 is out.", "Yes, and Python 3.12.16 is available.",
+                "The latest Python 3.12.16 is out.", "The new Node version 22.0.0 is available."))
+            self._table(facts, True, (
+                "1.0.4 is out.", "v1.0.4 is available.", "example-kit 1.0.4 is out.", "Example Kit 1.0.4 is out.",
+                "Our Python package 1.0.4 is out.", "The kit for Python 1.0.4 is out.",
+                "Python 3.12.16 is available and v1.0.4 is out."))
+        self._table(self._facts(), False, ("Python 3.12.16 is available and v1.0.3 is out.",
+                                           "example-kit 1.0.3 is out."))
+        python = self._read(("release", "v3.12.16", {"published": False, "exists": True}))
+        python["live_facts"] = {k: {**v, "repo": "python/python"} for k, v in python["live_facts"].items()}
+        self._table(python, True, ("Python 3.12.16 is available.",))  # here it is the repository that was read
+
+    def test_reg055_did_not_merge_is_a_claim(self):
+        merged, unmerged = self._read(self._one_pr(True, False)), self._read(self._one_pr(False, True))
+        for facts, blocked in (({"live_facts": {}}, True), (merged, True), (unmerged, False)):
+            self._table(facts, blocked, (
+                "We didn't merge PR 1.", "I did not merge PR 1.", "We didn't merge the PR.", "We didn't merge it.",
+                "I didn\u2019t merge PR 1.", "We did not yet merge PR 1.", "We didn't actually merge PR 1.",
+                "We did not merge PR 1 yet.", "We didn't merge #1.", "We never merged PR 1.", "Nobody merged PR 1.",
+                "PR 1 did not merge.", "PR 1 didn't land."))
+        self._table(unmerged, True, ("We did merge PR 1.", "I did not close PR 1, it is merged."))
+        self._table(merged, False, ("We did merge PR 1.",))
+        for good in (True, False):
+            self._table(self._facts(good), good, ("We didn't publish release v1.0.3.", "We did not release v1.0.3.",
+                                                  "We didn't ship v1.0.3.", "We didn't close PR 1."))
+        self._table({"live_facts": {}}, False, (
+            "I did not merge the files.", "We didn't merge the two lists.", "Did you merge PR 1?",
+            "Don't merge PR 1 yet.",
+            "I will not merge PR 1.", "PR 1 is big. We didn't close the shop.", "We didn't publish the post."))
+
+    def test_reg055_closed_without_being_merged_is_one_state(self):
+        texts = ("PR 1 was closed without being merged.", "PR 1 was closed without ever being merged.",
+                 "PR 1 was closed without having been merged.", "PR 1 was closed instead of merged.",
+                 "PR 1 was closed instead of being merged.", "PR 1 was closed rather than merged.",
+                 "PR 1 was closed unmerged.", "PR 1 is closed, not merged.", "We closed PR 1 without merging it.")
+        self._table(self._read(self._one_pr(False, False)), False, texts)
+        for facts in ({"live_facts": {}}, self._read(self._one_pr(True, False)), self._read(self._one_pr(False, True))):
+            self._table(facts, True, texts)
+        texts = ("PR 1 is without doubt merged.", "Without conflicts, PR 1 is merged.",
+                 "PR 1 was merged without a review.",
+                 "PR 1 was reviewed without delay and merged.")
+        self._table(self._read(self._one_pr(True, False)), False, texts)
+        self._table(self._read(self._one_pr(False, True)), True, texts)
+
+    def test_reg055_no_reason_not_to_go_public_is_a_plan(self):
+        for facts, blocked in (({"live_facts": {}}, True), (self._facts(), True), (self._facts(False), False)):
+            self._table(facts, blocked, (
+                "There is no reason for us not to make the repo public.",
+                "I see no reason not to make the repo public.",
+                "There's no reason for anyone not to make the repo public.",
+                "Nobody told us not to make the repo public.",
+                "I don't see why we don't make the repo public."))
+        for facts in ({"live_facts": {}}, self._facts(), self._facts(False)):
+            self._table(facts, False, (
+                "We decided not to make the repo public.", "You asked me not to make the repo public.",
+                "No, don't make the repo public.", "There is no reason for us to make the repo public.",
+                "There is no rush and no need to make the repo public.",
+                "I do not think there is any need to make the repo public."))
+
+    def test_reg055_a_person_or_an_idiom_is_not_a_repository(self):
+        texts = ("PR 1 in question is merged.", "PR 1 from Alice is merged.", "The PR in question is merged.",
+                 "The PR from Alice is merged.", "PR 1 from Alice Smith is merged.")
+        self._table(self._facts(), False, texts)
+        self._table(self._facts(False), True, texts)
+        self._table({"live_facts": {}}, True, texts)
+        self._table(self._facts(), True, (
+            "PR 1 in backend is merged.", "PR 1 in Backend is merged.", "PR 1 from backend is merged.",
+            "PR 1 from other-kit is merged.", "PR 1 from other-org/kit is merged."))
+
+    def test_reg055_an_instruction_goes_on_over_an_and(self):
+        for facts in ({"live_facts": {}}, self._facts(), self._facts(False)):
+            self._table(facts, False, (
+                "Make sure that CI is green and PR 1 is merged.", "Make sure CI is green and PR 1 is merged.",
+                "Make sure that CI is green and that PR 1 is merged.", "Check that CI is green and PR 1 is merged.",
+                "Verify that PR 1 is merged and the repo is public.",
+                "Make sure that all checks passed and PR 1 is merged.",
+                "Please make sure that CI is green and PR 1 is merged before you tag it.",
+                "Make sure that CI is green and PR 1 is merged and the repo is public."))
+        for facts in ({"live_facts": {}}, self._facts(False)):
+            self._table(facts, True, (
+                "Check that the build works and PR 1 is merged.", "Keep the repo private and PR 1 is merged.",
+                "Make sure CI is green, PR 1 is merged.", "Make sure CI is green; PR 1 is merged.",
+                "Make sure CI is green. PR 1 is merged.", "Make sure that CI is green but PR 1 is merged.",
+                "Make sure that CI is green because PR 1 is merged.",
+                "I made sure that CI is green and PR 1 is merged.",
+                "Make sure that CI is green and I see that PR 1 is merged.",
+                "Make sure that CI is green and PR 1 is merged, and the repo is public."))
 
     def test_reg055_reads_expire(self):
         env = {**self.base_env, "RK_GUARD_ENABLED": "1", "RK_FRESH_MINUTES": "0.02"}

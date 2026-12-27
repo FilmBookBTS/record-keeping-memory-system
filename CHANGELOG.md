@@ -7,9 +7,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 ### Fixed
 - **Live state needs a live read** (`REG-055`): a fresh Coordinator named "make the repository public" as the next
   step from a three-day-old chat post, when the repository was already public. Each claim in a reply about a live
-  system (a repository's visibility, a pull request, a branch, a release, a deployment, CI) now needs a read of that
-  same resource in the session, and what the read returned must support the claim. A read is one plain `gh api` GET
-  that names `repos/OWNER/REPO/...`, or a GitHub connector read that names the owner, repository and number
+  system (a repository's visibility, a pull request, an issue, a branch, a release, a deployment, CI) now needs a read of
+  that same resource in the session, and what the read returned must support the claim. One read is never proof for all
+  pull requests, issues, branches or deployments. A read is one plain `gh api` GET that names `repos/OWNER/REPO/...`,
+  or a GitHub connector read that names the owner, repository and number
   (`RK_LIVE_CHECK_TOOLS` adds pull-request tools with other names). The latest read wins; a push, a write to GitHub or
   a compaction makes earlier reads stale. "CI is green" needs every check run of the current head commit. "not checked
   yet" excuses only its own clause. Soft gate `LIVE_STATE_UNCHECKED`; the records gate still runs, so a reply reports
