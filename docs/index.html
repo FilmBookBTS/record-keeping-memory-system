@@ -200,15 +200,19 @@ footer a{color:#fff}
 <section id="get" class="reveal">
  <div class="kicker">Get it</div>
  <h2>Plain files, bash and Python. No services to run.</h2>
- <div class="cards">
+ <p>Four versions share the same records and rules. Each card says how far that version has been tested.</p>
+ <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
+  <div class="card"><span class="tag sim">Pending release check</span><h3>Claude Code Projects</h3><p>Cloud threads with a Coordinator. The <code>rk-guard</code> hooks enforce the rules, and CI checks your private records repository. PENDING: test results from the 1.0.4 release.</p>
+   <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/INSTALL.md">Setup guide</a></div>
   <div class="card"><span class="tag">Tested offline</span><h3>Claude Code</h3><p>Install the <code>rk-guard</code> plugin, make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
    <div class="copybox"><pre class="nw">python3 -I records/tools/rk_validate.py init
 bash records/tools/refresh_sums.sh
 bash records/tools/check_records.sh</pre><button type="button" data-copy>Copy</button></div></div>
-  <div class="card"><span class="tag sim">Prompt-only</span><h3>Claude chats</h3><p>The chat edition is the three skills' instructions alone. Your records are one file, <code>RECORDS.md</code>. Nothing is blocked, so the model has to follow the instructions.</p>
+  <div class="card"><span class="tag sim">Simulation only</span><h3>Claude chats</h3><p>The chat edition is the skills' instructions alone. Your records are one file, <code>RECORDS.md</code>. Nothing is blocked. Tested in simulation, not yet in the live Claude app.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/chat-edition/README.md">Read the chat edition notes</a></div>
-  <div class="card"><span class="tag">Experimental</span><h3>Codex CLI</h3><p>The hooks are not verified on Codex: no end-to-end test exists yet. Set <code>RK_HOST=codex-cli</code> and every session says so.</p>
-   <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/COMPATIBILITY.md">Compatibility matrix</a></div>
+  <div class="card"><span class="tag sim">Pending</span><h3>ChatGPT</h3><p>A kit for ChatGPT Projects. PENDING: where it lives, its setup steps and what has been tested inside ChatGPT.</p></div>
+ </div>
+ <p class="note" style="color:var(--muted)">Codex CLI is experimental: the hooks are not verified there. See the <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/COMPATIBILITY.md">compatibility matrix</a>.</p>
  </div>
 </section>
 

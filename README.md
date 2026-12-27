@@ -47,8 +47,11 @@
 - [Does it work?](#does-it-work)
 - [How it works](#how-it-works)
 - [Get started](#get-started)
-  - [Use it in Claude chats (no coding)](#use-it-in-claude-chats-no-coding)
+  - [Which version is for you?](#which-version-is-for-you)
+  - [Use it in Claude Code Projects](#use-it-in-claude-code-projects)
   - [Use it in Claude Code](#use-it-in-claude-code)
+  - [Use it in Claude chats (no coding)](#use-it-in-claude-chats-no-coding)
+  - [Use it in ChatGPT](#use-it-in-chatgpt)
 - [Requirements](#requirements)
 - [Limitations](#limitations)
 - [Files](#files)
@@ -167,17 +170,20 @@ The full design and why each rule exists: [docs/EVOLUTION.md](docs/EVOLUTION.md)
 
 ## Get started
 
-### Use it in Claude chats (no coding)
+### Which version is for you?
 
-This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in a folder on your computer that you connect in Claude Desktop.
+There are four ways to use the system. They share the same records and rules; they differ in how much is enforced and in how far each one has been tested. Each section below says only what has been tested.
 
-1. Download `chat-edition-1.0.3.zip` (or open [`chat-edition/`](chat-edition/)) and pick the skills you want: `record-keeping`, `verify-facts`, `roast`.
-2. Make a ZIP file of each skill's folder.
-3. In claude.ai, open **Customize > Skills** and upload each ZIP file. If your sidebar shows **Plugins** instead, use **Add > Upload plugin**.
-4. In your Project, say "set up record keeping for this project", and follow the two steps Claude gives you.
+| Version | Where it runs | What enforces the rules | Tested so far |
+|---|---|---|---|
+| [Claude Code Projects](#use-it-in-claude-code-projects) | Claude Code Projects (cloud threads with a Coordinator) | the `rk-guard` hooks, plus CI on your records repository | PENDING: final facts from the 1.0.4 release |
+| [Claude Code](#use-it-in-claude-code) | Claude Code on your computer (CLI) | the `rk-guard` hooks, plus CI on your records repository | PENDING: final facts from the 1.0.4 release |
+| [Claude chats](#use-it-in-claude-chats-no-coding) | ordinary chats in the Claude app | instructions only (skills); nothing is blocked | in simulation only; not yet tested in the live Claude app |
+| [ChatGPT](#use-it-in-chatgpt) | ChatGPT Projects | instructions and a Python archive tool; nothing is blocked | PENDING: final facts from the ChatGPT kit |
 
-> [!WARNING]
-> These skills rely on the model following them. Nothing blocks an unchecked status claim. For enforcement, use the Claude Code edition. Details: [chat-edition/README.md](chat-edition/README.md).
+### Use it in Claude Code Projects
+
+PENDING: setup steps and test results for Claude Code Projects, from the 1.0.4 release. Until then, the Projects steps are in [Use it in Claude Code](#use-it-in-claude-code) below.
 
 ### Use it in Claude Code
 
@@ -201,6 +207,25 @@ This edition is the three skills' instructions alone. Your records are one file,
 > Set `RK_GUARD_MODE=observe` to log hook checks without blocking while you try it out.
 
 The marketplace commands above have not been run against this repository. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Use it in Claude chats (no coding)
+
+> [!NOTE]
+> **Tested so far (interim):** in simulation only, with headless Claude Code, one model and invented data. The skill loaded when it should in 68 of 75 runs in a project with a records repository and in 51 of 75 runs with only a `RECORDS.md`, and in 0 of 55 runs where it should not. It has not been tested in the live Claude app. PENDING: final results from the release check.
+
+This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in a folder on your computer that you connect in Claude Desktop.
+
+1. Download `chat-edition-1.0.3.zip` (or open [`chat-edition/`](chat-edition/)) and pick the skills you want: `record-keeping`, `verify-facts`, `roast`.
+2. Make a ZIP file of each skill's folder.
+3. In claude.ai, open **Customize > Skills** and upload each ZIP file. If your sidebar shows **Plugins** instead, use **Add > Upload plugin**.
+4. In your Project, say "set up record keeping for this project", and follow the two steps Claude gives you.
+
+> [!WARNING]
+> These skills rely on the model following them. Nothing blocks an unchecked status claim. For enforcement, use the Claude Code edition. Details: [chat-edition/README.md](chat-edition/README.md).
+
+### Use it in ChatGPT
+
+PENDING: where the ChatGPT kit lives, its setup steps and what has been tested (simulation versus runs inside ChatGPT). This section is filled in when the ChatGPT kit is merged.
 
 ## Requirements
 
