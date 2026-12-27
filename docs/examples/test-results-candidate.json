@@ -839,6 +839,14 @@
      "pass"
     ],
     [
+     "test_reg060_fixture_matches_the_template_examples",
+     "pass"
+    ],
+    [
+     "test_reg060_starter_suite_passes_on_an_adopted_copy",
+     "pass"
+    ],
+    [
      "test_shipped_validator_is_the_plugin_validator",
      "pass"
     ],

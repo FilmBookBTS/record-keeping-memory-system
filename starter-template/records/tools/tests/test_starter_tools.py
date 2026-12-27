@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Automated regression suite for the record-keeping starter tools (rk-guard 1.0.3).
 
+The suite tests the tools beside it (records/tools/) on a new repository made from EXAMPLE_RECORDS, the starter's own
+example records. It never reads the records of the repository it is in, so it passes there however they grow
+(REG-060); check_records.sh and privacy_check.py check those.
 Every check runs against a controlled clock (RK_NOW), so results do not change with the calendar (RK-069).
 The REG-NNN identifiers below are entries in the kit's canonical register, plugins/rk-guard/REGRESSIONS.md.
 
@@ -34,8 +37,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-TOOLS_DIR = REPO_ROOT / "records" / "tools"
+TOOLS_DIR = Path(__file__).resolve().parents[1]
 NOW = "2026-12-12T15:00Z"
 TIER2_HEADER = "| ID | Date | Rule (Never Repeat) | Verification Check |"
 
@@ -63,8 +65,15 @@ class Base(unittest.TestCase):
         return r
 
     def make_repo_copy(self, name="repo"):
+        """A new records repository: EXAMPLE_RECORDS with the tools of the repository this suite is in."""
         dst = self.tmp / name
-        shutil.copytree(REPO_ROOT, dst, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        # sources.conf is not a tool: it holds the settings of the repository it is in
+        shutil.copytree(TOOLS_DIR, dst / "records" / "tools", ignore=shutil.ignore_patterns("__pycache__", "sources.conf"))
+        for rel, text in EXAMPLE_RECORDS.items():
+            path = dst / "records" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        (dst / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
         self.ok(run(["git", "init", "-q", "-b", "main"], dst))
         self.ok(run(["git", "config", "user.email", "test@example.invalid"], dst))
         self.ok(run(["git", "config", "user.name", "Test"], dst))
@@ -178,16 +187,15 @@ class TestStage1ReproducibleStarter(Base):
         self.assertIn("PENDING DECISIONS names Q-01", r.stdout)
 
     def test_no_invented_owner_decisions_or_records(self):
-        for p in [REPO_ROOT / "records" / "DECISION_LOG.md"] + sorted(
-                (REPO_ROOT / "records" / "workstreams").glob("*/DECISION_LOG.md")):
+        records = self.make_repo_copy() / "records"
+        for p in [records / "DECISION_LOG.md"] + sorted((records / "workstreams").glob("*/DECISION_LOG.md")):
             rows = [ln for ln in p.read_text(encoding="utf-8").splitlines()
                     if re.match(r"^\|\s*`?([A-Z][A-Z0-9]*-[A-Z]?\d+)", ln)]
             self.assertEqual(rows, [], f"{p} ships an owner decision nobody made")
-        text = "\n".join(p.read_text(encoding="utf-8") for p in (REPO_ROOT / "records").rglob("*.md"))
+        text = "\n".join(p.read_text(encoding="utf-8") for p in records.rglob("*.md"))
         self.assertNotIn("Owner approved", text)
-        self.assertNotRegex((REPO_ROOT / "records" / "ops" / "CHECK_LOG.md").read_text(encoding="utf-8"),
-                            r"(?m)^CHECK ")
-        cfg = json.loads((REPO_ROOT / "records" / "rk-config.json").read_text(encoding="utf-8"))
+        self.assertNotRegex((records / "ops" / "CHECK_LOG.md").read_text(encoding="utf-8"), r"(?m)^CHECK ")
+        cfg = json.loads((records / "rk-config.json").read_text(encoding="utf-8"))
         self.assertIsNone(cfg["initialized_utc"])
 
 
@@ -1871,6 +1879,227 @@ class TestStage4PreAsk(Base):
         src = (TOOLS_DIR / "ask_once.py").read_text(encoding="utf-8")
         for gnu in (r"date -d", r"stat -c", r"readlink -f", r"\[\"file\"", r"\bawk\b", r"\[\"sed\""):
             self.assertIsNone(re.search(gnu, src), gnu)
+
+
+# ------------------------------------------------------------------------- the records every test starts from
+
+# The starter's own example records (records/ as shipped, without tools/ and SHA256SUMS), all invented. The tests run
+# on these, never on the records of the repository they are in, which are real and change every day (REG-060).
+# tests/test_repository.py in the kit's repository keeps them identical to the starter's files.
+EXAMPLE_RECORDS = {
+    "ARTIFACT_INDEX.tsv": "store\tref\tpath\tsha256\tbytes\tindexed_utc\n",
+    "DECISION_LOG.md": """\
+# Decision Log
+
+Owner decisions only, newest last. This starter ships with no decisions: add a row only when the owner has actually
+decided something. Every row quotes the owner's own words (or the exact decision-card option) in quotation marks in
+`Owner Words`, says which in `Approval Type` (`quote` or `card-option`) and names the message or card in `Source`.
+`check_records.sh` fails a row that does not. Proposals and assistant advice never enter this table until approved.
+Root IDs are `D-nn`; a workstream logs its own decisions as `<PREFIX>-Dnn` in its own `DECISION_LOG.md`.
+
+| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) | Source |
+|---|---|---|---|---|
+
+## Open Questions (v1.6 8-Column Ledger)
+
+| QID | Workstream | Asked (UTC) | Question (Exact Wording) | Status | Owner Answer (Verbatim) | Receipt Ref | Remaining |
+|---|---|---|---|---|---|---|---|
+""",
+    "EVIDENCE.csv":
+        "ledger_id,workstream,evidence_ref,kind,verified_digest,verified_utc,verification_result,review_note\n",
+    "README.md": """\
+# Records Directory
+
+**Purpose:** Durable, evidence-backed chat memory, workstream tracking, owner decisions, and two-tier regression ledgers.
+
+## Top-Level Files
+- `REGISTRY.md` — Active workstream threads, controlling source baselines, and storage paths.
+- `REGRESSIONS.md` — Tier 1 system/coordination regression ledger (mapped to automated tests).
+- `WORK_LEDGER.csv` — Master work ledger (enforced by `check_records.sh`).
+- `DECISION_LOG.md` — Verbatim owner decisions + open-questions ledger.
+- `ARTIFACT_INDEX.tsv` — Tracked record artifacts and SHA-256 hashes.
+- `SHA256SUMS` — Integrity manifest refreshed via `records/tools/refresh_sums.sh` (file integrity only; it never acknowledges changed evidence).
+- `EVIDENCE.csv` — Evidence identity for root ledger rows (`ledger_id`, `evidence_ref`, `kind`, SHA-256 `verified_digest`, `verified_utc`, `verification_result`: confirmed, changed, pending, unavailable or retired, `review_note`). Each workstream keeps its own.
+- `rk-config.json` — Schema version, minimum validator version and `initialized_utc` (set by `rk_validate.py init`).
+
+## Subdirectories
+- `ops/` — `THREE_DAY_CHECK.md`, `CHECK_LOG.md`, `VARIANCE_LOG.md`.
+- `evidence/` — `SCOPE`, `CAPTURE_MANIFEST.csv`.
+- `workstreams/<slug>/` — One isolated folder per workstream (`example-store`, `example-podcast`, etc.), registered with a unique ID prefix in `REGISTRY.md`.
+- `tools/` — Deterministic validation (`rk_validate.py` and its wrappers), privacy, indexing, and regression scripts.
+""",
+    "REGISTRY.md": """\
+# Workstream Registry
+
+Single source of truth for active workstream threads. Replace the two example rows below with your real workstreams.
+Every row needs a unique `Prefix` (used in that workstream's IDs: `ST-01`, `ST-D01`, `ST-Q1`, `ST-REG-001`) and a folder
+holding all seven workstream files. `check_records.sh` fails on a missing file, a duplicate slug or prefix, or a
+`records/workstreams/` folder that is not listed here.
+
+| Slug | Prefix | Workstream | Status | Thread ID | Controlling Baseline | Repo Folder | External Media Folder |
+|---|---|---|---|---|---|---|---|
+| `example-store` | `ST` | Example Online Store | Template | `TBD (create on launch)` | `UNVERIFIED (extract via Template B)` | `records/workstreams/example-store/` | `CloudDrive/Project-Chat-Records/example-store/` |
+| `example-podcast` | `POD` | Example Podcast | Template | `TBD (create on launch)` | `UNVERIFIED (extract via Template B)` | `records/workstreams/example-podcast/` | `CloudDrive/Project-Chat-Records/example-podcast/` |
+""",
+    "REGRESSIONS.md": """\
+# System & Coordination Regression Ledger (Tier 1 — Family J)
+
+Your own record-keeping and coordination failures go here, one row each, mapped to the check that now catches them.
+This starter ships empty: the kit's own incidents are kept in one canonical register, `plugins/rk-guard/REGRESSIONS.md`
+in the rk-guard repository, and are cited here as `rk-guard:REG-NNN` when one of your rows depends on them.
+Brand-specific copy/product regressions live in `records/workstreams/<slug>/REGRESSIONS.md` (Tier 2).
+
+`check_records.sh` requires IDs `REG-NNN`, valid dates, and, for any row whose enforcement tier blocks or refuses
+(`CI-BLOCKS`, `HOOK-BLOCKS`, `SCRIPT-REFUSES`), a test reference that exists: `path/to/test_file.py::test_name` in this
+repository, or `rk-guard:REG-NNN`.
+
+| ID | Date | Incident / What Went Wrong | Rule / Fix | Enforcement Tier | Automated Test / Check |
+|---|---|---|---|---|---|
+""",
+    "WORK_LEDGER.csv": """\
+id,phase,item,status,owner,evidence,verified_utc
+RK-01,0,Initialize this records repository: run python3 -I records/tools/rk_validate.py init,Open,Owner,,
+RK-02,0,Run the 60-second Coordinator go-turn isolation smoke test from the rk-guard README,Open,Owner,,
+""",
+    "evidence/CAPTURE_MANIFEST.csv":
+        "source_id,platform,kind,scope,first_id,last_id,first_utc,last_utc,count,expected_count,truncated,end_has_more,archive_ref,archive_sha256,captured_utc,method,status,gaps\n",
+    "evidence/SCOPE": """\
+project: your-project-records
+boundary: chat-memory-and-workstream-records-only
+private_raw_backups: external-cloud-drive-only (never commit raw JSONL transcripts to Git)
+""",
+    "ops/CHECK_LOG.md": """\
+# Scheduled Check Log (Append-Only)
+
+No checks have run yet. Each scheduled check appends one block (inside a ```text fence) in this form, numbering runs
+1, 2, 3, ... and naming only IDs that exist in the ledgers and question records:
+
+- `CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: <previous run's date, or none>`
+- `SOURCE: records@<branch>:<sha>; open records PRs read: <list or none> | main merged: Y/N`
+- `NEW/CHANGED:`, `MIRROR:`, `OPEN: <ledger ids>`, `PENDING DECISIONS: <question ids>`, `STALE/RISK:`, `DREAMING:`,
+  `COVERAGE:`, `VARIANCES:`, `TASK: <scheduled task id or NONE>`, `LINT: <check results>`
+- `RESULT: COMPLETE` (every step ran) or `RESULT: INCOMPLETE` (say what did not run)
+- `NEXT: YYYY-MM-DD`
+
+`check_records.sh` validates every block and fails when the newest COMPLETE run's `NEXT` date is more than a day past.
+A completed run waiting on an unmerged PR branch is reported as pending, not accepted. Before
+`rk_validate.py init`, no deadline applies.
+""",
+    "ops/THREE_DAY_CHECK.md": """\
+# Three-Day Autonomous Records Check & Dreaming Audit
+
+Scheduled task: NONE (not yet asked)
+
+Replace the line above with your Cloud Scheduled Task ID once it exists. Until then, after you ask the owner, write
+`NONE (asked YYYY-MM-DD)`. `check_records.sh` fails when there is no task and the owner was not asked within 3 days
+(counted from `rk_validate.py init` until the first ask). Before initialization, no deadline applies.
+
+- **Repository:** `your-org/your-project-records` (Branch Protection enabled on `main`).
+- **Schedule:** Daily at `09:07` local time (avoids top-of-hour jitter). Skip cleanly if the newest `CHECK_LOG.md` entry across all branches is `<72h` old.
+- **Safety:** Read-only toward production systems, live websites and external services: it inspects them and changes nothing there. Its only writes are to this records repository, and only on a `claude/` branch: the `CHECK_LOG.md` entry, any report it writes, and `SHA256SUMS`, proposed through a pull request. It stops at "ready" (PR opened) and never merges or publishes without explicit owner approval.
+
+## Procedure (Run Every >=72h)
+1. **Freshness & Integrity:** Run `bash records/tools/check_records.sh` (with `CHECK_BRANCHES=1`) and `python3 -I records/tools/privacy_check.py`.
+2. **Test Suite:** Run `python3 -I records/tools/tests/test_starter_tools.py`.
+3. **Offline Dreaming Audit (Memory Consolidation):**
+   - Scan `records/workstreams/*/STATE.md` (flag any `STATE.md` exceeding `2 KB` for pruning).
+   - Flag stale `Open` ledger rows, unanswered `QID`s older than 7 days, or unlogged variances.
+   - Check `records/REGRESSIONS.md` and `records/workstreams/*/REGRESSIONS.md` for duplicate or unverified rules.
+4. **Log & PR:** Append a `CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: ...` block ending in `RESULT: COMPLETE` (or `INCOMPLETE`) and `NEXT: YYYY-MM-DD` to `records/ops/CHECK_LOG.md` (format in that file), run `bash records/tools/refresh_sums.sh`, and open a PR on a `claude/` branch.
+5. **External Mirror (<=3 MB files only):** Optionally mirror changed `records/` reports/CSVs to `CloudDrive/Project-Chat-Records/_backups/checks/YYYY-MM-DD/`; never delete or overwrite; list files >3 MB as GitHub-only.
+""",
+    "ops/VARIANCE_LOG.md": """\
+# Variance Log (Append-Only HALT & Exception Record)
+
+Status moves `Open` -> `Mitigated` -> `Closed`. Never delete rows.
+
+| ID | UTC | Trigger | Item | Evidence | Impact | Proposed fix | Status |
+|---|---|---|---|---|---|---|---|
+""",
+    "rk-config.json": """\
+{
+  "schema_version": 1,
+  "min_validator_version": "1.0.3",
+  "initialized_utc": null
+}
+""",
+    "workstreams/example-podcast/DECISION_LOG.md": """\
+# Example Podcast — Decision Log
+
+Use workstream-prefixed IDs (`POD-D01`, `POD-D02`, ...). Quote the owner's own words verbatim, in quotation marks, and set `Approval Type` to `quote` or `card-option`.
+
+| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) | Source |
+|---|---|---|---|---|
+""",
+    "workstreams/example-podcast/EVIDENCE.csv":
+        "ledger_id,workstream,evidence_ref,kind,verified_digest,verified_utc,verification_result,review_note\n",
+    "workstreams/example-podcast/EXTERNAL_HASHES.tsv": "path_or_drive_ref\tsha256\tbytes\tnotes\n",
+    "workstreams/example-podcast/QUESTION_ROUTING.csv": "QID,Version,Question,Status,OwnerAnswer,ReceiptRef,Updated\n",
+    "workstreams/example-podcast/REGRESSIONS.md": """\
+# Example Podcast — Tier 2 Regression Ledger
+
+Append one row whenever a mistake, correction, or draft-vs-final edit teaches a permanent rule for `example-podcast`.
+
+| ID | Date | Rule (Never Repeat) | Verification Check |
+|---|---|---|---|
+| POD-REG-001 | 2026-12-10 | Never silently promote an unapproved candidate episode script as controlling | Verify controlling script version ID in STATE.md before edits |
+""",
+    "workstreams/example-podcast/STATE.md": """\
+# Example Podcast — Current State (<=2 KB)
+
+- **Workstream:** `example-podcast`
+- **Status:** Template initialized (awaiting owner handoff packet)
+- **Controlling Baseline:** `UNVERIFIED` (separate approved baselines from unpromoted candidates)
+- **Open Questions:** `0`
+
+## Next Authorized Step
+1. Ingest workstream handoff packet and seed `DECISION_LOG.md`, `REGRESSIONS.md`, and `QUESTION_ROUTING.csv`.
+
+## DONE
+""",
+    "workstreams/example-podcast/WORK_LEDGER.csv": """\
+id,phase,item,status,owner,evidence,verified_utc
+POD-01,0,Seed example-podcast workstream from owner handoff packet,Open,Owner,,
+""",
+    "workstreams/example-store/DECISION_LOG.md": """\
+# Example Store — Decision Log
+
+Use workstream-prefixed IDs (`ST-D01`, `ST-D02`, ...). Quote the owner's own words verbatim, in quotation marks, and set `Approval Type` to `quote` or `card-option`.
+
+| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) | Source |
+|---|---|---|---|---|
+""",
+    "workstreams/example-store/EVIDENCE.csv":
+        "ledger_id,workstream,evidence_ref,kind,verified_digest,verified_utc,verification_result,review_note\n",
+    "workstreams/example-store/EXTERNAL_HASHES.tsv": "path_or_drive_ref\tsha256\tbytes\tnotes\n",
+    "workstreams/example-store/QUESTION_ROUTING.csv": "QID,Version,Question,Status,OwnerAnswer,ReceiptRef,Updated\n",
+    "workstreams/example-store/REGRESSIONS.md": """\
+# Example Store — Tier 2 Regression Ledger
+
+Append one row whenever a mistake, correction, or draft-vs-final edit teaches a permanent rule for `example-store`.
+
+| ID | Date | Rule (Never Repeat) | Verification Check |
+|---|---|---|---|
+| ST-REG-001 | 2026-12-10 | Never claim an included service is 'free' in marketing copy | Search draft copy for 'free' before publishing |
+""",
+    "workstreams/example-store/STATE.md": """\
+# Example Store — Current State (<=2 KB)
+
+- **Workstream:** `example-store`
+- **Status:** Template initialized (awaiting owner handoff packet)
+- **Controlling Baseline:** `UNVERIFIED` (separate approved baselines from unpromoted candidates)
+- **Open Questions:** `0`
+
+## Next Authorized Step
+1. Ingest workstream handoff packet and seed `DECISION_LOG.md`, `REGRESSIONS.md`, and `QUESTION_ROUTING.csv`.
+
+## DONE
+""",
+    "workstreams/example-store/WORK_LEDGER.csv": """\
+id,phase,item,status,owner,evidence,verified_utc
+ST-01,0,Seed example-store workstream from owner handoff packet,Open,Owner,,
+""",
+}
 
 
 if __name__ == "__main__":
