@@ -1285,6 +1285,15 @@ _ASKS_RE = LazyRe(  # "[please] make sure", "can you make sure", "I need to make
     r"(?:(?:^|[.,;:!?(\u2013\u2014]|\s-+\s|\b(?:and|but|so|then)\b)\W*" + _POLITE + r"(?:let\s+(?:me|us)\s+" + _POLITE
     + r")?|(?:\b(?:you|will|should|shall|must|can|let['\u2019]s|(?:need|needs|want|wants|have|has|going|plan|plans|try|"
     r"remember|is|are)\s+to)|['\u2019]ll)\s+" + _POLITE + ")$", re.I)
+_REPORTS_RE = LazyRe(  # "[We always] make sure", "[so our scripts] make sure", "[I managed to] make sure"
+    r"(?:^|[.,;:!?(\u2013\u2014]|\s-+\s|\b(?:and|but|so|because|since)\b)\W*(?:(?:i|we|they)(?:['\u2019]ve|\s+have)?|"
+    r"(?:(?!(?:to|if|when|once|before|after|until|unless|on|in|at|for|with|by|as|from|of|between|let|please|will|can|"
+    r"could|would|may|might|must|shall|should|do|does|did|how|why|where|what|who|that|which|whether|always|sometimes|"
+    r"now|then|next|also|not|never)\b)[\w'\u2019-]+\s+){0,4}(?!(?:always|sometimes|besides|perhaps|afterwards|yes|us|"
+    r"this|thus|helps|lets|does|is|was|has|as|its|his)\b)[\w-]{2,}s)\s+(?:(?:still|also|just|even|always|all|both|do|"
+    r"did|\w+ly)\s+)*(?:(?:managed|(?:was|were|been)\s+able)\s+to\s+)?$", re.I)
+_PRACTICE_RE = LazyRe(  # "We make sure that CI is green before we merge" is about every merge
+    r"[^.;!?\n]{0,200}?\b(?:before|whenever|when|until|every|each)\b", re.I)
 _GOES_ON_RE = LazyRe(r"(?:\s+and|,?\s+and\s+that|,\s+that)\s+", re.I)
 _SO_FAR_RE = LazyRe(r"\s*(?:$|[.,;:!?)]|and\b)", re.I)
 _VERBAL = frozenset("pass passes passed fail fails failed succeed succeeds succeeded exists exist".split())
@@ -1296,7 +1305,7 @@ _DID_RE = LazyRe(r"\bdid(\s+not|n['\u2019]t)?\s+(?:(?:yet|actually|really|ever|e
 _ARTICLES_RE = LazyRe(r"\s*(?:(?:the|this|that|these|those|our|your|my|any|all|both|every)\s+)*", re.I)
 _ADJECTIVES_RE = LazyRe(
     r"(?!(?:to|into|in|on|with|by|for|at|from|of|as|before|after|about|and|or|but|so|because|until|if|when|that|"
-    r"than)\b)[\w'\u2019-]+\s+", re.I)
+    r"than)\b)[\w'\u2019-]+(?:\.\w+)*\s+", re.I)
 _PAST_RE = LazyRe(r"\b(?:yesterday|ago|earlier|previously|at\s+the\s+time|back\s+then|last\s+\w+|until)\b", re.I)
 _GO_PUBLIC_RE = LazyRe(
     r"\b(?:going|go|goes)\s+public\b|\b(?:make|making|flip|flipping|turn|turning|set|setting|switch|switching)\s+"
@@ -1391,11 +1400,6 @@ def _sentences(text: str):
         yield sentence
 
 
-_NOTE_RE = LazyRe(  # "PR 1 (docs) and PR 2 (the new site)"
-    r"((?:\b(?:PRs?|pull\s+requests?|issues?|and|or)|[,&#])\s*#?\d+)\s*(\((?:(?!repo)[a-z]+\s+){0,4}(?!repo)[a-z]+\))",
-    re.I)
-
-
 def _clean_reply(text: str) -> str:
     """The reply without code blocks, quoted lines and Markdown marks, with GitHub links spelled out."""
     text = re.sub(r"```.*?(?:```|\Z)", "\n", text, flags=re.S)
@@ -1421,7 +1425,7 @@ def _clean_reply(text: str) -> str:
                   r"(?:(?:ever|actually|first|us|me|anyone|a|any)\s+)*(?:"
                   r"merg(?:e|ing(?:\s+(?:it|them|that|either|both|any(?:\s+of\s+them)?))?)|"
                   r"(?:(?:its|the)\s+\w+\s+)?(?:being|having\s+been|getting)\s+(?:ever\s+)?merged)"
-                  r"(?=\s*(?:[.,;:!)]|$))(?![^.!?\n]{0,200}\?)", r"\1; it was not merged", text, flags=re.I | re.M)
+                  r"(?=\s*(?:[.,;:!)]|$))", _not_merged, text, flags=re.I | re.M)
     text = re.sub(r"\b(?:zero|0)\s+(?!of\b)(?=(?:\w+\s+){0,2}(?:PRs|pull\s+requests|issues|checks|jobs|runs|workflows|"
                   r"repos)\b)", "no ",
                   text, flags=re.I)
@@ -1438,21 +1442,23 @@ def _clean_reply(text: str) -> str:
     text = re.sub(r"\b(site\s+(?:is|are)\s+(?:(?:now|already|back)\s+)?)up\b(?!\s+(?:to|"
                   r"for)\b)", r"\1live", text, flags=re.I)
     text = re.sub(r"[*`|\u2705\u2714\u2713\u274c]+|(?<!\w)_+|_+(?!\w)", " ", text)
-    return _DID_RE.sub(_did_words, _NOTE_RE.sub(_without_note, text))
+    text = re.sub(r"\bmake(?=\s+sure\b)", _made_sure, text, flags=re.I)
+    return _DID_RE.sub(_did_words, text)
 
 
-def _without_note(m) -> str:
-    """"PR 1 (docs) and PR 2 (live state)" without the notes. A note stays when it denies something, when it tells the
-    state, and when the sentence can be about it: "PR 1 (site) is live"."""
-    def states(words: str) -> set:
-        return {_STATE_WORDS[word.lower()][0] for word in STATE_RE.findall(words)}
+def _not_merged(m) -> str:
+    """"Closed without merging" as two statements. It stays as it is in a question about it: "Was PR 1 closed without
+    merging?", but not "I closed PR 1 without merging it, is that fine?"."""
+    lead = re.split(r"[.!?\n:;]", m.string[max(0, m.start() - 200):m.start()])[-1]
+    asked = _QUESTION_START_RE.search(lead) and re.compile(r"[^.!?\n]{0,200}\?").match(m.string, m.end())
+    return m.group(0) if asked else m.group(1) + "; it was not merged"
 
-    note, near, text = m.group(2), "", m.string
-    if MENTION_RE.search(note):
-        near = re.split(r"[.!?\n]", text[max(0, m.start() - 200):m.start()])[-1] + note + re.split(
-            r"[.!?\n]", text[m.end():m.end() + 200])[0]
-    stays = _NEG_RE.search(note) or states(note) & _KIND_STATES["pr"] or states(near) - _KIND_STATES["pr"]
-    return m.group(0) if stays else m.group(1)
+
+def _made_sure(m) -> str:
+    """"We make sure that CI is green" says that it is, like "we made sure". Every other "make sure" stays: it asks for
+    a state or plans it."""
+    line = m.string[max(0, m.start() - 200):m.start()].rsplit("\n", 1)[-1]
+    return "made" if _REPORTS_RE.search(line) and not _PRACTICE_RE.match(m.string, m.end()) else m.group(0)
 
 
 def _did_words(m) -> str:
@@ -1674,8 +1680,8 @@ _JOIN_RE = LazyRe(r"\s*,?\s*(?:and|or|&|plus|with|as\s+well\s+as)\s+(?:\w+\s+){0
 
 
 _HOW_MANY_RE = LazyRe(  # "both PRs", "all three open PRs", "two of the three PRs"
-    r"\b(both|\d+|\w+teen|twenty|dozen|" + "|".join(_NUMBER_WORDS) + r")\s+(?:of\s+(?:\w+\s+){1,3})?(?:\w+\s+){0,2}$",
-    re.I)
+    r"\b(both|\d+|\w+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty(?:-\w+)?|dozen|hundred|" + "|".join(_NUMBER_WORDS)
+    + r")\s+(?:of\s+(?:\w+\s+){1,3})?(?:\w+\s+){0,2}$", re.I)
 
 
 def _too_short(lead: str, every: bool, which: list, clause: str) -> bool:
@@ -1684,7 +1690,7 @@ def _too_short(lead: str, every: bool, which: list, clause: str) -> bool:
     if _ONE_OF_RE.search(lead):
         return False
     said = _HOW_MANY_RE.search(lead)
-    got = [str(sum(len(y["ids"]) for y in names)) for names in (which, _run_of(which, clause))]
+    got = [str(len({(y["repo"], n) for y in names for n in y["ids"]})) for names in (which, _run_of(which, clause))]
     return {**_NUMBER_WORDS, "both": "2"}.get(said.group(1).lower(), said.group(1)) not in got if said else (
         every and got[0] == "1")
 
@@ -1811,9 +1817,11 @@ _BARE_NAME_RE = LazyRe(rf"\W*(?:(?:the|our|your|status\s*:|status\s+of|state\s+o
 _REPO_STATE_RE = LazyRe(r"\b(?:public|private|archived|renamed)\b(?=" + _PREDICATE_END_RE.args[0] + ")", re.I)
 
 
-def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
+def _clause_claims(clause: str, ctx: list, joined: list | None, noted: bool = False) -> list:
     """The claims one clause makes: (mentions, state, wanted value, clause)."""
     mentions = _mentions_in(clause)
+    if noted:  # "both PRs are merged: PR 1 and PR 2 (#3)": the names count and not the plural
+        mentions = [x for x in mentions if "short" not in x]
     claims = []
     whole = clause
     name = _BARE_NAME_RE.match(clause)
@@ -1879,7 +1887,7 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
         if copula or near or (before and word in _VERBAL):
             subj, neg_from = before, before[-1]["end"] if before else 0
             if not before and next_word_is_subject:
-                subj = _run_of(after, clause)
+                subj = after[:1] if noted else _run_of(after, clause)  # the list is read without the notes
         elif next_word_is_subject:
             some = _INDEFINITE_RE.search(pre)
             if some and not _EXISTS_RE.search(pre[:some.start()]) and some.group(1).lower() != "no":
@@ -1910,7 +1918,7 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
             if not before:
                 fit = last
             if not fit and (not before or _PRONOUN_RE.search(pre)):
-                fit = _named_before(named, _THEY_RE.search(pre) or _THEY_RE.match(post))
+                fit = _named_before(named, not noted and (_THEY_RE.search(pre) or _THEY_RE.match(post)))
         if not fit:
             if state == "merged" and not (subj and not to_main and all(x["kind"] == "ci" for x in subj)):
                 if not (before or after or to_main or _WORK_RE.search(pre) or _PRONOUN_RE.search(pre)
@@ -2157,8 +2165,14 @@ def split_clauses(sentence: str) -> list:
 
 def live_claims(text: str, quoted: bool = False) -> list:
     """Every live-state claim in a reply that its own clause does not mark "not checked yet"."""
+    return _claims_of(_sentences(text if quoted else _clean_reply(text)), quoted)
+
+
+def _claims_of(sentences, quoted: bool = False, noted: bool = False) -> list:
+    """The claims of clean sentences. With `noted` there are notes behind the numbers ("PR 1 (closes #7)"), and "both"
+    stands only for the last number named, as nothing tells which numbers belong to a note."""
     claims, ctx, said = [], [], None  # said: the resources the last clause named, for "PR 1? Merged."
-    for sentence in _sentences(text if quoted else _clean_reply(text)):
+    for sentence in sentences:
         if not quoted:
             sentence = _drop_quoted_claims(sentence)
         asks = sentence.rstrip().endswith("?")
@@ -2172,7 +2186,7 @@ def live_claims(text: str, quoted: bool = False) -> list:
             if (asks and _QUESTION_START_RE.search(re.split(r"[:;]", clause)[-1])
                     and not _TOLD_IN_QUESTION_RE.search(clause)):
                 continue
-            got = _clause_claims(clause, ctx, joined)
+            got = _clause_claims(clause, ctx, joined, noted)
             found.append(got)
             named = [{**m, "clause": (len(claims), len(found), clause)} for m in _mentions_in(clause)]
             said = joined = got[-1][0] if got else (named or joined)
@@ -2203,6 +2217,56 @@ def origin_repo(cwd: str) -> str | None:
     m = re.search(r'^\[remote "origin"\][^\[]*?^\s*url\s*=\s*\S*github\.com[:/]+([\w.-]+)/([\w.-]+?)(?:\.git)?/?\s*$',
                   conf, re.M)
     return f"{m.group(1)}/{m.group(2)}".lower() if m else None
+
+
+_NUMBER_RE = LazyRe(  # "PR 1", "#1" and the "2" of "PRs 1 and 2", each with the note behind it: "(docs)"
+    r"((?:\b(?:PRs?|pull\s+requests?|issues?)\s*#?|#|(?<=[\d)])\s*(?:,\s*(?:and\b|or\b|&)?|&|\band\b|\bor\b)\s*#?))"
+    r"(\d+)\b(?:\s*\((?!(?:out\s+)?of\b)([^()\n]{1,80})\))?", re.I)
+_BETWEEN_RE = LazyRe(r"(?:\s|[,&+/]|\b(?:and|or|the|both|also|then|plus|as\s+well\s+as)\b)*", re.I)
+_STAND_IN = 900_000_000_000  # no pull request has such a number
+
+
+def _without_notes(sentence: str, known: set, own: dict) -> str:
+    """The sentence without the notes behind its numbers. A number whose note names a repository ("PR 1 (backend)") gets
+    a stand-in, which `own` holds for (repository, number). So the number keeps its repository in the sentences that
+    follow, and one number in two repositories stays two. The repository is None when the note tells a state or holds a
+    repository's name in another way ("the backend one"): then only the text with its notes says what is meant. Behind
+    the last number of a list a note counts for the whole list."""
+    found, out, shared = list(_NUMBER_RE.finditer(sentence)), [], ""
+    if not found or any(_PAST_RE.search(m.group(3) or "") for m in found) and re.search(
+            r"\b(?:was|were|had\s+been)\b", sentence, re.I):
+        return sentence  # "PR 1 (last week) was open" needs its note
+    for i, m in reversed(list(enumerate(found))):
+        (lead, number, note), rest = m.groups(), sentence[m.end():found[i + 1].start() if i + 1 < len(found) else None]
+        joined = i + 1 < len(found) and _BETWEEN_RE.fullmatch(rest)
+        if note:
+            named = set()  # what each part of the note that holds a known name says: "(backend, 12 files)"
+            for part in re.split(r"[,;]", note):
+                if known.intersection(re.findall(r"[\w./-]*\w", part.lower())):
+                    alone = "PR {}, {}, is merged".format(number, part.strip(" '\"\u2018\u2019\u201c\u201d"))
+                    named.add((_repo_hint(alone, _mentions_in(alone), known) or "").lower())
+            repo = "" if not named else named.pop() if len(named) == 1 and named <= known else None
+            if any(_STATE_WORDS[w.lower()][0] in _KIND_STATES["pr"] for w in STATE_RE.findall(note)):
+                repo = None
+            shared = "" if joined else repo
+        else:
+            repo = shared = shared if joined else ""
+        if repo != "":
+            number = own.setdefault((repo, number), str(_STAND_IN + len(own)))
+        out.append(lead + number + rest)
+    return sentence[:found[0].start()] + "".join(reversed(out))
+
+
+def _by_repository(sub: dict, mentions: list, stands: dict) -> list:
+    """A claim about stand-ins as one claim for each repository: (repository, resource, mentions). The repository is
+    empty for the other numbers. Those that only the text with its notes can tell are left out."""
+    def part(x: dict, name) -> dict:
+        return {**x, "ids": [stands.get(n, ("", n))[1] for n in x["ids"] if stands.get(n, ("",))[0] == name]}
+
+    ids = [n for x in ([sub] if sub["ids"] else mentions) for n in x["ids"]]
+    names = dict.fromkeys(stands.get(n, ("",))[0] for n in ids) or [""]
+    return [(name, part(sub, name), [y for x in mentions for y in [part(x, name)] if y["ids"] or not x["ids"]])
+            for name in names if name is not None]
 
 
 def _norm_id(kind: str, rid: str) -> str:
@@ -2266,26 +2330,34 @@ def check_live_claims(text: str, st: dict, cwd: str) -> list:
                 facts.append({**ent, "fields": fresh})
         except (KeyError, TypeError, IndexError, AttributeError):
             continue  # not written by this version: not a read
-    claims = live_claims(text)
-    default = (origin_repo(cwd) or "") if claims else ""
+    said = list(_sentences(_clean_reply(text)))
+    noted = any(m.group(3) for sentence in said for m in _NUMBER_RE.finditer(sentence))
+    claims = _claims_of(said, noted=noted)
+    default = (origin_repo(cwd) or "") if claims or noted else ""
     known = {n for full in [default, *(f["repo"] for f in facts)] for n in (full, full.rsplit("/", 1)[-1]) if n}
+    readings, own = [(claims, {})], {}
+    if noted:  # A reply with notes is read again without them, and both must hold. So a note never takes a block away.
+        again = _claims_of([_without_notes(sentence, known, own) for sentence in said])
+        readings.append((again, {stand: which for which, stand in own.items()}))
     bad, hints = [], {}
-    for subjects, state, want, clause, mentions in claims:
-        if id(mentions) not in hints:
-            hints[id(mentions)] = _repo_hint(clause, mentions, known)
-        hint = hints[id(mentions)]
-        for sub in subjects:
-            tool = sub.get("tool")
-            if tool and not {tool, tool.partition(".")[0], tool.replace(" ", "-")} & known:
-                continue
-            repo = (sub.get("repo") or hint or default).lower()
-            if default and repo == default.rsplit("/", 1)[-1]:
-                repo = default  # the folder's own repository, not a fork with the same name
-            why = _claim_problem(sub, state, want, clause, mentions, repo, facts)
-            if why:
-                item = (re.sub(r"\s+", " ", clause).strip(" ,;:.")[:120], why)
-                if item not in bad:
-                    bad.append(item)
+    for claims, stands in readings:
+        before = {why for _, why in bad}
+        for subjects, state, want, clause, mentions in claims:
+            if id(mentions) not in hints:
+                hints[id(mentions)] = _repo_hint(clause, mentions, known)
+            shown = re.sub(r"\d{12,}", lambda m: stands.get(m.group(0), ("", m.group(0)))[1], clause)
+            shown = re.sub(r"\s+", " ", shown).strip(" ,;:.")[:120]
+            for sub in subjects:
+                tool = sub.get("tool")
+                if tool and not {tool, tool.partition(".")[0], tool.replace(" ", "-")} & known:
+                    continue
+                for name, one, near in _by_repository(sub, mentions, stands):
+                    repo = (name or sub.get("repo") or hints[id(mentions)] or default).lower()
+                    if default and repo == default.rsplit("/", 1)[-1]:
+                        repo = default  # the folder's own repository, not a fork with the same name
+                    why = _claim_problem(one, state, want, clause, near, repo, facts)
+                    if why and why not in before and (shown, why) not in bad:
+                        bad.append((shown, why))
     return bad
 
 
