@@ -172,7 +172,9 @@ The full design and why each rule exists: [docs/EVOLUTION.md](docs/EVOLUTION.md)
 
 ### Which version is for you?
 
-There are four ways to use the system. They share the same records and rules; they differ in how much is enforced and in how far each one has been tested. Each section below says only what has been tested.
+There are four ways to use the system. They share the same records and rules; they differ in how much is enforced and in how far each one has been tested. Each section below says only what has been tested. None of the four is release-ready yet: each still has open items.
+
+Not tested on any version: Windows, phones, and uploading the chat skills to the Claude app.
 
 | Version | Where it runs | What enforces the rules | Tested so far |
 |---|---|---|---|
@@ -206,7 +208,7 @@ PENDING: setup steps and test results for Claude Code Projects, from the 1.0.4 r
 > [!TIP]
 > Set `RK_GUARD_MODE=observe` to log hook checks without blocking while you try it out.
 
-The marketplace commands above have not been run against this repository. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+The two marketplace commands above were run on Claude Code 2.1.358 on Linux on 2026-12-27 and installed the plugin. They install the current `main` branch, not the 1.0.3 release files. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ### Use it in Claude chats (no coding)
 
