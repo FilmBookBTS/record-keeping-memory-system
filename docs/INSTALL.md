@@ -8,7 +8,7 @@ skills) and `public-release.zip` (all of it, with the docs). Check a download wi
 Choose the setup that matches where you work:
 1. [Claude Code Projects Beta (Recommended for Multi-Workstream Coordination)](#1-claude-code-projects-beta-multi-workstream)
 2. [Claude Code CLI (Local Repositories)](#2-claude-code-cli-local-repositories)
-3. [Claude Chats and Cowork (No Coding)](#3-claude-chats-and-cowork-chat-edition)
+3. [Claude Chats (No Coding)](#3-claude-chats-chat-edition)
 4. [Migrating Existing Long ChatGPT Chats](#4-migrating-existing-chatgpt-chats)
 
 ---
@@ -101,10 +101,10 @@ starts with an `EXPERIMENTAL` coverage note. Treat every gate as unverified ther
 
 ---
 
-## 3. Claude Chats and Cowork (`chat-edition/`)
+## 3. Claude Chats (`chat-edition/`)
 
 No repository is needed. The [`chat-edition/`](../chat-edition/) skills keep one file, `RECORDS.md`, in your
-Project's files or in the folder you connect to Cowork. Setup takes about five minutes:
+Project's files or in a folder you connect in Claude Desktop. Setup takes about five minutes:
 [`chat-edition/README.md`](../chat-edition/README.md).
 
 ---

@@ -308,7 +308,7 @@ footer a{color:#fff}
    <div class="copybox"><pre class="nw">python3 -I records/tools/rk_validate.py init
 bash records/tools/refresh_sums.sh
 bash records/tools/check_records.sh</pre><button type="button" data-copy>Copy</button></div></div>
-  <div class="card"><span class="tag sim">Prompt-only</span><h3>Claude chats and Cowork</h3><p>The chat edition is the three skills' instructions alone. Your records are one file, <code>RECORDS.md</code>. Nothing is blocked, so the model has to follow the instructions.</p>
+  <div class="card"><span class="tag sim">Prompt-only</span><h3>Claude chats</h3><p>The chat edition is the three skills' instructions alone. Your records are one file, <code>RECORDS.md</code>. Nothing is blocked, so the model has to follow the instructions.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/chat-edition/README.md">Read the chat edition notes</a></div>
   <div class="card"><span class="tag">Experimental</span><h3>Codex CLI</h3><p>The hooks are not verified on Codex: no end-to-end test exists yet. Set <code>RK_HOST=codex-cli</code> and every session says so.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/docs/COMPATIBILITY.md">Compatibility matrix</a></div>

@@ -27,10 +27,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 
 - **The chat edition works without a records repository** (`REG-080`): with no `records/` folder, the
   `record-keeping` skill told a chat user to fill in `records/workstreams/<slug>/STATE.md` and to ask a "Standing
-  Records Thread", and in a Cowork folder it built a five-file workstream structure. The skill now starts by finding
+  Records Thread", and in a connected folder it built a five-file workstream structure. The skill now starts by finding
   the records. With no repository it keeps one `RECORDS.md`, says plainly when a change is not saved yet, and gives the
-  rows to save. Its description now names the moments to use it in chats and Cowork. `chat-edition/README.md` has the
-  setup steps for claude.ai Projects and Cowork.
+  rows to save. Its description now names the moments to use it in chats. `chat-edition/README.md` has the
+  setup steps for Projects and connected folders.
 
 ## 1.0.3 — 2026-12-12
 

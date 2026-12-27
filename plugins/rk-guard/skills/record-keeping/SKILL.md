@@ -1,6 +1,6 @@
 ---
 name: record-keeping
-description: Use when stating status ("where are we", "what's open", "is X done"), before asking the owner a question, when the owner picks an option, gives a go-ahead, or changes or corrects a decision, when they ask what was already decided, when starting, wrapping up or resuming a chat, after a compaction, when setting up record keeping or a decision log, when editing records/ or RECORDS.md, or when one owner message answers several workstreams (Rapid Fire). Covers Claude Code, Cowork and Claude chats. Do not load for one-off factual questions in a project that keeps no records.
+description: Use when stating status ("where are we", "what's open", "is X done"), before asking the owner a question, when the owner picks an option, gives a go-ahead, or changes or corrects a decision, when they ask what was already decided, when starting, wrapping up or resuming a chat, after a compaction, when setting up record keeping or a decision log, when editing records/ or RECORDS.md, or when one owner message answers several workstreams (Rapid Fire). Covers Claude Code and Claude chats. Do not load for one-off factual questions in a project that keeps no records.
 background: false
 ---
 
@@ -41,7 +41,7 @@ Use the first line that matches. Do not create a second set of records beside an
 - **Diff-to-Regression & skill upgrades:** When the owner corrects something (including editing a draft before publishing/sending), first classify the correction: **one-time** (this draft only; note it in `records/ops/VARIANCE_LOG.md` if it matters, add no rule), **candidate** (might recur; ask the owner once whether it is a standing rule), or **standing** (the owner says it always applies). Only for a standing rule run `records/tools/diff_to_regression.py` to add the row to that workstream's `REGRESSIONS.md`, then add a deterministic test/script or update the relevant skill. Never turn a one-time edit into an enforced rule.
 - **HALT triggers:** Unexpected cross-thread payload, unverifiable owner record, missing approved source baseline, unapproved live publish/production action, direct push/merge to `main`, or privacy/secret violation. Stop affected work, log a row in `records/ops/VARIANCE_LOG.md`, and flag the owner.
 
-## 4. One-File Records (Claude Chats and Cowork)
+## 4. One-File Records (Claude Chats)
 One `RECORDS.md` holds everything. There are no scripts, branches, threads or workstream folders here, so do not mention them to the owner.
 
 1. **Status:** read `RECORDS.md` in this chat, then open with `SOURCE: RECORDS.md, last updated <date>`. Give each item as its row has it, with its "Checked" date. For a live page, link or system you did not open in this chat, say "not checked yet" and give the recorded date.

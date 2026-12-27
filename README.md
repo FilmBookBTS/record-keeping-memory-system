@@ -47,7 +47,7 @@
 - [Does it work?](#does-it-work)
 - [How it works](#how-it-works)
 - [Get started](#get-started)
-  - [Use it in Claude chats and Cowork (no coding)](#use-it-in-claude-chats-and-cowork-no-coding)
+  - [Use it in Claude chats (no coding)](#use-it-in-claude-chats-no-coding)
   - [Use it in Claude Code](#use-it-in-claude-code)
 - [Requirements](#requirements)
 - [Limitations](#limitations)
@@ -74,7 +74,7 @@ This system replaces prompt reminders and lossy summaries with **three determini
 | **Workstream** | One project or brand under `records/workstreams/<slug>/`. A worker thread bound to one workstream is hook-locked out of the other workstreams' files. |
 | **Rapid Fire** | Answering several workstreams' open questions in one turn. The Coordinator echoes a clean split and waits for a one-word `"go"` before it dispatches anything. |
 | **`rk-guard`** | The Claude Code plugin: `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart` and local `Stop` hooks plus three skills (`record-keeping`, `verify-facts`, `roast`). |
-| **Two editions** | The Claude Code plugin with the starter repository, and a **chat edition** for Claude chats and Cowork, which is the skills' instructions alone (no hooks). |
+| **Two editions** | The Claude Code plugin with the starter repository, and a **chat edition** for Claude chats, which is the skills' instructions alone (no hooks). |
 
 ## See it work
 
@@ -167,9 +167,9 @@ The full design and why each rule exists: [docs/EVOLUTION.md](docs/EVOLUTION.md)
 
 ## Get started
 
-### Use it in Claude chats and Cowork (no coding)
+### Use it in Claude chats (no coding)
 
-This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in the folder you connect to Cowork.
+This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in a folder on your computer that you connect in Claude Desktop.
 
 1. Download `chat-edition-1.0.3.zip` (or open [`chat-edition/`](chat-edition/)) and pick the skills you want: `record-keeping`, `verify-facts`, `roast`.
 2. Make a ZIP file of each skill's folder.
@@ -234,7 +234,7 @@ The full enforcement matrices: [docs/LIMITATIONS.md](docs/LIMITATIONS.md). Host 
 ```
 .claude-plugin/marketplace.json   marketplace entry for Claude Code
 plugins/rk-guard/                 the Claude Code plugin: hooks, validator, 3 skills, REGRESSIONS.md, 43 tests
-chat-edition/                     standalone SKILL.md files for Claude chats and Cowork
+chat-edition/                     standalone SKILL.md files for Claude chats
 starter-template/                 private-records repository starter: CI, tools, 80 tests
 tests/test_repository.py          checks across components (11 in release 1.0.3)
 docs/
