@@ -1,24 +1,56 @@
-# Chat Edition 1.0.3 (`claude.ai` Regular Chat)
+# Chat Edition 1.0.3 (Claude chats and Cowork)
 
-Plugin hooks (`PreToolUse`, `PreCompact`, `SessionStart`) run in **Claude Code CLI** and **Claude Code Projects Beta** cloud threads—they do **not** run in regular `claude.ai` chat.
+Three skills for Claude conversations that have no code repository: regular chats and Projects on claude.ai, and
+Cowork.
 
-This folder provides the **three standalone skills** (`SKILL.md` files) so regular `claude.ai` users can still use the exact same workflows:
+| Skill | When Claude uses it |
+|---|---|
+| [`record-keeping`](record-keeping/SKILL.md) | You ask where things stand, make or change a decision, start or wrap up a chat, or ask for record keeping. |
+| [`verify-facts`](verify-facts/SKILL.md) | Before public copy, pricing, legal wording or claims about what a tool can do. |
+| [`roast`](roast/SKILL.md) | You ask for a hard look at a plan before a big decision or launch. |
 
-| Skill | File | When to Use |
+## How your records work here
+
+Everything is in one file, `RECORDS.md`: the status of each piece of work, your decisions in your exact words, and
+the questions still open. Where you keep that file decides who saves it.
+
+| Where you work | Where `RECORDS.md` lives | Who saves changes |
 |---|---|---|
-| **`record-keeping`** | [`record-keeping/SKILL.md`](record-keeping/SKILL.md) | Status checks, Rapid Fire Q&A, decision logging with verbatim owner quotes, post-compaction recovery, and Diff-to-Regression capture. |
-| **`verify-facts`** | [`verify-facts/SKILL.md`](verify-facts/SKILL.md) | Before outward-facing copy, pricing math, legal/FTC claims, or platform-capability claims (`VERIFIED` / `INFERRED` / `UNKNOWN`). |
-| **`roast`** | [`roast/SKILL.md`](roast/SKILL.md) | One-pass, 4-part adversarial review before major decisions or launches: strongest case for, top 3 failure modes, verified versus unverified assumptions, and the one unanswered hole with the cheapest test to close it. |
+| Cowork, with a folder connected | In that folder | Claude writes the file and tells you it is saved |
+| A Project on claude.ai | In the Project's files | You. Claude gives you the changed rows, marked "Not saved yet", and the whole file when you wrap up |
+| A chat outside a Project | Nowhere lasting | You. Keep the file yourself and attach it to the next chat |
 
-## How to Use in `claude.ai`
-1. Upload the individual `SKILL.md` file(s) you want in `claude.ai` Skills / Customizations, or paste the relevant skill into a Classic Project's instructions.
-2. **Important honesty note:** In regular `claude.ai` chat, these skills rely on prompt compliance—there is no deterministic hook blocking unchecked status claims, cross-workstream file reads, or unverified `reconciled` replies. For deterministic enforcement, use [`plugins/rk-guard/`](../plugins/rk-guard/) + [`starter-template/`](../starter-template/) in Claude Code CLI or Claude Code Projects Beta.
+## Set it up (about five minutes)
 
-## When tools are missing
-Regular chat usually has no Git, no shell and no file-writing tool. The skills then work like this:
-- **No Git or shell:** there is no `check_records.sh` and no `SOURCE: records@<branch>:<sha>`. Say "not checked yet" for any status you cannot read from a file or message in this chat, and cite the file or message you did read.
-- **Live systems:** a repository's visibility, a pull request, a release or a deployment is "not checked yet" unless a tool in this chat read it just now. Name the record and its date you went by; a past chat message is history, not the current state.
-- **No file writes:** keep the decision log as text the owner copies into their records, and mark it "not saved yet" until they confirm.
-- **No worker threads:** Rapid Fire still splits answers per workstream, but you send nothing; the owner forwards each part.
+1. Download the `chat-edition` ZIP from the [latest release](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest)
+   and unzip it. Make a new ZIP file of each skill folder you want. `record-keeping` is the one that keeps your records.
+2. In claude.ai, open **Customize > Skills**, click **+**, then **Create skill**, then **Upload a skill**. If your
+   sidebar shows **Plugins** instead, use **Add > Upload plugin**. Code execution must be on in **Settings >
+   Capabilities** (it may be called **Create and edit files**).
+3. Open your Project, or connect a folder in Cowork, and say: `Set up record keeping for this project.`
+4. In a Project, save the text Claude gives you as `RECORDS.md` and add it to the Project's files. In Cowork,
+   Claude saves it for you.
+5. Add this line to the Project's instructions:
 
-The host compatibility matrix for every edition is in [docs/COMPATIBILITY.md](../docs/COMPATIBILITY.md).
+   ```text
+   Read RECORDS.md and use the record-keeping skill before you state status, ask me a question or act on a decision.
+   ```
+
+To check it, start a new chat in the same Project and ask `Where are we?`. The answer starts with
+`SOURCE: RECORDS.md, last updated` and a date.
+
+## What to expect
+
+- **Nothing here is enforced by code.** The skills are instructions, and Claude can miss one. If an answer about
+  status has no `SOURCE` line, ask Claude to read `RECORDS.md` first.
+- **"Not saved yet" means what it says.** Until you put the rows in the file, the next chat cannot see them.
+- **A record is history.** For a live page, link or account, Claude says "not checked yet" unless it opened it in
+  that chat.
+- **Keep passwords, keys and private customer details out of `RECORDS.md`.** Claude reads the whole file.
+
+For checks that block a reply or a commit, use [`plugins/rk-guard/`](../plugins/rk-guard/) with
+[`starter-template/`](../starter-template/) in Claude Code. If your project has a `records/` folder from that starter,
+the same skill uses its scripts instead of `RECORDS.md`.
+
+Tested so far: simulated chats and Cowork folders with invented data, run through headless Claude Code. A run in live
+claude.ai and Cowork is still to come. What each edition enforces on each host: [docs/COMPATIBILITY.md](../docs/COMPATIBILITY.md).

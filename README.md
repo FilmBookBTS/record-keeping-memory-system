@@ -47,7 +47,7 @@
 - [Does it work?](#does-it-work)
 - [How it works](#how-it-works)
 - [Get started](#get-started)
-  - [Use it in Claude chat (no coding)](#use-it-in-claude-chat-no-coding)
+  - [Use it in Claude chats and Cowork (no coding)](#use-it-in-claude-chats-and-cowork-no-coding)
   - [Use it in Claude Code](#use-it-in-claude-code)
 - [Requirements](#requirements)
 - [Limitations](#limitations)
@@ -74,7 +74,7 @@ This system replaces prompt reminders and lossy summaries with **three determini
 | **Workstream** | One project or brand under `records/workstreams/<slug>/`. A worker thread bound to one workstream is hook-locked out of the other workstreams' files. |
 | **Rapid Fire** | Answering several workstreams' open questions in one turn. The Coordinator echoes a clean split and waits for a one-word `"go"` before it dispatches anything. |
 | **`rk-guard`** | The Claude Code plugin: `PreToolUse`, `PostToolUse`, `PreCompact`, `SessionStart` and local `Stop` hooks plus three skills (`record-keeping`, `verify-facts`, `roast`). |
-| **Two editions** | The Claude Code plugin with the starter repository, and a **chat edition** for claude.ai, which is the skills' instructions alone (no hooks). |
+| **Two editions** | The Claude Code plugin with the starter repository, and a **chat edition** for Claude chats and Cowork, which is the skills' instructions alone (no hooks). |
 
 ## See it work
 
@@ -167,16 +167,17 @@ The full design and why each rule exists: [docs/EVOLUTION.md](docs/EVOLUTION.md)
 
 ## Get started
 
-### Use it in Claude chat (no coding)
+### Use it in Claude chats and Cowork (no coding)
 
-Hooks do not run in regular claude.ai chat, so this edition is the three skills' instructions alone.
+This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in the folder you connect to Cowork.
 
 1. Download `chat-edition-1.0.3.zip` (or open [`chat-edition/`](chat-edition/)) and pick the skills you want: `record-keeping`, `verify-facts`, `roast`.
 2. Make a ZIP file of each skill's folder.
-3. In claude.ai, add each ZIP file as a skill, or paste the `SKILL.md` text into a Project's instructions.
+3. In claude.ai, open **Customize > Skills** and upload each ZIP file. If your sidebar shows **Plugins** instead, use **Add > Upload plugin**.
+4. In your Project, say "set up record keeping for this project", and follow the two steps Claude gives you.
 
 > [!WARNING]
-> In chat these skills rely on the model following them. Nothing blocks an unchecked status claim there. For enforcement, use the Claude Code edition. Details: [chat-edition/README.md](chat-edition/README.md).
+> These skills rely on the model following them. Nothing blocks an unchecked status claim. For enforcement, use the Claude Code edition. Details: [chat-edition/README.md](chat-edition/README.md).
 
 ### Use it in Claude Code
 
@@ -218,7 +219,7 @@ Hooks and CI are strong guardrails, not a platform sandbox.
 - **A hook cannot see the server's context assembly.** The `"go"` protocol isolates what is dispatched and what is written, not everything a worker can read. It is coordinated routing with contamination controls, not end-to-end confidentiality between workstreams.
 - **Paraphrase can slip past.** `rk-guard` matches explicit "reconciled" or "closed" phrasing; a creative paraphrase can get through. Human review and `QUESTION_ROUTING.csv` remain the authority.
 - **Plugins load only into new threads.** An installed or updated plugin is not active in a thread that was already running.
-- **The chat edition is prompt-only.** Nothing is blocked in regular claude.ai chat.
+- **The chat edition is prompt-only.** It blocks nothing, and in a chat with no connected folder you save the records file yourself.
 - **A commit is not proof of delivery.** Writing an answer to `records/` proves it is stored, not that the owning conversation received and applied it.
 
 - **Codex CLI is experimental.** Nothing is verified there yet.
@@ -233,7 +234,7 @@ The full enforcement matrices: [docs/LIMITATIONS.md](docs/LIMITATIONS.md). Host 
 ```
 .claude-plugin/marketplace.json   marketplace entry for Claude Code
 plugins/rk-guard/                 the Claude Code plugin: hooks, validator, 3 skills, REGRESSIONS.md, 43 tests
-chat-edition/                     standalone SKILL.md files for regular claude.ai chat
+chat-edition/                     standalone SKILL.md files for Claude chats and Cowork
 starter-template/                 private-records repository starter: CI, tools, 80 tests
 tests/test_repository.py          checks across components (11 in release 1.0.3)
 docs/

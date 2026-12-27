@@ -767,6 +767,14 @@
      "pass"
     ],
     [
+     "test_reg080_skill_frontmatter_is_accepted_by_claude_ai",
+     "pass"
+    ],
+    [
+     "test_reg080_the_skill_works_without_a_records_repository",
+     "pass"
+    ],
+    [
      "test_shipped_validator_is_the_plugin_validator",
      "pass"
     ],

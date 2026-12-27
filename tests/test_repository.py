@@ -57,6 +57,28 @@ class TestCrossEditionParity(unittest.TestCase):
             self.assertIn("Live state beats records", text, path)
             self.assertIn("one-way actions", text, path)
 
+    def test_reg080_the_skill_works_without_a_records_repository(self):
+        text = (ROOT / "chat-edition/record-keeping/SKILL.md").read_text(encoding="utf-8")
+        route, chat = text.index("## 0. Find the records first"), text.index("## 4. One-File Records")
+        self.assertLess(route, text.index("## 1. Boot & Recovery"), "the routing table comes before any repository rule")
+        self.assertIn("RECORDS.md", text[route:text.index("## 1. Boot & Recovery")])
+        one_file = text[chat:]
+        for needed in ("SOURCE: RECORDS.md", "Not saved yet. Put this in RECORDS.md:", "Saved to RECORDS.md",
+                       "owner's exact words", "not checked yet", "## Status", "## Decisions", "## Open questions"):
+            self.assertIn(needed, one_file)
+        for absent in ("records/tools/", "Standing Records Thread", "workstreams/<slug>"):
+            self.assertNotIn(absent, one_file, "the one-file section must not send a chat user to a repository")
+
+    def test_reg080_skill_frontmatter_is_accepted_by_claude_ai(self):
+        for name in SKILLS:
+            text = (ROOT / "chat-edition" / name / "SKILL.md").read_text(encoding="utf-8")
+            front = text.split("---\n")[1]
+            desc = re.search(r"^description: (.+)$", front, re.M).group(1)
+            self.assertEqual(re.search(r"^name: (.+)$", front, re.M).group(1), name)
+            self.assertLessEqual(len(desc), 1024, name)
+            self.assertNotRegex(desc, r"[<>]", name)
+        self.assertNotIn("08_MINIMAL", (ROOT / "chat-edition/record-keeping/SKILL.md").read_text(encoding="utf-8"))
+
     def test_skills_identical_in_plugin_and_chat_edition(self):
         for name in SKILLS:
             a = (ROOT / "plugins/rk-guard/skills" / name / "SKILL.md").read_bytes()

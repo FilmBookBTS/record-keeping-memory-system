@@ -25,6 +25,13 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   suites, a suite left out or an extra failing suite. It now needs exactly the three suites, in order, with the test
   methods that exist, and names the problem when the record is missing or malformed.
 
+- **The chat edition works without a records repository** (`REG-080`): with no `records/` folder, the
+  `record-keeping` skill told a chat user to fill in `records/workstreams/<slug>/STATE.md` and to ask a "Standing
+  Records Thread", and in a Cowork folder it built a five-file workstream structure. The skill now starts by finding
+  the records. With no repository it keeps one `RECORDS.md`, says plainly when a change is not saved yet, and gives the
+  rows to save. Its description now names the moments to use it in chats and Cowork. `chat-edition/README.md` has the
+  setup steps for claude.ai Projects and Cowork.
+
 ## 1.0.3 — 2026-12-12
 
 `rk-guard` 1.0.3, records starter 1.0.3 and chat edition 1.0.3, released together. The final GO fixes, the sign-off
