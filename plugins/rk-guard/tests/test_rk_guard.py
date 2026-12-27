@@ -8,6 +8,7 @@ measured speed: measure with tests/bench_hooks.py (Codex RK-068).
 Self-contained: it needs only this plugin folder, so it passes from the standalone rk-guard ZIP (Codex RK-066).
 """
 from __future__ import annotations
+import hashlib
 import itertools
 import json
 import os
@@ -21,6 +22,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HOOK_SCRIPT = Path(__file__).resolve().parent.parent / "hooks" / "rk_guard.py"
@@ -4099,6 +4101,21 @@ class TestReg067OneWayDoors(unittest.TestCase):
                                       str(self.tmp / "topic"), {"RK_STATE_DIR": str(self.tmp / "state"), **self.env})
                 self.assertEqual(rc, want, err)
 
+    def test_reg067_what_zsh_reads_differently_counts_too(self):
+        """On macOS the calls run in zsh. There $X without quotes stays one word, and the first word of a list has the
+        number 1. A call must be allowed the way each of the two shells reads it."""
+        shutil.copytree(self.tmp / "main", self.tmp / "my main")
+        self.addCleanup(shutil.rmtree, self.tmp / "my main")
+        self.check(["push"], ["D='../my main'; git -C $D push", "D='../my main'; git -C $D push origin main",
+                              "a=(push status); git ${a[1]} origin main",
+                              "a=(push status); git $a[1] origin main", "a=(push origin main); git $a",
+                              "a=(status push); git ${a[1]} origin main", "A='push origin main'; git $A",
+                              "f() { git $1 origin main; }; a=(push x); f $a"])
+        self.check(["push", "unknown"], ["D='../my main'; cd $D && git push"])
+        self.check([], ["D='../my main'; git -C $D push origin topic", "D='../my main'; git -C \"$D\" status",
+                        "a=(status log); git ${a[1]} origin main", "A='log origin main'; git $A",
+                        "a=(push origin topic); git $a"])
+
     def test_reg067_a_command_without_git_starts_nothing_more(self):
         """git is asked only when a push needs an answer."""
         marker = self.tmp / "asked"
@@ -4114,6 +4131,600 @@ class TestReg067OneWayDoors(unittest.TestCase):
                 marker.unlink(missing_ok=True)
                 self.assertEqual(self.hook(command, **env)[0], 0)
                 self.assertEqual(marker.exists(), asks)
+
+
+# ------------------------------------------------------------------------------- the commit gate (hooks/rk_commit.py)
+
+SMALL_SCAN = '''"""A small stand-in for the starter's privacy scan, with the same rules for folders, names and links."""
+import os
+import sys
+root, bad = sys.argv[1] if len(sys.argv) > 1 else ".", []
+for folder, folders, names in os.walk(root):
+    folders[:] = [f for f in folders if f not in (".git", "node_modules")]
+    for name in names:
+        path = os.path.join(folder, name)
+        rel = os.path.relpath(path, root)
+        if os.path.islink(path) or name.endswith(".png"):
+            bad.append("UNAPPROVED_CONTENT: " + rel)
+        elif name not in ("rk_validate.py", "privacy_check.py") and not name.endswith(".pyc"):
+            with open(path, "rb") as f:
+                if b"SECRET" + b"-1" in f.read():
+                    bad.append("SECRET_DETECTED: " + rel + ":1 (value redacted)")
+for line in bad:
+    print("PRIVACY_ERROR: " + line, file=sys.stderr)
+sys.exit(1 if bad else 0)
+'''
+
+
+class TestReg058CommitGate(unittest.TestCase):
+    """REG-058: however a git commit is written, the records checks run on exactly the files that it will hold, or it is
+    blocked. Every test works in a copy of the folders `kit` (a repository with records), `plain` (one without) and
+    `out` (no repository)."""
+
+    DIRTY = ("echo staged > notes.md; git add notes.md; echo later > notes.md; echo new > docs/a.md; rm docs/b.md",
+             "echo x > 'odd n\u00e4me.md'; echo x > build.log; echo x > docs/new.md")
+    LEDGER = "id,phase,item,status,owner,evidence,verified_utc\nRK-01,0,Initialize records,Open,Owner,,\n"
+    BROKEN = "printf 'RK-02,0,Half done,Done partial,Owner,x,2026-12-10\\n' >> records/WORK_LEDGER.csv"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="rk_commit_")).resolve()
+        cls.reader = _load_git_reader()
+        cls.validator = str(HOOK_SCRIPT.parent.parent / "validator" / "rk_validate.py")
+        cls.sums = f"'{sys.executable}' -I '{cls.validator}' refresh-sums"
+        cls.env = {"HOME": str(cls.tmp / "home"), "GIT_CONFIG_NOSYSTEM": "1", "PATH": os.environ["PATH"],
+                   "CHECK_BRANCHES": "0"}
+        for who in ("AUTHOR", "COMMITTER"):
+            cls.env.update({f"GIT_{who}_NAME": "t", f"GIT_{who}_EMAIL": "t@example.invalid"})
+        cls.count = 0
+        kit = cls.tmp / "base" / "kit"
+        for folder in (cls.tmp / "home", cls.tmp / "scratch", kit / "docs" / "deep", kit / "records" / "tools",
+                       cls.tmp / "base" / "plain", cls.tmp / "base" / "out"):
+            folder.mkdir(parents=True)
+        for name, text in {
+                "notes.md": "notes\n", "docs/a.md": "a\n", "docs/b.md": "b\n", "docs/deep/c.md": "c\n",
+                ".gitignore": "*.log\n", "records/README.md": "# Records\n", "records/WORK_LEDGER.csv": cls.LEDGER,
+                "records/rk-config.json":
+                    '{"schema_version": 1, "min_validator_version": "1.0.3", "initialized_utc": null}\n',
+                "records/EVIDENCE.csv": "ledger_id,workstream,evidence_ref,kind,verified_digest,verified_utc,"
+                                        "verification_result,review_note\n",
+                "records/DECISION_LOG.md": "# Decisions\n\n| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) "
+                                           "| Source |\n|---|---|---|---|---|\n",
+                "records/tools/privacy_check.py": SMALL_SCAN}.items():
+            (kit / name).write_text(text, encoding="utf-8")
+        cls.sh(kit, cls.sums + " && git init -q --template= -b main . && git add -A && git commit -qm one && "
+                               "echo more >> notes.md && git commit -qam two && git config alias.ci commit")
+        cls.sh(cls.tmp / "base" / "plain", "git init -q --template= -b main . && echo x > x && git add x && "
+                                           "git commit -qm one")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def sh(cls, folder, text, fail=False):
+        p = subprocess.run(["bash", "-c", text], cwd=str(folder), env=cls.env, capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+        assert fail or p.returncode == 0, (text, p.stdout, p.stderr)
+        return p.stdout
+
+    def place(self, *setup):
+        """A new copy of the three folders, after the commands SETUP ran in `kit`."""
+        type(self).count += 1
+        place = self.tmp / f"case{self.count}"
+        shutil.copytree(self.tmp / "base", place, symlinks=True)
+        for text in setup:
+            self.sh(place / "kit", text)
+        return place
+
+    def commits(self, text, folder, **env):
+        return self.reader.Call(text, str(folder), {**self.env, **env}).commits()
+
+    def same(self, texts, *setup, folder="kit", repo="kit"):
+        """The gate expects the very trees that git commits when bash runs the text."""
+        for text in texts:
+            with self.subTest(text=text):
+                place = self.place(*setup)
+                before = self.sh(place / repo, "git rev-parse -q --verify HEAD", fail=True).strip()
+                want = self.commits(text, place / folder).trees()
+                self.sh(place / folder, text, fail=True)
+                got = self.sh(place / repo, f"git log --reverse --format=%T {before + '..' if before else ''}HEAD")
+                self.assertTrue(got, "git committed nothing: the example is wrong")
+                self.assertEqual(want, got.split())
+
+    def check(self, text, folder, validator="", budget=20.0, enabled=False, **env):
+        """What the gate says: "" when the commit may run, else its code and its message."""
+        got = self.commits(text, folder, **env).check(self.validator if validator == "" else validator, budget, 0.05,
+                                                      enabled)
+        return ": ".join(got) if got else ""
+
+    def blocked(self, texts, *setup, folder="kit", code="COMMIT_NOT_CHECKED", words="", place=None):
+        """The gate blocks each of TEXTS. A pair holds words for its own message."""
+        place = place or self.place(*setup)
+        for text in texts:
+            text, found = text if isinstance(text, tuple) else (text, words)
+            with self.subTest(text=text, folder=folder):
+                got = self.check(text, place / folder)
+                self.assertTrue(got.startswith(code + ": "), got or "not blocked")
+                self.assertIn(found, got)
+
+    def passes(self, texts, *setup, folder="kit", place=None):
+        place = place or self.place(*setup)
+        for text in texts:
+            with self.subTest(text=text, folder=folder):
+                self.assertEqual(self.check(text, place / folder), "")
+
+    # ---- what a commit holds
+
+    def test_reg058_the_gate_knows_what_each_kind_of_commit_holds(self):
+        self.same([
+            "git commit -qm x", "git commit -qam x", "git commit -q --all -m x", "git commit -q -m x -a",
+            "git commit -qm x --all", "git commit -a -q -F - <<< x", "git commit -aqmx", "git commit -qa --message=x",
+            "git commit -qm -a", "git commit -qm x docs/a.md", "git commit docs/a.md -qm x", "git commit -qm x -- docs",
+            "git commit -qm x docs/b.md", "git commit -q --only docs/a.md -m x", "git commit -qo docs notes.md -m x",
+            "git commit -qi docs/a.md -m x", "git commit -q --include docs -m x", "git commit -q --inc docs -m x",
+            "git commit -qm x 'docs/*.md'", "git commit -qm x docs/a*.md", "git commit -qm x ':!docs/a.md'",
+            "git commit -q --amend -m x", "git commit -q --amend --no-edit", "git commit -q --amend --no-edit -a",
+            "git commit -qo --amend -m x", "git commit -q --amend -m x docs/a.md", "git commit -q --am -m x",
+            "git commit -qam x --no-all", "git commit -qm x -S --no-gpg-sign", "git commit -qm x -uno -a",
+            "git commit -qm x --author 'a <b@example.invalid>' docs/a.md", "git ci -qam x",
+            "git --literal-pathspecs commit -qm x docs/a.md",
+            "git commit -qm x --pathspec-from-file=- <<< docs/a.md", "git commit -q --fixup=HEAD",
+            "git commit -qi --pathspec-from-file - -m x <<< $'docs/a.md\\ndocs/b.md'",
+            "git ci -qm x docs/a*", "git -c alias.k='commit -qm x' k docs/?.md docs/deep/*",
+        ], *self.DIRTY)
+        self.same(["git commit -qm x a.md", "git commit -qm x .", "git commit -qam x", "git commit -qi b.md -m x",
+                   "git commit -qm x :/notes.md", "git -C .. commit -qm x docs/a.md", "git commit -qm x ':!a.md'"],
+                  *self.DIRTY, folder="kit/docs")
+        self.same(["git commit -qm x --pathspec-from-file=../list",
+                   "git commit -qm x --pathspec-from-file=../list0 --pathspec-file-nul"], *self.DIRTY,
+                  "printf 'docs/a.md\\r\\nnotes.md' > ../list; printf 'notes.md\\0docs/a.md\\0' > ../list0")
+
+    def test_reg058_git_add_in_the_same_call_counts(self):
+        self.same([
+            "git add -A && git commit -qm x", "git add . && git commit -qm x", "git add -A; git commit -qm x",
+            "git add docs/a.md && git commit -qm x", "git add docs/a.md notes.md\ngit commit -qm x",
+            "git add -u && git commit -qm x", "git stage docs/a.md && git commit -qm x",
+            "git add -f build.log && git commit -qm x", "git add -- 'odd n\u00e4me.md' && git commit -qm x",
+            "git add docs/*.md && git commit -qm x", "git add 'docs/*.md' && git commit -qm x",
+            "git add *.md && git commit -qm x", "git add --chmod=+x docs/a.md && git commit -qm x",
+            "git add -N docs/new.md && git commit -qam x",
+            "git add -N docs/new.md && git commit -q --allow-empty -m x",
+            "for f in $(echo notes.md docs/a.md); do git add $f; done; git commit -qm x",
+            "git add docs/new.md && git commit -qm x docs/new.md",
+            "cd docs && git add . && git commit -qm x", "cd docs; git add -u; git commit -qm x",
+            "git -C docs add a.md && git -C docs commit -qm x", "(cd docs; git add a.md); git commit -qm x",
+            "git add notes.md && git commit -qm x && git add docs/a.md && git commit -qm y",
+            "git add docs/new.md; git commit -qam x", "for m in x y; do git commit -q --allow-empty -m $m; done",
+            "for f in docs/a.md notes.md; do git add $f; done; git commit -qm x", "git commit -qm x; git add -A",
+            "f() { git add docs/a.md; git commit -qm \"$1\"; }; f x", "bash -c 'git add docs/a.md && git commit -qm x'",
+            "git add docs/a.md || exit 1; git commit -qm x", "set -e; git add docs/a.md; git commit -qm x",
+            "git add docs/a.md 2>&1 | cat; git commit -qm x 2>&1 | tail -3",
+            "GIT_INDEX_FILE=.git/two git add -A; GIT_INDEX_FILE=.git/two git commit -qm x",
+            "GIT_INDEX_FILE=.git/two git add -A; git commit -qm x",
+        ], *self.DIRTY)
+
+    def test_reg058_links_modes_and_odd_names_are_kept(self):
+        for setup in ("rm docs/a.md; ln -s b.md docs/a.md", "rm -r docs; echo x > docs", "chmod +x docs/a.md",
+                      "rm notes.md; mkdir notes.md; echo x > notes.md/x; git add notes.md/x; rm docs/b.md",
+                      "git init -q docs/sub; git -C docs/sub commit -q --allow-empty -m x; git add docs"):
+            with self.subTest(setup=setup):
+                self.same(["git commit -qam x", "git add -A && git commit -qm x", "git commit -qm x docs",
+                           "git commit -qm x records docs"], setup, "echo y >> records/README.md")
+        self.same(["git commit -qam x", "git commit -qm x .", "git add . && git commit -qm x"],
+                  "for f in ' a' '-b' $'c\\nd' '\"e\"' 'f*' '[g]' $'h\\ti'; do echo x > \"$f\"; git add -- \"$f\"; "
+                  "echo y > \"$f\"; done")
+        self.same(["git commit -qam x", "git commit -qm x docs"],  # files that git leaves out of the folder
+                  "git update-index --skip-worktree docs/b.md; rm docs/b.md; echo new > docs/a.md")
+
+    def test_reg058_first_commits_worktrees_and_other_git_folders(self):
+        fresh = "rm -rf .git && git init -q --template= -b main . && git add docs && echo new > docs/a.md"
+        self.same(["git commit -qm x", "git commit -qam x", "git add -A && git commit -qm x",
+                   "git commit -qm x docs/a.md"], fresh)
+        tree = ("git worktree add -q ../tree -b tree && cd ../tree && echo new > docs/a.md && echo x > notes.md && "
+                "git add notes.md")
+        self.same(["git commit -qm x", "git commit -qam x", "git commit -qm x docs/a.md",
+                   "git add -A && git commit -qm x"], tree, folder="tree", repo="tree")
+        self.same(["git --git-dir=../kit/.git --work-tree=../kit commit -qam x",
+                   "GIT_DIR=../kit/.git GIT_WORK_TREE=../kit git commit -qam x",
+                   "export GIT_DIR=$PWD/../kit/.git GIT_WORK_TREE=$PWD/../kit; git add -A; git commit -qm x"],
+                  *self.DIRTY, folder="out")
+        self.same(["git commit -qam x", "git commit -qm x docs/a.md", "git add -A; git commit -qm x"], *self.DIRTY,
+                  "git config core.autocrlf input; git config core.splitIndex true; printf 'b\\r\\n' > docs/a.md; "
+                  "git update-index --split-index")
+
+    def test_reg058_everyday_commands_before_a_commit_pass(self):
+        away = str(self.tmp / "away")
+        self.same([
+            "git status && git diff --stat && git add -A && git diff --cached --stat && git commit -qm x && git push",
+            "git add docs/a.md && git commit -q -m \"$(cat <<'EOF'\nOne line\n\nIt's (more) `text`; git push\nEOF\n)\"",
+            "git add docs/a.md && git commit -q -F - <<'EOF'\nOne line\nEOF",
+            "date > /dev/null; git commit -qam \"x$X\"",
+            "git checkout -q -b topic && git add -A && git commit -qm x", "git switch -qc topic; git commit -qam x",
+            "git config user.name 'A B' && git config --get user.name; git commit -qam x",
+            "export GIT_AUTHOR_NAME=me GIT_COMMITTER_NAME=\"$(whoami)\"; git commit -qam x",
+            "GIT_AUTHOR_DATE=\"$(date -R)\" git commit -qam x", "git -c user.name=\"$(whoami)\" commit -qam x",
+            f"echo x > {away} && git commit -qa -F {away}; rm {away}", f"git commit -qam x 2>&1 | tee {away}",
+            f"touch {away}; rm -f {away}; T=$(mktemp); git commit -qam x; rm \"$T\"",
+            "mkdir -p new/folder; cat notes.md | head -2 | grep -c x; git commit -qam x",
+            "if git diff --quiet; then echo nothing; else git commit -qam x; fi",
+            "test -f notes.md && git commit -qam x",
+            "git diff --cached --quiet || git commit -qm x", "true; [ -n x ] && git add -A && git commit -qm x",
+            "git commit -qam x; npm test; echo done > notes.md", "git log --oneline -3 | cat; git commit -qam x",
+            "trap 'rm -f $T' EXIT; git commit -qam x", "ls docs/*.md; wc -l *.md; git add docs; git commit -qm x",
+            "find . -name '*.md' | sort | head; git commit -qam x", "git tag v0 && git commit -qam x",
+            "find . -name '*.md' -exec cat {} +; git commit -qam x", "git fetch 2>/dev/null; git commit -qam x",
+            f"'{sys.executable}' -I records/tools/privacy_check.py . ; git commit -qam x",
+            "X=\"$(git rev-parse --short HEAD)\"; echo \"$X\"; command -v git >/dev/null && git commit -qam \"$X\"",
+        ], *self.DIRTY)
+
+    # ---- which repository
+
+    def test_reg058_commit_gate_finds_the_target_repository(self):
+        """The records in `kit` are broken in what is staged there. Every spelling of a commit in it is blocked."""
+        place = self.place(self.BROKEN + "; git add records; ln -s $PWD/docs ../out/link")
+        real = shutil.which("git")
+        for folder, texts in {
+            "kit": ["git commit -m x", "git -C . commit -m x", "git -c user.name=a commit -m x", f"{real} commit -m x",
+                    "command git commit -m x", "sudo git commit -m x", "eval 'git commit -m x'", "\"$GIT\" commit -m x",
+                    "git-commit -m x", "git ci -m x", "git commit \\\n -m x", "git commit -m x | tail -1",
+                    "if true; then git commit -m x; fi", "git -C ../plain/../kit commit -m x", "'git' \"commit\" -m x",
+                    "git commit --dry-run", "git --no-pager commit -m x", "nohup git commit -m x > /dev/null"],
+            "kit/records": ["git commit -m x"], "kit/records/tools": ["git commit -m x"],
+            "kit/docs": ["git commit -m x"],
+            "out": ["git -C link/.. commit -m x"],
+            ".": ["git -C kit commit -m x", "cd kit && git commit -m x", "(cd kit; git commit -m x)",
+                  "bash -c 'cd kit && git commit -m x'", "env -C kit git commit -m x", "pushd kit; git commit -m x",
+                  "D=kit; git -C \"$D\" commit -m x", "git -C kit/records commit -m x",
+                  "git --git-dir=kit/.git --work-tree=kit commit -m x",
+                  "GIT_DIR=kit/.git GIT_WORK_TREE=kit git commit -m x",
+                  "export GIT_DIR=$PWD/kit/.git GIT_WORK_TREE=$PWD/kit; git commit -m x",
+                  "for d in plain kit; do git -C $d commit --allow-empty -m x; done",
+                  "cd plain && git commit --allow-empty -m x; cd ../kit; git commit -m x"]}.items():
+            self.blocked(texts, folder=folder, place=place, code="RECORDS_CHECK_FAILED", words="index snapshot")
+
+    def test_reg058_records_in_a_folder_of_a_larger_repository(self):
+        """A commit from that folder, from below it, or of a session that started there is checked."""
+        place = self.place("mkdir -p proj/src && git mv records proj/ && git commit -qm x", "cd proj && " + self.BROKEN)
+        for folder, texts in {
+                "kit/proj": ["git commit -am x", "cd .. && git commit -am x", "git -C .. commit -am x"],
+                "kit/proj/src": ["git commit -am x", "git -C ../.. commit -m x proj"],
+                ".": ["cd kit/proj && git commit -am x", "git -C kit/proj/src commit -am x"]}.items():
+            self.blocked(texts, folder=folder, place=place, code="RECORDS_CHECK_FAILED")
+
+    def test_reg058_other_repositories_are_left_alone(self):
+        place = self.place(self.BROKEN + "; git add records")
+        for folder, texts in {
+            "kit": ["git -C ../plain commit --allow-empty -m x", "cd ../plain && git commit --allow-empty -m x",
+                    "cd ../plain; npm test; git add -p; git commit -m \"$M\"", "echo 'git commit -m x'",
+                    "git log --grep='git commit'", "mkdir ../new; cd ../new; git init; git commit --allow-empty -m x",
+                    "git commit --help"],
+            "plain": ["git commit --allow-empty -m x", "make && git commit -am x", "git -C \"$REPO\" commit -m x",
+                      "cd \"$(cat where)\" && git commit -am x"],
+            "out": ["mkdir new && cd new && git init -q && git commit -q --allow-empty -m x",
+                    "git clone -q ../plain copy && cd copy && git commit --allow-empty -m x", "git commit -m x",
+                    "git $OPTIONS commit -m x"]}.items():
+            self.passes(texts, folder=folder, place=place)
+
+    def test_reg058_an_unknown_repository_is_blocked_when_records_are_near(self):
+        place = self.place()
+        texts = ["git -C \"$REPO\" commit -m x", "cd \"$(cat where)\" && git commit -m x", "cd $X; git commit -m x",
+                 "git --git-dir=\"$G\" commit -m x", "GIT_DIR=$G git commit -m x", "git $OPTIONS commit -m x",
+                 "$GIT commit -m x", "ls | while read -r d; do cd \"$d\"; done; git commit -m x",
+                 "git clone -q ../plain copy && cd copy && git commit --allow-empty -m x"]
+        for folder in ("kit", "kit/docs/deep", "."):
+            self.blocked(texts, folder=folder, place=place, words="which")
+        self.assertTrue(self.check(texts[0], place / "out", enabled=True).startswith("COMMIT_NOT_CHECKED"))
+        self.assertEqual(self.check(texts[0], place / "out"), "")
+
+    # ---- what nobody can know before the text runs
+
+    def test_reg058_a_commit_after_something_unknown_is_blocked(self):
+        self.blocked([
+            ("npm test && git commit -qm x", "npm"), ("python3 fix.py; git add -A; git commit -m x", "python3"),
+            "echo x > records/STATE.md && git commit -am x", "echo x >> notes.md; git add -A; git commit -m x",
+            "cat > docs/a.md <<'EOF'\nx\nEOF\ngit add docs/a.md\ngit commit -m x",
+            "date | tee docs/a.md; git commit -am x",
+            "sed -i s/a/b/ docs/a.md && git commit -am x", "cp notes.md docs/a.md; git commit -am x",
+            "rm docs/a.md && git commit -am x", "source ./env.sh; git commit -m x", "bash ./run.sh; git commit -m x",
+            "git mv docs/a.md docs/z.md && git commit -m x", "git rm -q docs/a.md && git commit -m x",
+            "git reset -q HEAD~1 && git commit -m x", "git stash pop; git commit -am x",
+            "git restore docs; git commit -am x",
+            "git checkout main && git commit -am x", "git checkout -- docs; git commit -am x",
+            "git checkout -b topic HEAD~1 && git commit -m x", "git pull && git commit -am x",
+            "git merge --no-commit other; git commit -m x", "git config core.autocrlf true; git commit -am x",
+            "git diff --output=docs/a.md; git commit -am x", "git diff --ext-diff; git commit -am x",
+            "sort -o docs/a.md notes.md; git commit -am x", "find . -name a.md -delete; git commit -am x",
+            "find . -name a.md -exec rm {} +; git commit -am x", "make & git commit -m x",
+            "echo x > $F; git commit -am x",
+            f"echo x > {self.tmp}/link/docs/a.md; git commit -am x", "echo x > .git/index; git commit -m x",
+            "echo '[core]' >> ~/.gitconfig; git commit -am x", "touch new.md; git add -A; git commit -m x",
+            "bash records/tools/refresh_sums.sh && git add -A && git commit -m x",
+            f"'{sys.executable}' -I records/tools/rk_validate.py refresh-sums; git commit -am x",
+            "make | git commit -m x", "git commit -m \"$(make)\"", "git commit -m x $(make)",
+            "eval \"$X\"; git commit -m x",
+            "git commit -F <(make)", "trap 'make' DEBUG; git commit -m x", "git commit -am x > docs/a.md",
+            "git commit -am x | tee docs/a.md", "{ git commit -am x; } > docs/a.md",
+            "X=$(git commit -am x) > docs/a.md",
+            "f() { trap 'make' EXIT; }; f; git commit -m x", "uniq notes.md docs/a.md; git commit -am x",
+            "> docs/a.md; git commit -am x", "{ X=1; } > docs/a.md; git commit -am x", "flock docs/k git commit -m x",
+            "{ git commit -m x; } > \"$(make)\"", "git commit -F - <<EOF\n$(make)\nEOF", "ls <(make); git commit -m x",
+            "true | trap 'make' EXIT; git commit -m x", "alias ls='make'; ls; git commit -m x",
+        ], f"rm -f {self.tmp}/link; ln -s $PWD {self.tmp}/link", words="call of its own")
+
+    def test_reg058_a_git_add_that_may_not_have_run_is_blocked(self):
+        self.blocked([
+            "test -f x && git add -A; git commit -m x", "test -f x || git add -A && git commit -m x",
+            "if test -f x; then git add -A; fi; git commit -m x", "git add -A & git commit -m x",
+            "git add -A | git commit -m x", "while read -r f; do git add \"$f\"; done < list; git commit -m x",
+            "for f in notes.md docs/a.md; do test -f $f || continue; git add $f; done; git commit -m x",
+            "(test -f x || exit; git add -A); git commit -m x", "echo notes.md | xargs git add; git commit -m x",
+            "find . -name '*.md' -exec git add {} +; git commit -m x",
+            "case $X in a) git add -A;; esac; git commit -m x",
+            "git add \"$F\" && git commit -m x", "git add $F && git commit -m x",
+            "git add docs/[ab].md; git commit -m x",
+            "git add -p && git commit -m x", "git add -i; git commit -m x", "poetry run git add -A; git commit -m x",
+            "trap 'git add -A' EXIT; bash -c \"trap 'git add -A' EXIT; true\"; git commit -m x",
+            "for f in *.md; do git add \"$f\"; done; git commit -m x", "alias ga='git add'\nga -A; git commit -m x",
+            ("git add nothing.md; git commit -m x", "nothing.md"), "git add nothing*; git commit -m x",
+            "git commit -am x || git commit --allow-empty -m y",
+            "git commit -am x; git add docs/new.md; git commit -m y",
+            "git add -v . | head -1; git commit -m x", "A='docs/a.md notes.md'; git add $A; git commit -m x",
+            "git add docs/**/*.md; git commit -m x", "a=(notes.md docs/a.md); git add ${a[1]}; git commit -m x",
+            "set -f; git add docs/*; git commit -m x",
+            "shopt -s dotglob; git add docs/*; git commit -m x",
+        ], *self.DIRTY)
+
+    def test_reg058_a_commit_that_does_not_say_what_it_holds_is_blocked(self):
+        self.blocked([
+            "git commit -p -m x", "git commit --patch -m x", "git commit --interactive -m x", "git commit -m x $FILES",
+            "git commit $ARGS", "git commit -m $MESSAGE", "git commit \"$@\"", "git commit -m x \"$F\"",
+            "git commit -m x docs/[ab].md", "git commit -m x --pathspec-from-file=nothing", "xargs git commit -m x",
+            "git commit -m x --pathspec-from-file=\"$F\"", "ls | git commit -m x --pathspec-from-file=-",
+            "git commit -m x nothing.md", "git commit -am x docs/a.md", "git commit -m x -oi docs",
+            "git commit -m x -i",
+            "git commit -m x --no-such-option", "git commit -m x && git commit --amend -m y",
+            "git commit -m x && git commit -m y docs/a.md", "git commit-tree -m x HEAD^{tree}",
+            "GIT_INDEX_FILE=$F git commit -m x", "GIT_OBJECT_DIRECTORY=$F git commit -m x",
+            "git -c core.autocrlf=$X commit -am x", "git commit -m x &", "ls *.md | xargs -I{} git commit -m x {}",
+            "while read -r m; do git commit -m \"$m\"; done < list", "trap 'git commit -m x' DEBUG; ls",
+            "select x in a; do git commit -m x; done", "git commit -m 'x", "coproc git commit -m x",
+            "echo docs/a.md > /tmp/list; git commit -m x --pathspec-from-file=/tmp/list",
+        ], *self.DIRTY)
+        self.passes(["select x in a; do echo $x; done", "echo 'x", "git log 'x"], place=self.place(*self.DIRTY))
+
+    # ---- the checks
+
+    def test_reg058_the_records_check_sees_what_the_commit_holds(self):
+        one = "records/WORK_LEDGER.csv"
+        good = f"git show HEAD:{one} > {one}"
+        # The worktree is broken, the index is good.
+        self.blocked(["git commit -am x", "git commit --all -m x", "git commit -m x -a", f"git commit {one} -m x",
+                      f"git commit --only {one} -m x", f"git commit -i {one} -m x", "git add -A && git commit -m x",
+                      f"git commit -m x --pathspec-from-file=- <<< {one}", f"git add {one}; git commit -m x",
+                      "cd docs && git commit -m x ../records"], self.BROKEN, code="RECORDS_CHECK_FAILED")
+        self.passes(["git commit --allow-empty -m x", "git commit -m x docs"], self.BROKEN, "echo x >> docs/a.md")
+        # The index is broken, the worktree is good.
+        self.blocked(["git commit -m x", "git commit --amend -m x", "git add docs; git commit -m x"],
+                     self.BROKEN, "git add records", good, code="RECORDS_CHECK_FAILED", words="index snapshot")
+        self.passes(["git commit -am x", "git add -A && git commit -m x", f"git commit -m x {one} --allow-empty"],
+                    self.BROKEN, "git add records", good)
+        # The checksums name a new file that the commit leaves out.
+        self.blocked(["git commit -am x"], "echo x > records/NEW.md; " + self.sums, code="RECORDS_CHECK_FAILED",
+                     words="index snapshot")
+
+    def test_reg058_the_privacy_check_sees_what_the_commit_holds(self):
+        secret = "echo SECRET-1 > "
+        for setup, name in [
+                (secret + "docs/new.md; git add docs; rm docs/new.md", "docs/new.md"),
+                (secret + "docs/a.md; git add docs; echo a > docs/a.md", "docs/a.md"),
+                (secret + "docs/rk_validate.py; git add docs", "docs/rk_validate.py"),
+                (secret + "docs/x.pyc; git add docs", "docs/x.pyc"),
+                ("mkdir -p docs/node_modules; " + secret + "docs/node_modules/x.md; git add docs",
+                 "docs/node_modules/x.md"),
+                ("echo x > docs/x.png; git add docs; rm docs/x.png", "docs/x.png"),
+                ("ln -s /etc docs/link; git add docs; rm docs/link", "docs/link"),
+                (secret + "docs/new.md; git add docs; git commit -qm x; rm docs/new.md", "docs/new.md"),
+                (secret + "'odd n\u00e4me.md'; git add .; rm odd*", "odd")]:
+            with self.subTest(setup=setup):
+                text = "git commit --amend -m x" if "commit" in setup else "git commit -m x"
+                self.blocked([(text, name)], setup, code="PRIVACY_CHECK_FAILED")
+        self.blocked([("git commit --allow-empty -m x", "docs/new.md")], secret + "docs/new.md",  # as before 1.0.4
+                     code="PRIVACY_CHECK_FAILED")
+        self.passes(["git commit -am x", "git commit -m x docs"],
+                    secret + "docs/new.md; git add docs; git commit -qm x",
+                    "rm docs/new.md")  # the commit takes it out
+
+    def test_reg058_commit_gate_blocks_a_missing_privacy_check(self):
+        gone = "rm records/tools/privacy_check.py; "
+        for setup in (gone + self.sums + "; git add -A", gone + self.sums, gone + "true"):
+            with self.subTest(setup=setup):
+                self.blocked(["git commit --allow-empty -am x", "git commit --allow-empty -m x"], setup,
+                             code="RECORDS_CHECK_MISSING", words="privacy_check.py")
+        self.blocked(["git commit -m x"], "git rm -q --cached records/tools/privacy_check.py",
+                     code="RECORDS_CHECK_MISSING", words="privacy_check.py")
+        got = self.check("git commit --allow-empty -m x", self.place() / "kit", validator=None)
+        self.assertTrue(got.startswith("RECORDS_CHECK_MISSING: "), got)
+
+    def test_reg058_a_commit_cannot_take_the_records_out_of_the_check(self):
+        for setup, text in [
+                ("git rm -q records/rk-config.json", "git commit -m x"),
+                ("rm records/rk-config.json", "git commit -am x"),
+                ("git rm -rq --cached records", "git commit -m x"), ("git rm -rq records", "git commit -m x"),
+                ("git mv records old", "git commit -m x"), ("rm -r records", "git add -A && git commit -m x")]:
+            with self.subTest(setup=setup):
+                self.blocked([text], setup, code="RECORDS_CHECK_MISSING", words="records/rk-config.json")
+
+    def test_reg058_records_without_any_tools_pass_with_a_note(self):
+        """Such a folder never had a privacy check. The commit passes as before, and the gate says what is missing."""
+        place = self.place("git rm -rq records/tools", self.sums + "; git add -A; git commit -qm x")
+        found = self.commits("git commit --allow-empty -m x", place / "kit")
+        self.assertIsNone(found.check(self.validator, 20.0, 0.05, False))
+        self.assertIn("privacy_check.py", found.note)
+
+    def test_reg058_an_older_kit_keeps_its_own_check(self):
+        """Records without rk-config.json are checked by their own check_records.sh, in the folder they are in."""
+        setup = ("git rm -q records/rk-config.json records/tools/privacy_check.py", "mkdir -p records/tools; "
+                 "echo 'test ! -e bad' > records/tools/check_records.sh; git add -A; git commit -qm x")
+        self.passes(["git commit --allow-empty -m x", "git -C ../kit commit --allow-empty -m x"], *setup)
+        self.blocked(["git commit --allow-empty -m x", "cd records && git commit --allow-empty -m x"], *setup,
+                     "touch bad", code="RECORDS_CHECK_FAILED", words="check_records.sh")
+
+    # ---- the gate itself
+
+    def test_reg058_the_gate_changes_nothing(self):
+        def state(place):
+            return {str(p.relative_to(place)): (p.lstat().st_mtime_ns, os.readlink(p) if p.is_symlink() else
+                                                hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "")
+                    for p in place.rglob("*")}
+
+        ran = self.tmp / "ran"
+        place = self.place(*self.DIRTY, f"mkdir -p .git/hooks; for h in pre-commit post-index-change commit-msg watch; "
+                                        f"do printf '#!/bin/sh\\necho $0 >> {ran}\\n' > .git/hooks/$h; "
+                                        "chmod +x .git/hooks/$h; done",
+                           "rm docs/new.md", "sleep 0.02; git config core.fsmonitor .git/hooks/watch; git status")
+        self.assertTrue(ran.exists())  # the hooks do run when git is asked in the usual way
+        ran.unlink()
+        before, scratch = state(place), self.tmp / "scratch"
+        with unittest.mock.patch.object(tempfile, "tempdir", str(scratch)):
+            for text in ("git commit -m x", "git commit -am x", "git add -A && git commit -m x", "git commit -m x docs",
+                         "git commit -i docs -m x", "git commit --amend -m x", "git commit -m x && git commit -am y"):
+                with self.subTest(text=text):
+                    self.assertEqual(self.check(text, place / "kit"), "")
+                    self.assertEqual(state(place), before)
+                    self.assertFalse(ran.exists())
+                    self.assertEqual(os.listdir(scratch), [])
+
+    def test_reg058_the_gate_ends_in_time_and_never_with_a_pass(self):
+        place = self.place("printf 'import time\\ntime.sleep(20)\\n' > records/tools/privacy_check.py",
+                           self.sums + "; git add -A")
+        start = time.monotonic()
+        self.assertTrue(self.check("git commit -m x", place / "kit", budget=1.5).startswith("RECORDS_CHECK_INCOMPLETE"))
+        slow = self.tmp / "slow"
+        slow.mkdir()
+        (slow / "git").write_text("#!/bin/sh\nexec sleep 20\n", encoding="utf-8")
+        (slow / "git").chmod(0o755)
+        got = self.check("git commit -m x", place / "kit", budget=1.0, PATH=f"{slow}:{self.env['PATH']}")
+        self.assertRegex(got, "^(?:COMMIT_NOT_CHECKED|RECORDS_CHECK_INCOMPLETE): ")
+        self.assertLess(time.monotonic() - start, 8)
+
+    def hook(self, text, folder, **env):
+        return run_hook({"hook_event_name": "PreToolUse", "session_id": "commit", "cwd": str(folder),
+                         "tool_name": "Bash", "tool_input": {"command": text}}, str(folder),
+                        {"RK_STATE_DIR": str(self.tmp / "state"), **self.env, **env})
+
+    def test_reg058_the_hook_runs_the_gate(self):
+        place = self.place(self.BROKEN)
+        for text, code in [("git -C ../kit commit -am x", "RECORDS_CHECK_FAILED"),
+                           ("make && git commit -m \"$TOKEN s3cr3t\"", "COMMIT_NOT_CHECKED")]:
+            with self.subTest(text=text):
+                rc, _, err = self.hook(text, place / "kit")
+                self.assertEqual(rc, 2, err)
+                self.assertIn(f"RK_GUARD[{code}]: git commit blocked", err)
+                self.assertNotIn("s3cr3t", err)
+                self.assertEqual(self.hook(text, place / "kit", RK_GUARD_MODE="observe")[0], 0)
+        self.assertEqual(self.hook("git commit --allow-empty -m x", place / "kit")[0], 0)
+        self.assertEqual(self.hook("make && git commit -m x", place / "plain")[0], 0)
+
+    def test_reg058_the_hook_blocks_commits_when_the_gate_is_missing_or_broken(self):
+        place = self.place()
+        for name, text in (("missing", None), ("broken", "x = (")):
+            alone = self.tmp / name
+            shutil.copytree(HOOK_SCRIPT.parent.parent, alone, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+            (alone / "hooks" / "rk_commit.py").unlink()
+            if text:
+                (alone / "hooks" / "rk_commit.py").write_text(text, encoding="utf-8")
+            for command, want in (("git commit --allow-empty -m x", 2), ("git status", 0)):
+                with self.subTest(name=name, command=command):
+                    p = subprocess.run([sys.executable, str(alone / "hooks" / "rk_guard.py")], input=json.dumps(
+                        {"hook_event_name": "PreToolUse", "session_id": "m", "cwd": str(place / "kit"), "tool_name":
+                         "Bash", "tool_input": {"command": command}}), cwd=str(place / "kit"), capture_output=True,
+                        text=True, timeout=60, env={**self.env, "RK_STATE_DIR": str(self.tmp / "state")})
+                    self.assertEqual(p.returncode, want, p.stderr)
+
+    # ---- what the shell reader says for it
+
+    def test_reg058_the_reader_knows_whether_an_earlier_command_ran(self):
+        """`a` stands for git add, `c` for git commit: did every `a` surely run, and end, when the last `c` starts?
+        False when the text does not say."""
+        reader = _load_shell_reader()
+
+        def ran(text):
+            commands = reader.read(text, folder="/w").commands
+            last = next(c for c in reversed(commands) if c.args[0] == "c")
+            return all(reader.ran_before(c, last) for c in commands if c.args[0] == "a")
+
+        for text in ["a; c", "a && c", "a\nc", "x && a && c", "x; a && y && c", "{ a; c; }", "(a; c)", "(a); c",
+                     "a || exit 1; c", "a || { echo no; exit 1; }; c", "set -e; x; a; c", "if x; then a && c; fi",
+                     "if a; then c; fi", "a 2>&1 | tail -1; c", "a; c | tail -1", "a; if x; then c; fi", "a; x || c",
+                     "a; x && y || c", "for i in 1 2; do a; done; c", "a; for i in 1 2; do c; done", "f() { a; }; f; c",
+                     "f() { a; c; }; f", "bash -c 'a; c'", "bash -c a; c", "c \"$(a)\"", "x || true; a; c",
+                     "case x in x) a; c;; esac", "a; x & c", "a; while x; do y; done; c", "! a; c", "x || a || c",
+                     "if x; then y; elif a; then c; fi", "if x; then y; elif a; then z; else c; fi",
+                     "f() { x || exit; a; }; f; c", "{ c; } > \"$(a)\"",
+                     "for i in 1; do x || continue; a; c; done", "f() { x || return; a; c; }; f",
+                     "x || exit; a; y || exit; c",
+                     "a; f() { x; }; f; c", "a; bash <<< c", "a; trap 'x' EXIT; c", "trap 'c' EXIT; a",
+                     "x | { a; c; }"]:
+            with self.subTest(text=text):
+                self.assertTrue(ran(text))
+        for text in ["x && a; c", "x || a; c", "x || a && c", "a && x; y || a && c", "if x; then a; fi; c",
+                     "if x; then a; else c; fi", "if x; then a; elif y; then c; fi", "a & c", "a | c",
+                     "x | a | c", "for f in $X; do a; done; c", "while x; do a; done; c",
+                     "for i in 1 2; do x || continue; a; done; c", "for i in 1 2; do x && break; a; done; c",
+                     "for i in 1 2; do x || continue; a; c; done", "(x || exit; a); c", "f() { x || return; a; }; f; c",
+                     "case $X in a) a;; esac; c", "xargs a; c", "find . -exec a {} +; c", "trap 'a' DEBUG; c",
+                     "trap 'a' EXIT; c", "c <(a)", "c > >(a)", "x || a | c", "{ a; } & c", "(a &); c",
+                     "bash -c 'a &'; c",
+                     "bash -c 'x || exit; a'; c", "for i in 1; do for j in 1; do x || continue 2; a; done; done; c",
+                     "f() { a; }; x && f; c", "trap 'c' EXIT; x || exit; a", "c & a", "while c; do a; done", "c; a",
+                     "bash -c \"trap 'a' EXIT; x\"; c", "f() { trap 'a' EXIT; }; f; c",
+                     "trap a EXIT; bash -c 'trap a 0'; c",
+                     "true | trap a EXIT; c", "trap 'a' EXIT; trap 'c' EXIT", "(set -u; x $V; a); c",
+                     "(x ${V:?}; a); c", "(x && set -e; y; a); c",
+                     "(x *.md; a); c"]:  # zsh ends a shell at a pattern that fits no file
+            with self.subTest(text=text):
+                self.assertFalse(ran(text))
+
+    def test_reg058_the_reader_knows_which_words_the_shell_still_changes(self):
+        """Counted from the last word: a pattern that the shell will fill in, or None for something unknown."""
+        reader = _load_shell_reader()
+        for text, words, loose in [
+                ("x *.md", ["x", "*.md"], {1: "*.md"}), ("x '*.md' \"*\" \\*", ["x", "*.md", "*", "*"], {}),
+                ("x $V", ["x", "\0"], {1: None}), ("x \"$V\" y", ["x", "\0", "y"], {}),
+                ("V='*.md'; x \"$V\"", ["x", "*.md"], {}), ("V='*.md'; x $V", ["x", "*.md"], {1: None}),
+                ("x a? 'b' $V", ["x", "a?", "b", "\0"], {3: "a?", 1: None}),
+                ("x a'*'.md*", ["x", "a*.md*"], {1: None}), ("x @(a|b)", ["x", "*"], {1: None}),
+                ("x {a,b}.md", ["x", "a.md", "b.md"], {}), ("x {a,b}*", ["x", "a*", "b*"], {2: "a*", 1: "b*"}),
+                ("x {1..3}", ["x", "\0"], {1: None}), ("x $((1+2))", ["x", "\0"], {}),
+                ("sudo -u me x *.md y", ["x", "*.md", "y"], {2: "*.md"}), ("x $(y)", ["x", "\0"], {1: None}),
+                ("x \"$(y)\"", ["x", "\0"], {}), ("x `y`z", ["x", "\0z"], {1: None}), ("x ~/a", ["x", "/h/a"], {}),
+                ("x \"$@\"", ["x", "\0"], {1: None}), ("x \"${a[@]}\"", ["x", "\0"], {1: None}),
+                ("x \"${@:2}\"", ["x", "\0"], {1: None}), ("x \"$1\" \"$*\"", ["x", "\0", "\0"], {}),
+                ("f() { x \"$@\"; }; f a b", ["x", "a", "b"], {}), ("f() { x \"$1\"; }; f \"$V\"", ["x", "\0"], {}),
+                ("f() { x \"$@\"; }; f *.md b", ["x", "\0", "b"], {2: None, 1: None}),
+                ("a=(*.md b); x \"${a[@]}\"", ["x", "\0", "b"], {2: None, 1: None}),
+                ("set -- *.md; x \"$@\"", ["x", "\0"], {1: None}), ("bash -c 'x \"$1\"' _ *.md", ["x", "\0"], {}),
+                ("for f in *.md; do x \"$f\"; done", ["x", "\0"], {}), ("eval x '*.md'", ["x", "*.md"], {1: "*.md"}),
+                ("eval x *.md", ["x", "\0"], {1: None}), ("x $'*'", ["x", "*"], {}),
+                ("x a=*", ["x", "a=*"], {1: "a=*"})]:
+            with self.subTest(text=text):
+                last = [c for c in reader.read(text, folder="/w", env={"HOME": "/h"}).commands if c.args[0] == "x"][-1]
+                self.assertEqual((last.args, last.loose), (words, loose))
+
+    def test_reg058_the_reader_knows_when_shells_differ(self):
+        """bash cuts a variable without quotes into words and fills in its patterns, zsh does neither."""
+        reader = _load_shell_reader()
+        for text, differs in [("V='a b'; x $V", True), ("V='a b'; x \"$V\"", False), ("V=a; x $V", False),
+                              ("x $V", False),
+                              ("V='*'; x $V", True), ("IFS=,; V=a,b; x $V", True),
+                              ("V='a b'; for i in $V; do x; done", True),
+                              ("a=(a b); x ${a[@]}", False), ("a=(a b); x $a", True), ("a=(a b); x \"${a[1]}\"", True),
+                              ("x $(echo a b)", False),
+                              ("x $(echo '*')", True), ("x $V[1]", True), ("x \"$V[1]\"", True),
+                              ("x \"$(echo a b)\"", False), ("V='a b'; W=$V; x \"$W\"", False)]:
+            with self.subTest(text=text):
+                self.assertEqual(reader.read(text, folder="/w").differs, differs)
 
 
 if __name__ == "__main__":
