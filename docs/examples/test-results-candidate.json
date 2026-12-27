@@ -775,6 +775,18 @@
      "pass"
     ],
     [
+     "test_reg081_chat_edition_readme_links_work_from_its_own_zip",
+     "pass"
+    ],
+    [
+     "test_reg081_each_skill_has_a_zip_that_is_ready_to_upload",
+     "pass"
+    ],
+    [
+     "test_reg081_skills_use_only_the_fields_of_the_agent_skills_format",
+     "pass"
+    ],
+    [
      "test_shipped_validator_is_the_plugin_validator",
      "pass"
     ],

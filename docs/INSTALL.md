@@ -2,7 +2,7 @@
 
 Each release ships as separate ZIPs with a `SHA256SUMS` file: `rk-guard-1.0.3.zip` (the plugin),
 `records-starter-1.0.3.zip` (the private records repository starter), `chat-edition-1.0.3.zip` (the claude.ai
-skills) and `public-release.zip` (all of it, with the docs). Check a download with `sha256sum -c SHA256SUMS`
+skills), one `skill-<name>` ZIP per claude.ai skill, ready to upload, and `public-release.zip` (all of it, with the docs). Check a download with `sha256sum -c SHA256SUMS`
 (macOS: `shasum -a 256 -c SHA256SUMS`). What is tested on which host: [COMPATIBILITY.md](COMPATIBILITY.md).
 
 Choose the setup that matches where you work:
