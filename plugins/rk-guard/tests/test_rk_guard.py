@@ -2797,6 +2797,651 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
         self.assertIn("Live state beats records", text)
 
 
+# ------------------------------------------------------------------------------- the shell reader (hooks/rk_shell.py)
+
+SHELL_READER = HOOK_SCRIPT.with_name("rk_shell.py")
+
+
+def _load_shell_reader():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rk_shell_under_test", str(SHELL_READER))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["rk_shell_under_test"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# Texts that a real bash and the reader must agree on. Each one runs git at least once.
+SHELL_TEXTS = [
+    "git push origin main", "git push origin 'a b' \"c  d\" e\\ f", "g\"it\" p'us'h", "cd a; git x; cd b; git y",
+    "cd a && git x || git y", "cd nowhere && git x; git y", "cd nowhere; git x", "(cd a; git x); git y",
+    "{ cd a; git x; }; git y", "cd a | git x; git y", "git x | git y |& git z", "git x & wait; git y",
+    "if git x; then git y; else git z; fi", "if ! git x; then git y; else git z; fi",
+    "while git x; do git y; break; done", "until git x; do git y; done",
+    "for b in main dev; do git push origin $b; done", "for b in $(cat list); do git push origin \"$b\"; done",
+    "for b in a b; do cd \"$b\" && git x; done; git y", "for ((i=0; i<2; i++)); do git x $i; done",
+    "for b in $(printf 'x y'); do git $b; done", "case main in m*|dev) git x ;; *) git y;; esac",
+    "case dev in (main) git x;; (dev) git y;; esac; git z", "f() { git push origin \"$1\"; }; f main; f dev",
+    "f() { cd a; git \"$@\"; }; f x 'y z'; git w", "function f { git x; }; f", "f() (cd a; git x); f; git y",
+    "f() { return 1; }; f || git x", "B=main; git push origin $B", "B=main git push origin $B",
+    "B='x y'; git push $B \"$B\" ''$B", "B=; git push $B \"$B\" x", "export B=main; git push origin ${B}",
+    "B=ma; B+=in; git push \"${B:-dev}\" ${C:-dev} ${C-x} ${C:+y} ${B:+z}", "git push ${C:=main}; git push $C",
+    "A=(origin 'a b'); git push \"${A[@]}\" ${A[1]} $A", "A=(); git push \"${A[@]}\" x",
+    "read B < list; git push origin $B", "B=$(git branch --show-current); git push origin \"$B\"",
+    "git push origin HEAD:$(git branch --show-current)", "git push origin `git branch --show-current`-x",
+    "echo \"$(git push origin main)\"", "X=$(cd a; git x); git y", "X=\"a $(git x \"b c\") d\"",
+    "git x \"$(echo \"a  b\")\"", "git x $(echo a b) \"$(printf '%s\\n' c)\"", "git x $((1 + 2)) $(( (3) ))",
+    "echo $((1)) $(git x)", "(( 1 )) && git x", "((0)) || git x", "[[ -n a && ( b == b || 2 > 1 ) ]] && git x",
+    "[[ abc =~ ^a(b|c)+ ]] && git x", "[ a = a ] && git x", "diff <(git x) <(git y)",
+    "git x < list > /dev/null 2>&1 y", "git x <<EOF y\nz\nEOF\ngit w", "git x <<< 'a b' y",
+    "cat <<EOF\n$(git x)\nEOF", "cat <<'EOF'\n$(git x)\nEOF\ngit y", "cat <<-EOF\n\ta\n\tEOF\ngit y",
+    "cat <<A <<B\n$(git x)\nA\n$(git y)\nB\ngit z", "bash <<'EOF'\ncd a\ngit x\nEOF\ngit y",
+    "bash <<< 'git x \"a b\"'", "echo 'git push origin main' | bash", "printf 'cd a\\ngit x\\n' | sh",
+    "cat <<'EOF' | sh -s\ngit x\nEOF", "bash -c 'git push origin \"$1\" $0' me main",
+    "bash -c \"cd a && git x 'y z'\"; git y", "sh -ec 'false; git x' || git y", "bash -c 'bash -c \"git x\"'",
+    "eval \"git push\" origin main", "eval 'cd a'; git x", "X='git x'; $X y", "X='git x'; eval $X", "env A=b git x",
+    "env -i PATH=\"$PATH\" LOG=\"$LOG\" git x", "env -C a true; git x", "command git x; command -v git", "exec git x",
+    "(exec git x); git y", "exec 3>&1; git x", "nohup git x >/dev/null", "nice -n 1 git x; nice git y", "time git x",
+    "/usr/bin/env git x", "\\git x", "command env bash -c 'git x'", "echo main | xargs git push origin",
+    "printf 'a\\nb\\n' | xargs -n 1 git x", "echo m | xargs -I % git push origin %:%",
+    "find . -name a -exec git x {} \\;", "find . -name 'b' -execdir git x {} +", "trap 'git bye' EXIT; git x",
+    "set -e; git x; git y & git z || true; git w", "set -e; git x; false; git y",
+    "false || git x; true && git y; true || git z", "! git x && git y || git z",
+    "# git no\ngit x # git no\n#\ngit y#z", "git x \\\n  y \\\n  z", "git x $'a\\tb' $'\\'q\\'' $'\\x41\\101'",
+    "git x a{b,c}d {x,y}{1,2} {z}", "git x ~ ~/q a~ \"~\" z=~", "git x {} HEAD@{1} a{b", "git x '' \"\" $C",
+    "git x \"a\\\"b\\\\c\\$d\\`e\\f\"", "git x '\\' \"'\" '\"'", "git x \"${B:-\"a b\"}\" ${B:-a b} ${B:-'c d'}",
+    "git x \"$@\" $# $?", "git 'x\ny' \"z\nw\"", "if false; then :; fi; git x", "select_=1; git x $select_",
+    "do_it=1; git x; done_=2; git y$done_", "git then; git do fi done", "echo if; git x else",
+    "pushd a >/dev/null; git x; popd >/dev/null; git y", "cd a/b; cd ../..; git x; cd -; git y",
+    "cd ./a//b/.. && git x", "cd; git x", "cd ~; git x", "cd -- a; git x", "cd 'a'/\"b\"; git x",
+    "unset B; B=1; unset B; git x $B y", "g=git; $g x; \"$g\" y", "local_=git\n${local_} x",
+    "true; { git x; } 2>/dev/null; ( git y ) >&2", "git x >a/o 2>&1 && git y",
+    "echo a > a/f; git x \"$(cat a/f)\" \"$(< a/f)\"", "while read -r l; do git x \"$l\"; done < list",
+    "cat list | while read l; do git x $l; done", "while :; do cd a; git x; break; done; git y",
+    "x=1; while [ $x -lt 3 ]; do git x $x; x=$((x+1)); done", "git x && { git y; exit 0; }; git z",
+    "cd a || exit 1; git x", "cd nowhere || { git x; exit 1; }; git y", "[ -d no ] && cd no; git x",
+    "if cd a; then git x; fi; git y", "case x in x) cd a;; esac; git y", "f() { git x; }; cd a; f; f() { git y; }; f",
+    "alias g=git; git x", "git x|cat;git y&&git z", "git x;# c\ngit y", "a=1 b=2 git x $a", "GIT_X=1 git x; git y",
+    "B=$B$C; eval \"git x $B\"", "f() { git x; }; (f() { :; }); f", "f() { git x; }; f() { :; } & f",
+    "f() { git x; f() { git y; }; }; f; f", "git() { command git y \"$@\"; }; git x; unset -f git; git z",
+    "for i in $(cat list); do f; f() { git x; }; done", "echo 'git x' | { bash; }", "echo 'git x' | (cd a; sh)",
+    "{ cd a; bash; } <<< 'git x'", "(sh; git y) <<'EOF'\ngit x\nEOF",
+    "f() { bash; }; echo 'git x' | f; f <<< 'git y'", "for i in 1; do sh; done <<EOF\ngit x\nEOF\ngit y",
+    "bash -c bash <<< 'git x'", "eval bash <<< 'git x'", "bash - <<< 'git x'", "bash /dev/stdin <<< 'git x'",
+    "bash <(echo 'git x')", "echo m | xargs -i git x {}", "echo m | xargs --replace=% git x %",
+    "case x in x) cd a ;& y) git x;; esac; git y", "case x in x) cd a ;;& *) git x;; esac",
+    "shopt -s expand_aliases\nalias g=git ls='ls -a'\ng x; ls; g 'y z'", "env -S 'bash -c \"git x\"'",
+    "shopt -s expand_aliases\nalias x='git x; git'\nx y && git z", "bash <<A\nbash <<B\ngit x\nB\ngit y\nA\ngit z",
+    "set -- m n; shift; git push $1; shift 5; git x $1", "f() { r=$1; shift; git push $r \"$@\"; }; f origin main",
+    "V=main; f() { local V=dev; git x $V; }; f; git y $V", "V=a; f() { declare V=b W=c; git x $V; }; f; git y $V$W",
+    "V=a; f() { [ -z \"$1\" ] || local V=b; V=c; }; f; git y $V",
+    "V=a; f() { local V; g; git x $V; }; g() { V=b; }; f; git y $V", "f() { git x $V; }; V=a; V=b f; git y $V",
+    "V=a; V=b eval 'git x $V'; git y $V", "f() { V=c; }; V=a; V=b f; git y $V",
+    "IFS=,; V=a,b; git x $V \"$V\"; A=(c d); git y \"${A[*]}\"", "V='a b,c'; IFS=; git x $V",
+    "IFS=$'\\n'; V='a b'; git x $V", "set -- a b; IFS=-; git x \"$*\" $*",
+    "f() { local IFS=:; git x $V; }; V=a:b; f; git y $V", "i=1; ((i++)); git x $i", "i=1; git x $((i+=2)) $i",
+    "i=5; for ((i=0; i<2; i++)); do git x $i; done; git y $i", "i=1; ((i == 1)) && git x $i; echo $((i--)); git y $i",
+    "mkdir -p a && cd $_ && git x", "cd a; cd \"$OLDPWD\"; git x \"$PWD\"", "exec <<< 'git x'; bash",
+    "pushd a > o; pushd b > o; git x; popd > o; git y; popd > o; git z",
+    "V=a; V=b W=$V; git x $W; V=c V+=d git y $V; git z $V", "set -- a b; V=$@; git x \"$V\"; V=$*; git y \"$V\"",
+    "if true; then cat; fi <<< 'git x' | sh", "{ echo cd a; echo git x; } | sh", "{ echo a >&2; echo git x; } | sh",
+    "git x $([[ -n $V ]] && echo b)", "git x $(if [[ -n $V ]]; then echo b; fi) c",
+    "git x \"$(for i in 1 2; do echo $i; done)\"", "git x $(while [[ -n $V ]]; do echo b; done) c",
+    "git x \"$(true; echo b)\"", "git x $(echo b >&2) c", "git x $(echo b >o) c",
+    "git x $([[ -z $V ]] || exit; [[ -n $V ]] || exit; echo b)", "git x $(echo a | cat) $(echo b | true)",
+    "git x $() $(true) c", "git x $(echo c & wait)", "git x \"$(case $V in a) echo b;; esac)\"",
+    "IFS=,; unset IFS; V='a b'; git x $V $W", "echo 'git x y'; $_", "echo a; V=b; git x $_",
+    "cd a; git -C .. x \"$(git -C b y)\"", "export V=; ((V=5)); bash <<< 'git x $V'",
+    "export V=1; let V=3; bash -c 'git x $V'", "export V=1; read V < list; bash -c 'git x $V'",
+    "f() { for V in a b; do bash -c 'git x $V'; done; }; V=1 f; git y $V",
+    "f() { local V=5; bash -c 'git x $V'; }; V=1 f; export V=2; f; bash -c 'git y $V'",
+    "export V=1; unset V; V=3; bash -c 'git x $V'", "export V=1; export -n V; bash -c 'git x $V'",
+    "export V=1; declare +x V; V=2; bash -c 'git x $V'", "export V=1; printf -v V hi; bash -c 'git x $V'",
+    "{ cd a; git x; } < nowhere; git y", "{ cd a; git x; } > no/f; git y", "{ cd a; git x; } < list && git y; git z",
+]
+
+
+def _reads_as(args, ran, more):
+    """Whether what the reader found (? for unknown pieces, more arguments may follow) covers what bash ran."""
+    import re
+    rx = ""
+    for a in args:
+        rx += "(?:\037.*)?" if a == "\0" else "\037" + ".*".join(re.escape(x) for x in a.split("\0"))
+    rx = rx.replace(re.escape("\1"), "topic")
+    return re.fullmatch(rx + (".*" if more else ""), "".join("\037" + a for a in ran), re.S) is not None
+
+
+class TestShellReader(unittest.TestCase):
+    """The reader that finds the commands inside one Bash call. It runs nothing. In these tables `?` is a piece only
+    the shell will know, and `@` is the current branch."""
+
+    def setUp(self):
+        self.sh = _load_shell_reader()
+
+    def read(self, text, folder="/w", **disk):
+        return self.sh.read(text, folder=folder, env={"HOME": "/home/u"}, **disk)
+
+    def words(self, text):
+        return [" ".join(c.args).replace("\0", "?").replace("\1", "@") for c in self.read(text).commands]
+
+    def check(self, table):
+        for text, want in table:
+            with self.subTest(text=text):
+                self.assertEqual(self.words(text), want)
+
+    def test_shell_reader_splits_a_line_as_the_shell_does(self):
+        self.check([
+            ("git push origin main", ["git push origin main"]),
+            ("cd a && git add . ; git commit -m 'x  y' || echo no",
+             ["cd a", "git add .", "git commit -m x  y", "echo no"]),
+            ("a | b |& c & d", ["a", "b", "c", "d"]),
+            ("(cd x; git push)\n{ git pull; }", ["cd x", "git push", "git pull"]),
+            ("git push \\\n  origin main", ["git push origin main"]),
+            ("git status # git push origin main\ngit log", ["git status", "git log"]),
+            ("echo a#b c", ["echo a#b c"]),
+            ("git push>/dev/null 2>&1 origin main </dev/null", ["git push origin main"]),
+            ("git push origin main&>log&& x", ["git push origin main", "x"]),
+            ("git push $A$B x; eval \"git push $A$B\"", ["git push ? x", "git push ?"]),
+            ("2>&1 git push 3>x", ["git push"]),
+            ("", []),
+            ("   \n # only a comment\n", []),
+        ])
+
+    def test_shell_reader_sees_through_quotes_and_escapes(self):
+        self.check([
+            ("g\"i\"t 'push' origin ma\\in", ["git push origin main"]),
+            ("git push origin $'ma\\x69n' $'\\u006d'", ["git push origin main m"]),
+            ("git push origin \"ma\"'in'", ["git push origin main"]),
+            ("\\git push", ["git push"]),
+            ("\"/usr/bin/git\" push", ["/usr/bin/git push"]),
+            ("git commit -m \"a \\\"b\\\" \\$HOME \\x\"", ["git commit -m a \"b\" $HOME \\x"]),
+            ("git commit -m 'a\nb; git push'", ["git commit -m a\nb; git push"]),
+            ("git push origin {main,dev} x{1,2}y", ["git push origin main dev x1y x2y"]),
+            ("find . -name '{}' {} a{b}c", ["find . -name {} {} a{b}c"]),
+        ])
+
+    def test_shell_reader_follows_the_shell_words_that_hold_commands(self):
+        self.check([
+            ("if test -f x; then git push; elif y; then z; else w; fi", ["test -f x", "git push", "y", "z", "w"]),
+            ("while read -r l; do git push origin \"$l\"; done < list", ["read -r l", "git push origin ?"]),
+            ("until x\ndo\n git push\ndone", ["x", "git push"]),
+            ("for b in one two; do git push origin $b; done", ["git push origin one", "git push origin two"]),
+            ("for b in $(cat list); do git push origin $b; done", ["cat list", "git push origin ?"]),
+            ("for ((i=0; i<3; i++)); do git push; done", ["git push"]),
+            ("case $x in main|dev) git push ;; (*) echo no;; esac; z", ["git push", "echo no", "z"]),
+            ("f() { git push origin \"$1\"; }; f main", ["git push origin main"]),
+            ("function g { git push origin \"$@\"; }\ng main dev; g",
+             ["git push origin main dev", "git push origin"]),
+            ("h () (git push)\necho a; h", ["echo a", "git push"]),
+            ("! git push && time git push && time -p git pull", ["git push", "git push", "git pull"]),
+            ("[[ -n $x && ($y == (a|b) || 2 > 1) ]] && git push", ["git push"]),
+            ("[[ $(git push) ]]", ["git push"]),
+            ("(( i++ )); git push", ["git push"]),
+            ("if [ \"$a\" = done ]; then echo done; fi; git push", ["[ ? = done ]", "echo done", "git push"]),
+        ])
+
+    def test_shell_reader_reads_what_a_substitution_runs(self):
+        self.check([
+            ("echo \"$(git push origin main)\"", ["git push origin main", "echo ?"]),
+            ("echo `git push origin \\`echo main\\``", ["echo main", "git push origin main", "echo ?"]),
+            ("X=$(git commit -m x)", ["git commit -m x"]),
+            ("diff <(git show a) >(git show b)", ["git show a", "git show b", "diff ? ?"]),
+            ("echo $((1 + $(git push))) $[ $(git pull) ]", ["git push", "git pull", "echo ? ?"]),
+            ("echo \"${X:-$(git push)}\"", ["git push", "echo ?"]),
+            ("cat <<EOF\n$(git push origin main) `git pull`\nEOF", ["cat", "git push origin main", "git pull"]),
+            ("cat <<'EOF'\n$(git push origin main)\nEOF\ngit log", ["cat", "git log"]),
+            ("cat <<A <<-\"B\"\n$(a)\nA\n$(b)\n\tB\nc", ["cat", "a", "c"]),
+            ("cat <<< \"$(git push)\"", ["git push", "cat"]),
+        ])
+
+    def test_shell_reader_knows_the_values_the_text_itself_sets(self):
+        self.check([
+            ("B=main; git push origin $B", ["git push origin main"]),
+            ("export B=main && git push origin \"HEAD:${B}\"", ["export B=main", "git push origin HEAD:main"]),
+            ("B=main git push origin $B", ["git push origin ?"]),
+            ("B=x; if y; then B=main; fi; git push origin $B", ["y", "git push origin ?"]),
+            ("B=x; y && B=main; git push origin $B", ["y", "git push origin ?"]),
+            ("B=main; (B=dev); git push origin $B", ["git push origin main"]),
+            ("B=x; read B; git push origin $B", ["read B", "git push origin ?"]),
+            ("B=ma; B+=in; git push origin $B", ["git push origin main"]),
+            ("B=main; unset B; git push origin $B", ["unset B", "git push origin ?"]),
+            ("git push origin \"${B:-main}\" ${B-dev} $B", ["git push origin main dev ?"]),
+            ("git push $A origin", ["git push ? origin"]),
+            ("A='origin main'; git push $A; git push \"$A\"; E=; git push $E x",
+             ["git push origin main", "git push origin main", "git push x"]),
+            ("A=(origin main); git push \"${A[@]}\"; A+=(x); git push ${A[*]} $A",
+             ["git push origin main", "git push origin main x origin"]),
+            ("cd \"$HOME\" && ls ~/x", ["cd /home/u", "ls /home/u/x"]),
+            ("f() { local r=$1; shift; git push \"$r\" \"$@\"; }; f origin main",
+             ["local r=origin", "shift", "git push origin main"]),
+            ("B=main; f() { local B=dev; }; f; git push origin $B", ["local B=dev", "git push origin main"]),
+            ("f() { git push origin $B; }; B=dev; B=main f; git push origin $B",
+             ["git push origin main", "git push origin dev"]),
+            ("IFS=,; V=origin,main; git push $V", ["git push origin main"]),
+            ("i=1; ((i++)); git push origin b$i", ["git push origin b?"]),
+            ("git push origin $([[ -n $B ]] && echo topic)", ["echo topic", "git push origin ?"]),
+            ("git push origin $(true; echo topic)", ["true", "echo topic", "git push origin topic"]),
+            ("git push origin $(<f) $(true)", ["true", "git push origin ?"]),
+            ("mkdir new && cd $_", ["mkdir new", "cd new"]),
+            ("B=$(git branch --show-current); git push origin \"$B\"",
+             ["git branch --show-current", "git push origin @"]),
+            ("git push origin $(git rev-parse --abbrev-ref HEAD):main",
+             ["git rev-parse --abbrev-ref HEAD", "git push origin @:main"]),
+        ])
+
+    def test_shell_reader_unwraps_commands_that_run_a_command(self):
+        self.check([
+            ("sudo -u me -E git push", ["git push"]),
+            ("env -i -u X A=b git push", ["git push"]),
+            ("env -S 'git push origin main' x", ["git push origin main x"]),
+            ("command -p git push; command -v git; builtin cd a", ["git push", "command -v git", "cd a"]),
+            ("exec -a x git push", ["git push"]),
+            ("nohup git push & disown", ["git push", "disown"]),
+            ("nice -n 5 git push; nice -5 git pull; nice git log", ["git push", "git pull", "git log"]),
+            ("timeout -k 5 -s KILL 60 git push; timeout --preserve-status 5m git pull", ["git push", "git pull"]),
+            ("stdbuf -oL -e0 git push; setsid -w git pull; ionice -c 3 git log", ["git push", "git pull", "git log"]),
+            ("xargs -n 1 -I {} git push origin", ["git push origin"]),
+            ("find . -name x -exec git push {} \\; -execdir git pull a +",
+             ["find . -name x -exec git push {} ; -execdir git pull a +", "git push ?", "git pull a"]),
+            ("bash -c \"git push origin main\"", ["git push origin main"]),
+            ("bash -lc 'git push origin main'; sh -e -c 'git pull'; zsh -o x -c 'git log'",
+             ["git push origin main", "git pull", "git log"]),
+            ("bash -c 'git push origin \"$1\"' _ main", ["git push origin main"]),
+            ("eval \"git push\" origin main", ["git push origin main"]),
+            ("echo 'git push origin main' | bash -s", ["echo git push origin main", "git push origin main"]),
+            ("cat <<'EOF' | sudo sh\ngit push origin main\nEOF", ["cat", "git push origin main"]),
+            ("bash <<EOF\ngit push origin main\nEOF", ["git push origin main"]),
+            ("bash <<< 'git push origin main'", ["git push origin main"]),
+            ("source <(echo git push origin main)", ["echo git push origin main", "git push origin main"]),
+            ("ssh -p 22 host 'cd x && git push'", ["cd x", "git push"]),
+            ("trap 'git push' EXIT", ["git push"]),
+            ("flock -n /tmp/l git push; flock /tmp/l -c 'git pull'", ["git push", "git pull"]),
+            ("bash run.sh a", ["bash run.sh a"]),
+            ("poetry run git push origin main", ["poetry run git push origin main", "git push origin main"]),
+            ("docker exec c bash -c 'git push'", ["docker exec c bash -c git push", "git push"]),
+            ("echo main | xargs -i git push origin {}", ["echo main", "git push origin ?"]),
+            ("echo main | xargs --replace=% git push origin %", ["echo main", "git push origin ?"]),
+            ("bash - <<< 'git push'; bash /dev/stdin <<< 'git pull'", ["git push", "git pull"]),
+            ("bash <(echo git push)", ["echo git push", "git push"]),
+            ("apt-get install git", ["apt-get install git"]),
+            ("G=$(which git); $G push; H=$(command -v hub) && \"$H\" push",
+             ["which git", "?/git push", "command -v hub", "?/hub push"]),
+            ("$(type -P git) push origin main; $(which a b) push", ["type -P git", "?/git push origin main",
+                                                                    "which a b", "? push"]),
+            ("git submodule foreach --recursive 'git push origin main'",
+             ["git submodule foreach --recursive git push origin main", "git push origin main"]),
+            ("git -C a submodule -q foreach git push", ["git -C a submodule -q foreach git push", "git push"]),
+            ("git rebase -i --exec 'make; git push' -x 'git log' main",
+             ["git rebase -i --exec make; git push -x git log main", "make", "git push", "git log"]),
+            ("git bisect run sh -c 'git push'", ["git bisect run sh -c git push", "git push"]),
+        ])
+
+    def test_shell_reader_knows_a_git_call(self):
+        """git, hub and git-push are git. So is a program nobody knows, when a word of git follows it."""
+        for text, sub in [
+                ("git -C a -c x.y=z --no-pager push -u origin b", "push"), ("/usr/bin/git push", "push"),
+                ("git.exe push", "push"), ("hub push", "push"), ("git-push origin b", "push"), ("$G push origin b",
+                 "push"),
+                ("\"$G\" -C a commit -m x", "commit"), ("$D/git push", "push"), ("$G run x", None), ("$G", None),
+                ("npm push", None), ("gh pr merge", None)]:
+            with self.subTest(text=text):
+                call = self.sh.git_call(self.read(text).commands[0])
+                self.assertEqual(call and call.sub, sub)
+
+    def test_shell_reader_keeps_every_meaning_a_name_may_have(self):
+        self.check([
+            ("f() { git push; }; f() { a; }; f", ["a"]),
+            ("f() { git push; }; (f() { a; }); f", ["git push"]),
+            ("f() { git push; }; f() { a; } & f", ["git push"]),
+            ("if x; then f() { git push; }; else f() { a; }; fi; f", ["x", "git push", "a"]),
+            ("git() { a; }; git push", ["a"]),
+            ("git() { a; }; unset -f git; git push", ["unset -f git", "git push"]),
+            ("if x; then git() { a; }; fi; git push", ["x", "a", "git push"]),
+            ("while x; do f; f() { git push; }; done", ["x", "git push", "f"]),
+            ("trap f EXIT; f() { git push; }", ["git push", "f"]),
+            ("f() { git push; }; bash -c f; export -f f; bash -c f", ["f", "export -f f", "git push"]),
+            ("f() { git push $1; f b; }; f a", ["git push a", "git push b", "git push b", "git push ?", "f b"]),
+            ("f() { command f; }; f", ["f"]),
+            ("alias g='git push'\ng origin main", ["alias g=git push", "git push origin main", "g origin main"]),
+            ("alias git='git --no-pager'; git push", ["alias git=git --no-pager", "git --no-pager push", "git push"]),
+            ("alias p='x; git push'\np origin \"$A\"",
+             ["alias p=x; git push", "x", "git push origin ?", "p origin ?"]),
+        ])
+        self.assertTrue(self.read("f() { f; f; f; }; f").sure)
+
+    def test_shell_reader_gives_a_group_the_input_that_reaches_it(self):
+        push = ["git push"]
+        self.check([
+            ("echo 'git push' | { bash; }", ["echo git push"] + push),
+            ("echo 'git push' | (cd a && sh)", ["echo git push", "cd a"] + push),
+            ("{ bash; } <<< 'git push'", push),
+            ("(sh; b) <<'EOF'\ngit push\nEOF\nc", push + ["b", "c"]),
+            ("if a; then sh; fi <<< 'git push'", ["a"] + push),
+            ("f() { bash; }; echo 'git push' | f", ["echo git push"] + push),
+            ("f() { bash; }; f <<EOF\ngit push\nEOF", push),
+            ("bash -c bash <<< 'git push'; eval sh <<< 'git push'", push + push),
+            ("while a; do sh; done <<EOF\ngit push\nEOF", ["a"] + push),
+            ("cat <<EOF | { sh; }\ngit push\nEOF", ["cat"] + push),
+            ("if ! exec <<< 'git push'; then a; fi && sh", ["a"] + push),
+            ("(exec <<< 'git push'); sh", ["sh"]),
+            ("{ exec <<< 'git push'; } <<< 'git pull'; sh", ["sh"]),
+        ])
+
+    def test_shell_reader_follows_a_git_alias(self):
+        config = {"p": "push", "pm": "push origin main", "sh": "!cd x && git push origin", "loop": "loop",
+                  "st": "status -s"}
+        for text, want in [
+                ("git p origin main", ["git push origin main"]),
+                ("git pm --tags", ["git push origin main --tags"]),
+                ("git -C a pm", ["git -C a push origin main"]),
+                ("git sh main", ["cd x", "git push origin main"]),
+                ("git st", ["git status -s"]),
+                ("git -c alias.q='push origin' q main", ["git -c alias.q=push origin push origin main"]),
+                ("git -c alias.q='!git push' q main", ["git push main"]),
+                ("git -c alias.Q=pm q", ["git -c alias.Q=pm push origin main"]),
+                ("git loop", ["git loop"]),
+                ("git nothing", ["git nothing"]),
+        ]:
+            with self.subTest(text=text):
+                got = self.read(text, alias=lambda folder, name: config.get(name))
+                self.assertEqual([" ".join(c.args) for c in got.commands], want)
+        self.assertEqual(self.words("git p origin main"), ["git p origin main"])
+        got = self.read("cd a; git sh main; git x",
+                        alias=lambda folder, name: config.get(name), top=lambda folder: "/w")
+        self.assertEqual([c.folders for c in got.commands], [("/w",), ("/w",), ("/w/x",), ("/w/a",)])
+
+    def test_shell_reader_marks_a_command_that_gets_more_arguments_later(self):
+        got = [(c.args, c.open) for c in self.read("echo main | xargs git push origin; git push").commands]
+        self.assertEqual(got[1:], [(["git", "push", "origin"], True), (["git", "push"], False)])
+
+    def folders(self, text, **disk):
+        return [" or ".join(str(f) for f in c.folders) for c in self.read(text, **disk).commands if c.args[0] == "git"]
+
+    def test_shell_reader_knows_the_folder_a_command_runs_in(self):
+        for text, want in [
+                ("cd a/b && git x", ["/w/a/b"]),
+                ("(cd a; git x); git y", ["/w/a", "/w"]),
+                ("cd /x || exit; git x; cd .. ; git y", ["/x", "/"]),
+                ("cd $D && git x; cd /y; git y", ["None", "/y"]),
+                ("cd a && cd - && git x", ["/w"]),
+                ("cd && git x; cd ~/r && git y", ["/home/u", "/home/u/r"]),
+                ("pushd a; git x; popd; git y", ["/w/a", "/w"]),
+                ("cd a | cat; git x", ["/w"]),
+                ("cd a & git x", ["/w"]),
+                ("env -C a git x; git y", ["/w/a", "/w"]),
+                ("if z; then cd a; git x; fi; git y", ["/w/a", "/w/a or /w"]),
+                ("for d in a b; do (cd $d && git x); done", ["/w/a", "/w/b"]),
+                ("for d in a b; do cd $d; git x; cd ..; done; git y", ["/w/a", "/w/b", "/w"]),
+                ("X=$(cd a && git x); git y", ["/w/a", "/w"]),
+                ("bash -c 'cd a; git x'; git y", ["/w/a", "/w"]),
+                ("eval 'cd a'; git x", ["/w/a"]),
+                ("cd -P a; git x", ["/w/a"]),
+                ("export CDPATH=/z; cd a; git x", ["None or /w"]),
+                ("ssh h git x", ["None"]),
+                ("cd \"$(git rev-parse --show-toplevel)\" && git x", ["/w", "None"]),
+                ("case x in x) cd a ;& y) git x;; esac", ["/w or /w/a"]),
+                ("bash <<'EOF'\ncd a\ngit x\nEOF\ngit y", ["/w/a", "/w"]),
+                (". /dev/stdin <<'EOF'\ncd a\nEOF\ngit x", ["/w/a"]),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.folders(text), want)
+        self.assertEqual(self.folders("cd \"$(git rev-parse --show-toplevel)\" && git x", top=lambda f: "/up"),
+                         ["/w", "/up"])
+
+    def test_shell_reader_knows_that_a_step_can_fail(self):
+        """A folder that is not there yet: `&&` only goes on when the step worked, a new line goes on anyway."""
+        gone = {"is_dir": lambda f: not f.startswith("/w/new")}
+        for text, want in [
+                ("cd new && git x", ["/w/new"]),
+                ("cd new; git x", ["/w/new or /w"]),
+                ("mkdir new && cd new && git x\ngit y", ["/w/new", "/w/new or /w"]),
+                ("cd new || exit 1\ngit x", ["/w/new"]),
+                ("cd new || { echo no; exit 1; }; git x", ["/w/new"]),
+                ("cd new || true; git x", ["/w/new or /w"]),
+                ("set -e\ncd new\ngit x", ["/w/new"]),
+                ("set -euo pipefail; mkdir new && cd new; git x", ["/w/new or /w"]),
+                ("if cd new; then git x; else git y; fi", ["/w/new", "/w"]),
+                ("if ! cd new; then git x; fi; git y", ["/w", "/w or /w/new"]),
+                ("cd new && popd || git x", ["/w/new or /w"]),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.folders(text, **gone), want)
+
+    def test_shell_reader_knows_the_branch_the_text_switches_to(self):
+        """`@` is the branch that is checked out now; nothing is one that is not a branch (a commit)."""
+        here = {"has_branch": lambda folder, name: name in ("main", "topic", "old"), "top": lambda folder: "/w"}
+        for text, want in [
+                ("git x", "@"),
+                ("git checkout -b new && git x", "new"),
+                ("git checkout -b new; git x", "new or @"),
+                ("git fetch && git checkout -b new && git add . && git x", "new"),
+                ("git checkout main && git pull; git switch -c new && git x", "new"),
+                ("git checkout topic && git x", "topic"),
+                ("git switch topic && cd sub && git x", "topic"),
+                ("git checkout README.md && git x", "@"),
+                ("git checkout main -- file && git x", "@"),
+                ("git checkout -- main && git x", "@"),
+                ("git checkout --track origin/topic && git x", "topic"),
+                ("git checkout -b new main && git checkout - && git x", "@"),
+                ("git checkout --detach && git x", ""),
+                ("git switch --orphan new && git x", "new"),
+                ("git branch -M main && git x", "main"),
+                ("git checkout -b $B && git x", "?"),
+                ("(git checkout topic); git x", "topic or @"),
+                ("if z; then git checkout main; fi; git x", "main or @"),
+                ("set -e; git checkout topic; git x", "topic"),
+                ("git -C a checkout topic && git x", "topic"),
+                ("git rebase main topic && git x", "topic"),
+                ("git rebase --onto main old topic && git x", "topic"),
+                ("git rebase -i main && git x", "@"),
+                ("git stash branch new && git x", "new"),
+                ("git stash branch new stash@{1} && git x", "new"),
+                ("git symbolic-ref HEAD refs/heads/new && git x", "new"),
+                ("git symbolic-ref HEAD && git x", "@"),
+                ("gh pr checkout 5 && git x", "?"),
+                ("(cd $D && git checkout topic); git x", "@ or topic"),
+                ("f() { git checkout -b new; }; f; git x", "new or @"),
+                ("bash <<'EOF'\ngit checkout topic\nEOF\ngit x", "topic or @"),
+                ("bash <<'EOF' && git x\ngit checkout topic\nEOF", "topic"),
+                ("echo 'git checkout topic' | sh; git x", "@ or topic"),
+                ("git checkout -b new & wait; git x", "new or ? or @"),
+                ("! git checkout -b new && git y & wait; git x", "? or new or @"),
+        ]:
+            with self.subTest(text=text):
+                got = [c.branches for c in self.read(text, **here).commands if c.args == ["git", "x"]]
+                self.assertEqual([" or ".join(b).replace("\0", "?").replace("\1", "@") for b in got], [want])
+
+    def test_shell_reader_knows_that_commands_run_at_the_same_time(self):
+        """Something in the background, or in another part of a pipeline, may switch the branch at any moment."""
+        here = {"has_branch": lambda folder, name: name in ("main", "topic"), "top": lambda folder: "/w",
+                "alias": lambda folder, name: {"co": "checkout"}.get(name)}
+        for text, may in [
+                ("git x & git co main", "main"),
+                ("{ git checkout -b new && git x; } & git switch main", "main"),
+                ("git switch main & git checkout -b new && git x", "main"),
+                ("git switch main & wait; git checkout -b new; git x", "main"),
+                ("{ git switch main; git switch topic; } & git x", "main"),
+                ("{ git switch main; exit 1; } & git x", "main"),
+                ("while read -r l; do git checkout -b new && git x; git switch main & done", "main"),
+                ("f() { git switch main & }; f; git checkout -b new && git x", "main"),
+                ("bash -c 'git switch main &'; git checkout -b new && git x", "main"),
+                ("(git switch main; git switch topic) | git x", "main"),
+                ("git switch main | (git checkout -b new && git x)", "main"),
+                ("git switch topic | git checkout -b new | git x", "topic"),
+                ("{ git switch main; exit 1; } | cat; git x", "main"),
+                ("cat f | if grep -q x; then git switch main; exit; fi; git x", "main"),
+                ("git x < <(git switch main)", "@"),
+                ("git x > >(git switch main)", "main"),
+                ("cat < <(git switch main); git checkout -b new && git x", "main"),
+                ("trap 'git switch main' DEBUG; git x", "main"),
+                ("trap 'git switch main' ERR; false; git x", "main"),
+                ("f() { git switch main; }; trap f USR1; git checkout -b new && git x", "main"),
+        ]:
+            with self.subTest(text=text):
+                got = [c.branches for c in self.read(text, **here).commands if c.args == ["git", "x"]]
+                self.assertEqual(len(got), 1)
+                self.assertTrue({may.replace("@", self.sh.BRANCH), self.sh.UNKNOWN} & set(got[0]), got)
+        for text, want in [  # and it says no more than that
+                ("npm run dev & git checkout -b new && git x", "new"),
+                ("sleep 9 & wait; git switch topic && git x", "topic"),
+                ("git checkout -b new 2>&1 | tail -3 && git x", "@ or new"),
+                ("(git switch main; git checkout -b new) 2>&1 | tail -3; git x", "@ or main or new"),
+                ("(git switch main && git checkout -b new) 2>&1 | tail -3; git x", "@ or main or new"),
+                ("trap 'rm -rf t' EXIT; trap 'exit 1' INT TERM; git checkout -b new && git x", "new"),
+                ("diff <(git show main:f) <(git show topic:f); git checkout -b new && git x", "new"),
+        ]:
+            with self.subTest(text=text):
+                got = [c.branches for c in self.read(text, **here).commands if c.args == ["git", "x"]]
+                self.assertEqual([" or ".join(sorted(b)).replace("\0", "?").replace("\1", "@") for b in got], [want])
+
+    def test_shell_reader_knows_the_branch_where_c_leads(self):
+        """git -C FOLDER works in another repository, which has a branch of its own."""
+        here = {"top": lambda folder: "/w/" + folder.split("/")[2] if folder.count("/") > 1 else "/w"}
+        got = self.read("git -C a checkout -b new && git -C a/b x && git -C b x && git x", **here).commands
+        self.assertEqual([c.branches for c in got[1:]], [("new",), (self.sh.BRANCH,), (self.sh.BRANCH,)])
+        for text, want in [  # a submodule is another repository too
+                ("git submodule foreach 'git checkout main'; git x; git -C a y", ["@", "?"]),
+                ("git submodule foreach git fetch; git x; git -C a y", ["@", "@"]),
+                ("git rebase -x 'git checkout main' b; git x; git -C a y", ["@ or main", "@"])]:
+            with self.subTest(text=text):
+                got = [c.branches for c in self.read(text, **here).commands if c.args[-1] in ("x", "y")]
+                self.assertEqual([" or ".join(b).replace("\0", "?").replace("\1", "@") for b in got], want)
+
+    def test_shell_reader_knows_the_branch_of_a_new_worktree(self):
+        here = {"has_branch": lambda folder, name: name == "topic",
+                "top": lambda folder: "/w" if (folder + "/").startswith("/w/") else None}
+        for text, want in [
+                ("git worktree add ../new && cd ../new && git x", "new"),
+                ("git worktree add -b topic2 ../new main && cd ../new && git x", "topic2"),
+                ("git worktree add ../new topic && cd ../new && git x", "topic"),
+                ("git worktree add --detach ../new && cd ../new && git x", ""),
+                ("git worktree add ../new; git x", "@"),
+                ("git worktree add sub/new && git x", "@"),
+                ("git worktree add sub/new && cd sub/new/a && git x", "new"),
+                ("git worktree add sub/new && git -C sub/new checkout topic && git x", "@"),
+                ("git worktree list && git x", "@"),
+        ]:
+            with self.subTest(text=text):
+                got = [c.branches for c in self.read(text, **here).commands if c.args == ["git", "x"]]
+                self.assertEqual([" or ".join(b).replace("\0", "?").replace("\1", "@") for b in got], [want])
+
+    def test_shell_reader_keeps_the_settings_in_front_of_a_command(self):
+        for text, want in [
+                ("GIT_DIR=/r/.git git x", {"GIT_DIR": "/r/.git"}),
+                ("A=1 env B=2 git x", {"A": "1", "B": "2"}),
+                ("export GIT_DIR=/r/.git; git x", {"GIT_DIR": "/r/.git"}),
+                ("GIT_DIR=/r/.git; git x", {}),
+                ("GIT_DIR=$D git x", {"GIT_DIR": "\0"}),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual([dict(c.env) for c in self.read(text).commands if c.args[0] == "git"], [want])
+
+    def test_shell_reader_lists_the_files_a_command_writes(self):
+        for text, want in [
+                ("echo x > a 2>&1", ["a"]), ("echo x >> \"b c\" 2>e", ["b c", "e"]), ("x &> l", ["l"]),
+                ("x >| f <in", ["f"]), ("x 2>/dev/null", ["/dev/null"]), ("x > $F", ["\0"]), ("x <> f", ["f"]),
+                ("{ x; } > g", ["g"]), ("for i in 1; do x; done > h", ["h"]),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual([w for c in self.read(text).commands for w in c.writes], want)
+
+    def test_shell_reader_hides_only_text_that_is_never_run(self):
+        push = "git push origin main"
+        for text in [
+                f"echo 'never run: {push}'", f"printf '%s\\n' \"a {push}\" b",
+                f"git commit -m 'docs: why {push} blocks'",
+                f"git commit -am \"a {push}\" --amend", f"git commit --message='a {push}'",
+                f"grep -rn 'a {push}' docs",
+                f"git log --oneline --grep='a {push}'", f"git status # {push}",
+                f"gh pr create --title 'a {push}' --body \"b {push}\"", f"gh issue comment 4 -b 'a {push}'",
+                f"git commit -F - <<'EOF'\n{push}\nEOF", f"git commit -m \"$(cat <<'EOF'\n{push}\nEOF\n)\"",
+                f"cat > notes.md <<'EOF'\n{push}\nEOF\ngit add notes.md && git commit -m x",
+                f"gh pr create --body \"$(cat <<'EOF'\n{push}\nEOF\n)\" --title x", f"rg -n 'a {push}' .",
+                f"tee -a notes.md <<EOF >/dev/null\n{push}\nEOF",
+        ]:
+            with self.subTest(hidden=text):
+                r = self.read(text)
+                self.assertTrue(r.sure)
+                self.assertNotIn(push, r.masked)
+                self.assertEqual(len(r.masked), len(text))
+        for text in [
+                push, f"echo '{push}' | sh", f"echo '{push}' > x.sh; bash x.sh",
+                f"cat > x.sh <<'EOF'\n{push}\nEOF\n./x.sh",
+                f"cat > x.sh <<'EOF'\n{push}\nEOF\nchmod +x x.sh && make", f"python3 -c 'x(\" {push}\")'",
+                f"echo \"$({push})\"", f"bash -c \"$(cat <<'EOF'\n{push}\nEOF\n)\"", f"eval \"$(echo ' {push}')\"",
+                f"cat <<EOF\n$({push})\nEOF", f"echo a && {push}", f"sed -i 's/ {push}//' x", f"foo ' {push}'",
+                f"git commit -m 'unfinished {push}", f"echo ' {push}' > .git/hooks/pre-push", f"`echo ' {push}'`",
+                f"git -c alias.x='! {push}' x", f"echo ' {push}' | tee x | bash", f"$(echo ' {push}')",
+                f"echo ' {push}' > >(bash)", f"$X ' {push}'", f"source /dev/stdin <<< ' {push}'",
+                f"echo() {{ eval \"$@\"; }}; echo ' {push}'", f"alias echo=eval\necho ' {push}'",
+                f"echo ' {push}'; $_",
+                f"echo ' {push}' | {{ bash; }}", f"{{ echo ' {push}'; }} | (cd a; sh)",
+        ]:
+            with self.subTest(kept=text):
+                self.assertIn(push, self.read(text).masked)
+
+    def test_shell_reader_says_when_it_is_not_sure(self):
+        for text in ["git push 'x", "git push \"x", "echo $(git push", "cat <<EOF\nx", "coproc git push",
+                     "git push )", "( ((cd a && cat <<'E'\nx\nE\n) & ) )",
+                     "select x in a b; do git push; done", "echo `git push", "if x; then git push", "echo ${x"]:
+            with self.subTest(text=text):
+                r = self.read(text)
+                self.assertFalse(r.sure)
+                self.assertEqual(r.masked, text)
+        for text in ["git push", "a && b || c; d | e", "echo \"$(a)\" ${b:-c} $((1+2))", "x=(a b); echo \"${x[@]}\""]:
+            with self.subTest(text=text):
+                self.assertTrue(self.read(text).sure)
+
+    def test_shell_reader_misses_nothing_that_bash_runs(self):
+        """Runs each text in a real bash, with a stand-in for git that only writes down its folder and its words."""
+        if not shutil.which("bash"):
+            self.skipTest("no bash here")
+        tmp = Path(tempfile.mkdtemp(prefix="rk_reader_")).resolve()
+        self.addCleanup(shutil.rmtree, str(tmp), True)
+        log = tmp / "log"
+        (tmp / "bin").mkdir()
+        (tmp / "w" / "a" / "b").mkdir(parents=True)
+        (tmp / "w" / "list").write_text("main\ndev\n", encoding="utf-8")
+        stub = tmp / "bin" / "git"
+        # one write for each call, so that two calls at the same time do not mix
+        stub.write_text("#!/bin/sh\nr=$PWD; for x in git \"$@\"; do r=$r$(printf '\\037')$x; done; "
+                        "printf '%s\\036' \"$r\" >> \"$LOG\"\nif [ \"$1\" = branch ]; then echo topic; fi\n",
+                        encoding="utf-8")
+        stub.chmod(0o755)
+        env = {"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "LOG": str(log), "HOME": str(tmp / "w")}
+        ran = 0
+        for text in SHELL_TEXTS:
+            log.write_text("", encoding="utf-8")
+            subprocess.run(["bash", "-c", text], cwd=str(tmp / "w"), env=env, capture_output=True, timeout=30)
+            calls = [c.split("\037") for c in log.read_text(encoding="utf-8").split("\036") if c]
+            got = self.sh.read(text, folder=str(tmp / "w"), env={"HOME": str(tmp / "w")}, is_dir=os.path.isdir).commands
+            left = [(c.folders, c.args, c.open) for c in got if c.args[0].rsplit("/", 1)[-1] == "git"]
+            with self.subTest(text=text):
+                self.assertTrue(calls, "this text runs nothing")
+                for folder, *args in calls:
+                    ran += 1
+                    self.assertTrue(any((folder in f or None in f) and _reads_as(a, args, o) for f, a, o in left),
+                                    f"bash ran {args} in {folder}; the reader found {left}")
+        self.assertGreater(ran, 100)
+
+    def test_shell_reader_never_fails_and_stays_fast(self):
+        rnd = random.Random(20261227)
+        parts = ["git push", "origin main", "'", '"', "`", "$(", ")", "(", "{", "}", ";", "&&", "||", "|", "&", "\n",
+                 " ", "<<EOF\n", "EOF\n", "<<<", ">", "<", ">(", "${", "$((", "))", "[[", "]]", "if", "then", "fi",
+                 "for x in", "do", "done", "case", "esac", ";;", "in", "#", "\\", "$x", "=", "a", "é", "\0", "*", "!"]
+        for _ in range(4000):
+            text = "".join(rnd.choice(parts) + rnd.choice(["", " "]) for _ in range(rnd.randint(1, 25)))
+            self.read(text)
+        for text in ["$(" * 5000, "(" * 20000, "a;" * 20000, "'" * 50001, "`" * 50001, "${" * 9000, "<<A " * 5000,
+                     "for x in 1 2 3; do " * 300, "{a,b}" * 5000, "x=$x$x$x$x;" * 400, "\\" * 50001, "bash -c '" * 5000,
+                     "echo " + "a " * 40000, "cat <<'E'\n" + "git push origin main\n" * 8000 + "E\n",
+                     "case x in " + "a) b;; " * 8000 + "esac", "\"$(" * 4000, "$((" * 9000, "a=(" * 9000]:
+            with self.subTest(text=text[:20]):
+                t0 = time.process_time()
+                self.read(text)
+                self.assertLess(time.process_time() - t0, 4)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
