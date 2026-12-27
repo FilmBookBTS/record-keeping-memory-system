@@ -171,10 +171,9 @@ The full design and why each rule exists: [docs/EVOLUTION.md](docs/EVOLUTION.md)
 
 This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in a folder on your computer that you connect in Claude Desktop.
 
-1. Download `chat-edition-1.0.3.zip` (or open [`chat-edition/`](chat-edition/)) and pick the skills you want: `record-keeping`, `verify-facts`, `roast`.
-2. Make a ZIP file of each skill's folder.
-3. In claude.ai, open **Customize > Skills** and upload each ZIP file. If your sidebar shows **Plugins** instead, use **Add > Upload plugin**.
-4. In your Project, say "set up record keeping for this project", and follow the two steps Claude gives you.
+1. From the [latest release](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest), download the ZIP file of each skill you want: `skill-record-keeping`, `skill-verify-facts` or `skill-roast`. Don't unzip it.
+2. In claude.ai, open **Customize > Skills** and upload each ZIP file. If your sidebar shows **Plugins** instead, use **Add > Upload plugin**.
+3. In your Project, say "set up record keeping for this project", and follow the two steps Claude gives you.
 
 > [!WARNING]
 > These skills rely on the model following them. Nothing blocks an unchecked status claim. For enforcement, use the Claude Code edition. Details: [chat-edition/README.md](chat-edition/README.md).

@@ -31,6 +31,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   the records. With no repository it keeps one `RECORDS.md`, says plainly when a change is not saved yet, and gives the
   rows to save. Its description now names the moments to use it in chats. `chat-edition/README.md` has the
   setup steps for Projects and connected folders.
+- **Each chat skill is ready to upload** (`REG-081`): the release now has one `skill-<name>` ZIP per skill, with the
+  skill's folder at the top, so nobody has to unzip and zip again. The skills no longer set `background`, a field the
+  Agent Skills format does not define and Anthropic's skill checker rejects. Links in the chat-edition README work
+  from inside its ZIP.
 
 ## 1.0.3 — 2026-12-12
 

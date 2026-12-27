@@ -1,7 +1,6 @@
 ---
 name: record-keeping
 description: Use when stating status ("where are we", "what's open", "is X done"), before asking the owner a question, when the owner picks an option, gives a go-ahead, or changes or corrects a decision, when they ask what was already decided, when starting, wrapping up or resuming a chat, after a compaction, when setting up record keeping or a decision log, when editing records/ or RECORDS.md, or when one owner message answers several workstreams (Rapid Fire). Covers Claude Code and Claude chats. Do not load for one-off factual questions in a project that keeps no records.
-background: false
 ---
 
 # Record-Keeping & Orchestration Skill

@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +79,32 @@ class TestCrossEditionParity(unittest.TestCase):
             self.assertLessEqual(len(desc), 1024, name)
             self.assertNotRegex(desc, r"[<>]", name)
         self.assertNotIn("08_MINIMAL", (ROOT / "chat-edition/record-keeping/SKILL.md").read_text(encoding="utf-8"))
+
+    def test_reg081_skills_use_only_the_fields_of_the_agent_skills_format(self):
+        allowed = {"name", "description", "license", "allowed-tools", "metadata", "compatibility"}
+        for name in SKILLS:
+            front = (ROOT / "chat-edition" / name / "SKILL.md").read_text(encoding="utf-8").split("---\n")[1]
+            self.assertLessEqual(set(re.findall(r"^([\w-]+):", front, re.M)), allowed, name)
+
+    def test_reg081_each_skill_has_a_zip_that_is_ready_to_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "dist"
+            r = run(sys.executable, "-I", "tools/build_release.py", "--out", str(out))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            sums = (out / "SHA256SUMS").read_text(encoding="utf-8")
+            for name in SKILLS:
+                zname = f"skill-{name}-{VERSION}.zip"
+                self.assertIn(zname, sums)
+                with zipfile.ZipFile(out / zname) as z:
+                    self.assertEqual(sorted(z.namelist()), [f"{name}/LICENSE", f"{name}/SKILL.md"])
+                    self.assertEqual(z.read(f"{name}/SKILL.md"), (ROOT / "chat-edition" / name / "SKILL.md").read_bytes())
+
+    def test_reg081_chat_edition_readme_links_work_from_its_own_zip(self):
+        text = (ROOT / "chat-edition/README.md").read_text(encoding="utf-8")
+        for target in re.findall(r"\]\(([^)#]+)\)", text):
+            if not target.startswith("https://"):
+                self.assertNotIn("..", target)
+                self.assertTrue((ROOT / "chat-edition" / target).is_file(), target)
 
     def test_skills_identical_in_plugin_and_chat_edition(self):
         for name in SKILLS:

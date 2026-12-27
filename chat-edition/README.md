@@ -26,8 +26,10 @@ the questions still open. Where you keep that file decides who saves it.
 
 ## Set it up (about five minutes)
 
-1. Download the `chat-edition` ZIP from the [latest release](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest)
-   and unzip it. Make a new ZIP file of each skill folder you want. `record-keeping` is the one that keeps your records.
+1. From the [latest release](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest),
+   download the ZIP file of each skill you want: `skill-record-keeping`, `skill-verify-facts` or `skill-roast`. Don't
+   unzip it. (On a Mac, Safari may unzip downloads by itself. If you get a folder, right-click it and choose
+   **Compress**.) `record-keeping` is the one that keeps your records.
 2. In claude.ai, open **Customize > Skills**, click **+**, then **Create skill**, then **Upload a skill**. If your
    sidebar shows **Plugins** instead, use **Add > Upload plugin**. Code execution must be on in **Settings >
    Capabilities** (it may be called **Create and edit files**).
@@ -52,9 +54,9 @@ To check it, start a new chat in the same Project and ask `Where are we?`. The a
   that chat.
 - **Keep passwords, keys and private customer details out of `RECORDS.md`.** Claude reads the whole file.
 
-For checks that block a reply or a commit, use [`plugins/rk-guard/`](../plugins/rk-guard/) with
-[`starter-template/`](../starter-template/) in Claude Code. If your project has a `records/` folder from that starter,
+For checks that block a reply or a commit, use [`plugins/rk-guard/`](https://github.com/FilmBookBTS/record-keeping-memory-system/tree/main/plugins/rk-guard) with
+[`starter-template/`](https://github.com/FilmBookBTS/record-keeping-memory-system/tree/main/starter-template) in Claude Code. If your project has a `records/` folder from that starter,
 the same skill uses its scripts instead of `RECORDS.md`.
 
 Tested so far: simulated chats and connected folders with invented data, run through headless Claude Code. A run in
-the live Claude app is still to come. What each edition enforces on each host: [docs/COMPATIBILITY.md](../docs/COMPATIBILITY.md).
+the live Claude app is still to come. What each edition enforces on each host: [docs/COMPATIBILITY.md](https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/COMPATIBILITY.md).
