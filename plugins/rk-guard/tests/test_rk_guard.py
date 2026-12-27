@@ -12,7 +12,9 @@ import itertools
 import json
 import os
 import random
+import re
 import shutil
+import signal
 import string
 import subprocess
 import sys
@@ -1904,7 +1906,9 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
 
     def test_reg055_repeated_words_do_not_stall_the_hook(self):
         for i, text in enumerate(("PR 1 is " + "both " * 40 + "very merged.", "PR 1: " + "both " * 40 + "very merged.",
-                                  "It is " + "no longer still not " * 30 + "x merged.")):
+                                  "It is " + "no longer still not " * 30 + "x merged.",
+                                  "PR 1 is not " + "ever " * 40 + "x merged.",
+                                  "PR 1 was closed without " + "ever " * 40 + "x being merged.")):
             with self.subTest(text=text[:30]):
                 start = time.monotonic()
                 self._coord(f"rep-{i}", "mcp__hearthbot__post_message", {"text": text})
@@ -2555,6 +2559,169 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                 "I made sure that CI is green and PR 1 is merged.",
                 "Make sure that CI is green and I see that PR 1 is merged.",
                 "Make sure that CI is green and PR 1 is merged, and the repo is public."))
+
+    # --- the outside review of those corrections (2026-12-27)
+
+    def test_reg055_no_pattern_slows_down_on_a_repeated_word(self):
+        """A group that repeats and offers one word twice doubles the work with every repeated word. So every two words
+        of every pattern are tried here, one of them many times."""
+        hook, slow, words = self._hook(), [], set()
+
+        def stop(*_):
+            raise TimeoutError
+
+        def timed(run, *what):
+            signal.setitimer(signal.ITIMER_VIRTUAL, 0.5)  # processor time; an ordinary search takes 0.00005 seconds
+            try:
+                run()
+            except TimeoutError:
+                slow.append(what)
+            finally:
+                signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+
+        before = signal.signal(signal.SIGVTALRM, stop)
+        try:
+            for name, rx in vars(hook).items():
+                if isinstance(rx, hook.LazyRe) and re.search(r"\)[*+{]", rx.args[0]):
+                    text = re.sub(r"\\[A-Za-z]|\(\?P<\w+>", " ", rx.args[0])
+                    own = sorted({"1", "x", *re.findall(r"[A-Za-z]+", text)})
+                    words.update(own)
+                    for first, again in itertools.product(own, own):
+                        timed(lambda: rx.search(f"{first} " + f"{again} " * 20 + "!"), name, first, again)
+                        if len(slow) > 5:
+                            break
+            for word in sorted(words) if not slow else ():
+                for text in ("PR 1 is not {}x merged.", "PR 1 was closed without {}x being merged.",
+                             "All {}x PRs are merged, and CI is {}green."):
+                    timed(lambda: hook.live_claims(text.format(*[f"{word} " * 20] * 2)), text, word)
+        finally:
+            signal.signal(signal.SIGVTALRM, before)
+        self.assertGreater(len(words), 300)
+        self.assertEqual(slow, [])
+
+    def test_reg055_a_long_reply_of_one_kind_is_read_in_time(self):
+        hook = self._hook()
+        for piece in ("please make sure that PR 1 is merged and ", "make sure ", "now then please let me ", "you will ",
+                      "I really really don't say ", "PRs (PR 1) are ", "both PRs, PR 1, ", "all PRs merged PR 1 and ",
+                      "PR 1 (docs) and ", "PR 1 (site) ", "1 (site live ", "didn't merge the new ", "did merge the PR ",
+                      "PR 1, and did merge ", "closed PR 1 without ", "closed without merging any of them, ",
+                      "Python 3.12.16 ", "opened without being merged ", "Go v1.0.4 release "):
+            with self.subTest(piece=piece):
+                took = []
+                for size in (5_000, 20_000):
+                    start = time.process_time()
+                    hook.live_claims(piece * (size // len(piece)))
+                    took.append(time.process_time() - start)
+                self.assertLess(took[1], max(1, 8 * took[0]))  # four times the text: about four times the time
+
+    def test_reg055_a_release_named_after_a_tool_is_still_ours(self):
+        for facts in ({"live_facts": {}}, self._facts(), self._facts(False)):
+            self._table(facts, True, (
+                "The Python release v1.0.4 is published.", "Python release v1.0.4 is out.",
+                "The latest Git release v1.0.4 is published.", "Rust release v1.0.4 is out.",
+                "The new Python release v1.0.4 is live.", "The Python 1.0.4 release is out.", "The 1.0.4 release is out.",
+                "Yes, go v1.0.4 is out.", "So go 1.0.4 is published.", "Then go release v1.0.4 is out.",
+                "npm v1.0.4 is published.", "Docker v1.0.4 is published.", "iOS v1.0.4 is live.",
+                "The new Android version 1.0.4 is out.", "And Windows 1.0.4 is out.", "npm v2.0.0 is published.",
+                "Python v1.0.4 is published.", "The new WordPress version 1.1.0 is live.", "Git v1.0 is published."))
+            self._table(facts, False, (
+                "Go 1.23.4 is out.", "Rust 1.84.0 is out.", "npm 10.9.2 is out.", "macOS 15.2.1 is available.",
+                "WordPress 6.7.1 is out.", "python 3.12.16 is out.", "Claude Code v2.1.0 is out.",
+                "Python v3.12.16 was released today."))
+
+    def test_reg055_a_list_shorter_than_its_number_is_not_all(self):
+        one, two = self._one_pr(True, False), self._one_pr(True, False, "2")
+        for facts in ({"live_facts": {}}, self._read(one), self._read(one, two),
+                      self._read(one, two, self._one_pr(False, True, "3"))):
+            self._table(facts, True, (
+                "All PRs are merged (PR 1).", "Both PRs are merged (PR 1).", "All other PRs are merged (PR 1).",
+                "Both PRs are merged: PR 1.", "Every PR is merged: PR 1.", "The two PRs are merged (PR 1).",
+                "All three PRs are merged (PR 1 and PR 2).", "All 3 open PRs are merged (PR 1 and PR 2).",
+                "Three of the four PRs are merged (PR 1 and PR 2).", "All thirteen PRs are merged (PR 1 and PR 2).",
+                "The dozen PRs are merged (PR 1 and PR 2).", "The two merged PRs are PR 1.",
+                "Both PRs (PR 1) are merged.", "PR 1 and PR 2 are approved, so all three PRs are merged."))
+        self._table(self._read(one, two), False, (
+            "The two PRs are merged (PR 1 and PR 2).", "All PRs are merged (PR 1 and PR 2).",
+            "Two of the three PRs are merged: PR 1 and PR 2.", "Both PRs are merged: PR 1 (docs) and PR 2 (site).",
+            "All 2 PRs are merged (PR 1, PR 2).", "The merged PRs: PR 1.", "Some PRs are merged (PR 1).",
+            "The two merged PRs are PR 1 and PR 2.", "Of all the PRs, PR 1 is merged.",
+            "Among the three PRs, PR 1 is merged.", "Both PRs are ready and PR 1 is merged.",
+            "I checked all three PRs: PR 1 and PR 2 are merged.", "The review of both PRs is done and PR 1 is merged.",
+            "PR 1 and PR 2 are approved, so both PRs are merged."))
+        texts = ("Both PRs are merged: PR 1 (docs) and PR 2 (live state).", "I merged PR 1 (docs) and PR 2 (site).",
+                 "PR 1 (docs), PR 2 (site): merged.", "Merged: PR 1 (the new page), PR 2 (docs).")
+        for other in ((True, False), (False, True), (False, False)):
+            self._table(self._read(one, self._one_pr(*other, "2")), other != (True, False), texts)
+        mixed = self._read(one, self._one_pr(False, True, "2"))
+        for facts in (mixed, self._read(one, two)):
+            self._table(facts, facts != mixed, (
+                "I merged PR 1 (docs), and PR 2 (site) is open.", "PR 1 is merged and PR 2 (live state) is open.",
+                "Two PRs: PR 1 is merged, PR 2 is open.", "The two PRs: PR 1 merged, PR 2 open.",
+                "PR 1 (docs) is merged, PR 2 (site) is open."))
+        self._table(mixed, False, ("PR 1 is merged (PR 2 is not).",))
+        self._table(self._read(one, two), True, (
+            "PR 1 (site live) and PR 2 (docs) are merged.", "PR 1 (docs) and PR 2 (still open) are merged.",
+            "PR 1 (site) is live.", "PR 1 (site) and PR 2 (docs) are live."))
+
+    def test_reg055_closing_several_without_merging_is_about_each(self):
+        texts = ("We closed PR 1 and PR 2 without merging them.", "We closed PR 1 and PR 2 without merging.",
+                 "We closed PR 1 and PR 2 instead of merging them.", "PR 1 and PR 2 were closed without being merged.",
+                 "We closed PR 1 and PR 2, and did not merge them.",
+                 "We closed PR 1 and PR 2 and have not merged them.",
+                 "We closed PR 1 and PR 2, and they are not merged.", "We closed PR 1 and PR 2: both are unmerged.",
+                 "We closed PR 1 and PR 2 (they are not merged).", "We closed PR 1 and PR 2, none merged.",
+                 "We closed PR 1 and PR 2, neither merged.", "We closed PR 1 and PR 2, none of them were merged.",
+                 "We closed PR 1, PR 2 without merging either.")
+        both = self._read(self._one_pr(False, False), self._one_pr(False, False, "2"))
+        self._table(both, False, texts)
+        for one, two in itertools.product(((True, False), (False, True), (False, False)), repeat=2):
+            if one != two or one != (False, False):
+                self._table(self._read(self._one_pr(*one), self._one_pr(*two, "2")), True, texts)
+        closed = self._read(self._one_pr(False, False))
+        self._table(closed, True, ("PR 1 was opened without being merged.", "PR 1 was opened instead of merged.",
+                                   "PR 1 was archived instead of merged.", "PR 1 was shipped rather than merged.",
+                                   "PR 1 was reopened without being merged."))
+        self._table(closed, False, ("PR 1 was approved without being merged.", "PR 1 is closed, without being merged."))
+        self._table({"live_facts": {}}, False, (
+            "Was PR 1 closed without being merged?", "Did you close PR 1 without merging it?",
+            "Was PR 1 closed without being merged, or is it still open?"))
+
+    def test_reg055_a_habit_is_not_an_instruction(self):
+        for facts in ({"live_facts": {}}, self._facts(False)):
+            self._table(facts, True, (
+                "We make sure that CI is green and PR 1 is merged.", "I make sure that CI is green and PR 1 is merged.",
+                "I always make sure that CI is green and PR 1 is merged.",
+                "I did make sure that CI is green and PR 1 is merged.",
+                "Our scripts make sure that CI is green and PR 1 is merged.",
+                "I managed to make sure that CI is green and PR 1 is merged.",
+                "We were able to make sure that CI is green and PR 1 is merged.",
+                "The tool helped us make sure that CI is green and PR 1 is merged.",
+                "I used the tool to make sure that CI is green and PR 1 is merged.",
+                "I definitely don't say PR 1 is merged.", "I still never claim PR 1 is merged.",
+                "We also do not say that PR 1 is merged."))
+            self._table(facts, False, (
+                "Can you make sure that CI is green and PR 1 is merged?",
+                "I will make sure that CI is green and PR 1 is merged.",
+                "I'll always make sure that CI is green and PR 1 is merged.",
+                "We need to make sure that CI is green and PR 1 is merged.",
+                "The next step is to make sure that CI is green and PR 1 is merged.",
+                "Let me make sure that CI is green and PR 1 is merged.",
+                "First, let's make sure that CI is green and PR 1 is merged.",
+                "Then please make sure that CI is green and PR 1 is merged.",
+                "Definitely don't say PR 1 is merged.", "Please never claim that PR 1 is merged."))
+
+    def test_reg055_did_not_merge_the_docs_pull_request(self):
+        for facts, blocked in (({"live_facts": {}}, True), (self._read(self._one_pr(True, False)), True),
+                               (self._read(self._one_pr(False, True)), False)):
+            self._table(facts, blocked, ("We didn't merge the docs PR.", "We did not merge the other open PR.",
+                                         "I didn't merge the latest PR."))
+        for good in (True, False):
+            self._table(self._facts(good), good, ("We didn't publish the new release.", "We didn't close the docs PR."))
+        self._table({"live_facts": {}}, False, (
+            "We didn't publish the post about the repo.", "We didn't close the shop for PR 1.",
+            "We didn't rename files in the repo.", "We didn't publish a release.", "We didn't release a new version.",
+            "We didn't close any other issue.", "We didn't close all the open issues.",
+            "We didn't deploy the new site theme."))
 
     def test_reg055_reads_expire(self):
         env = {**self.base_env, "RK_GUARD_ENABLED": "1", "RK_FRESH_MINUTES": "0.02"}
