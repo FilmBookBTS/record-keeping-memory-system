@@ -22,6 +22,7 @@ import re
 
 UNKNOWN = "\0"  # in a word: a piece only the shell will know
 BRANCH = "\1"   # in a word or in Command.branches: the branch that is checked out now
+PERHAPS = UNKNOWN * 2  # as the value of an exported variable: it may not be exported at all
 
 MAX_DEPTH = 30     # substitutions, groups and scripts inside each other
 MAX_STEPS = 60000  # commands and words read
@@ -98,6 +99,7 @@ _ANSI = re.compile(r"((?:[^'\\]|\\.)*)'", re.S)
 _ANSI_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|c(.)|(.))",
                           re.S)
 _ANSI_LETTERS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+_STRICT = re.compile(r"nounset|\b(?:set|(?:ba|da|z|k)?sh)\s+(?:[-+]\S+\s+)*-[A-Za-z]*u")  # set -u
 _SWITCHES = re.compile(r"checkout|switch|branch|rebase|stash|symbolic|worktree|alias|\$|`|\\\\|[\"']")
 _UNKNOWNS = re.compile("[\0\1]{2,}")
 _SETS = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)|<<=|>>=")  # in arithmetic: something gets a new value
@@ -170,7 +172,7 @@ class _IO:
 class _Doc:
     """One here-document whose body is still to come."""
 
-    __slots__ = ("end", "tabs", "quoted", "state", "number", "flags")
+    __slots__ = ("at", "end", "tabs", "quoted", "state", "number", "flags")
 
 
 def _either(a, b, unknown):
@@ -182,6 +184,16 @@ def _merge(a, b):
     if a is b:
         return a
     return {k: a[k] if k in a and k in b and a[k] == b[k] else UNKNOWN for k in {**a, **b}}
+
+
+def _exports(a, b):
+    """What is exported when A or B may be the case. A name that only one of them exports stays open, whatever is
+    assigned to it later."""
+    if a is b:
+        return a
+    out = _merge(a, b)
+    out.update((k, PERHAPS) for k in out if k not in a or k not in b or PERHAPS in (a[k], b[k]))
+    return out
 
 
 def _back(now, before, names):
@@ -217,7 +229,7 @@ class _State:
             setattr(s, k, new[k] if k in new else getattr(self, k))
         if "vars" in new and "exported" not in new and self.exported:  # what is exported shows the new values too
             now, old = s.vars, self.vars
-            s.exported = {k: v if now.get(k) == old.get(k) else _text(now.get(k, UNKNOWN))
+            s.exported = {k: v if v == PERHAPS or now.get(k) == old.get(k) else _text(now.get(k, UNKNOWN))
                           for k, v in self.exported.items()}
         return s
 
@@ -242,7 +254,7 @@ class _State:
     def lost(self):
         """The state when anything that the text changes may have changed."""
         return self.but(folders=(None,), before=(None,), stack=(), vars=dict.fromkeys(self.vars, UNKNOWN),
-                        exported=dict.fromkeys(self.exported, UNKNOWN), meanings=_meanings(self.meanings, {}),
+                        exported=dict.fromkeys(self.exported, PERHAPS), meanings=_meanings(self.meanings, {}),
                         branches={k: ((UNKNOWN,), (UNKNOWN,)) for k in (None, *self.branches)})
 
 
@@ -256,7 +268,7 @@ def _join(a, b):
         k: tuple(_either(x, y, UNKNOWN) for x, y in zip(a.names(k), b.names(k))) for k in {**a.branches, **b.branches}}
     return a.but(folders=_either(a.folders, b.folders, None), before=_either(a.before, b.before, None),
                  stack=a.stack if a.stack == b.stack else (), vars=_merge(a.vars, b.vars),
-                 exported=_merge(a.exported, b.exported), branches=branches, errexit=a.errexit and b.errexit,
+                 exported=_exports(a.exported, b.exported), branches=branches, errexit=a.errexit and b.errexit,
                  meanings=_meanings(a.meanings, b.meanings),
                  locals=None if a.locals is None or b.locals is None else _merge(a.locals, b.locals))
 
@@ -533,9 +545,10 @@ def _texts(args, i, short, long, flags, file_short, file_long):
 class _Shared:
     """What all readers of one text share."""
 
-    def __init__(self, env, is_dir, top, has_branch, alias, switches, last, known, steps):
+    def __init__(self, env, is_dir, top, has_branch, alias, switches, last, strict, known, places, steps):
         self.env, self.is_dir, self.top, self.has_branch, self.alias = env, is_dir, top, has_branch, alias
         self.known, self.found = known, []
+        self.places = places  # (text, position of a <<) -> where the body starts
         self.out, self.claims = [], []
         self.meanings = {}    # every meaning the text gives a name, wherever it does
         self.renamed = False  # whether a program of QUIET gets another meaning
@@ -549,6 +562,10 @@ class _Shared:
         self.switched = 0  # how often the text switches a branch
         self.racing = 0    # whether something else that runs now may switch the branch as well
         self.left = 0   # how often something may have left a shell, a function or a loop, or read a file
+        self.stops = 0    # how often set -e may have ended a shell
+        self.lenient = 0  # whether set -e does not count: in a condition, before && or ||, after !
+        self.strict = strict  # whether a shell in the text may refuse variables that are not set
+        self.unset = 0  # how often the text uses a variable that it does not set
         self.calling = []  # the functions that are being read, each one called by the one before
         self.frames = [_Frame("shell")]
         self.sure = True
@@ -572,10 +589,10 @@ class _Shared:
         return st.stands(name, *meanings)
 
     def mark(self):
-        return len(self.out), len(self.claims)
+        return len(self.out), len(self.claims), len(self.found)
 
     def back_to(self, mark):
-        """Forgets what was read since MARK: it is read again."""
+        """Forgets the commands since MARK."""
         del self.out[mark[0]:], self.claims[mark[1]:]
 
     def enter(self, kind):
@@ -611,6 +628,7 @@ class _Reader:
         self.flags = []   # what must hold for data at this point to go nowhere it could be run
         self.docs = []    # here-documents whose body starts after this line
         self.feed = None  # what the command before | prints
+        self.refused = None  # the state after the last command when it is a group whose redirect fails
         self.side = {}    # what a substitution or ${X:=...} changes while the words are read
         if depth > MAX_DEPTH:
             raise _Stop
@@ -645,6 +663,17 @@ class _Reader:
         if self.main:
             self.shared.claims.append((self.i, j, (), ()))
         self.i = j
+
+    def spot(self):
+        return self.i, list(self.docs), self.shared.mark()
+
+    def again(self, spot):
+        """Goes back to SPOT to read the same text once more, in another state. What stands further down keeps its
+        number, and what has been read of it is waiting again."""
+        self.i, docs, mark = spot
+        self.docs = list(docs)
+        self.shared.back_to(mark)
+        del self.shared.found[mark[2]:]
 
     def blank(self):
         """Skips to the next command or word: spaces, comments and new lines, with the here-documents after them."""
@@ -797,6 +826,7 @@ class _Reader:
             return st.vars.get("@")
         if name.isdigit():
             given, k = st.vars.get("@"), int(name[:6])
+            self.shared.unset += k > len(given or ())
             if not k or not isinstance(given, tuple) or any(UNKNOWN in word for word in given[:k]):
                 return None  # a word that nobody knows may be more than one
             return given[k - 1] if k <= len(given) else ""
@@ -808,6 +838,7 @@ class _Reader:
             return places[0] if len(places) == 1 and places[0] else UNKNOWN
         if value is None:
             value = self.shared.env.get(name)
+            self.shared.unset += value is None
         if value is None or not index:
             return (value[0] if value else "") if isinstance(value, tuple) else value
         words = value if isinstance(value, tuple) else (value,)
@@ -944,7 +975,7 @@ class _Reader:
 
     def captured(self, st, w, start, reader, close):
         flag, mark, side, docs = _Flag(False), len(self.shared.out), self.side, reader.docs
-        level, left = self.shared.maybe, self.shared.left
+        level, left, unset = self.shared.maybe, self.shared.left, self.shared.unset
         reader.flags.append(flag)
         reader.deeper(1)
         reader.docs = []
@@ -959,6 +990,8 @@ class _Reader:
         after = _join(ok, fail) or st
         self.side = side if after.branches is st.branches else {**side, "branches": after.branches}
         text = self.printed(mark, level) if self.shared.left == left else None
+        if self.shared.strict and self.shared.unset != unset:
+            text = None  # with set -u a command does not run when a variable in it is not set
         for c in self.shared.out[mark:]:
             c.hushed = True
         return None if text is None else text.rstrip("\n")
@@ -1042,17 +1075,18 @@ class _Reader:
         if self.i == start:
             self.shared.sure = False
             return
-        d.end, d.tabs, d.state, d.flags = "".join(w), tabs, st, None
+        d.at, d.end, d.tabs, d.state, d.flags = start, "".join(w), tabs, st, None
         d.number, io.stdin = self.shared.later()
         io.docs.append(d)
         self.docs.append(d)
 
     def bodies(self):
         """Reads the bodies of the here-documents whose line has just ended."""
-        docs, self.docs = self.docs, []
+        docs, self.docs, starts = self.docs, [], {}
         t = self.text
         for d in docs:
-            start = end = self.i
+            start = end = starts.setdefault(d.at, self.i)  # the turns of a loop share it
+            self.shared.places[t, d.at] = start
             while True:
                 if end >= self.n:
                     self.shared.sure = False  # the end word never comes
@@ -1080,6 +1114,15 @@ class _Reader:
             self.i = after
             text = "".join(w.values(t))
             self.shared.found[d.number] = re.sub(r"(?m)^\t+", "", text) if d.tabs else text
+
+    def behind(self):
+        """Reads the here-documents of a function that stand behind it in the text."""
+        docs, self.docs, self.n = self.docs, [], len(self.text)
+        for d in docs:
+            self.i = self.shared.places.get((self.text, d.at))
+            if self.i is not None:  # else the next reading of the whole text knows it
+                self.docs = [d]
+                self.bodies()
 
     def redirect(self, m, st, io):
         fd, op = m.group(1) or "", m.group(2) or m.group()
@@ -1125,24 +1168,22 @@ class _Reader:
             if words and self.reserved() in words:
                 return ok, fail
             st = _join(ok, fail) or st
-            start = self.i
-            docs, mark = len(self.docs), self.shared.mark()
+            start, spot = self.i, self.spot()
             ok, fail, early = self.and_or(st)
             self.space()
             if self.at("&"):
                 ok = fail = st
                 if self.shared.switches:
-                    self.i = start
-                    del self.docs[docs:]
-                    self.shared.back_to(mark)
+                    self.again(spot)
                     after = self.beside(st, lambda job: self.own_shell(job, self.whole))
                     if after:
                         ok = fail = st.but(branches=_join(after, st).branches)
                     self.space()
                 self.i += 1
-                for c in self.shared.out[mark[0]:]:
+                for c in self.shared.out[spot[2][0]:]:
                     c.maybe += 1  # nobody knows when
-            elif st.errexit and ok is not None:
+            elif st.errexit and not self.shared.lenient and ok is not None:
+                self.shared.stops += 1
                 self.shared.leave("shell", fail)
                 ok, fail = _join(ok, early), None
             else:
@@ -1192,14 +1233,12 @@ class _Reader:
 
     def part(self, st):
         """Reads one pipeline of a list. set -e does not count in it when && or || follows."""
-        start, docs, mark = self.i, len(self.docs), self.shared.mark()
+        spot, stops = self.spot(), self.shared.stops
         ok, fail = self.pipeline(st)
         self.space()
-        if st.errexit and (self.at("&&") or self.at("||")):
-            self.i = start
-            del self.docs[docs:]
-            self.shared.back_to(mark)
-            ok, fail = self.without_errexit(st, self.pipeline)
+        if self.shared.stops != stops and (self.at("&&") or self.at("||")):
+            self.again(spot)
+            ok, fail = self.leniently(self.pipeline, st)
             self.space()
         return ok, fail
 
@@ -1215,14 +1254,18 @@ class _Reader:
     def once(reading, *args):
         return reading(*args)
 
-    def without_errexit(self, st, reading):
-        if not st.errexit:
+    def leniently(self, reading, st, level=1):
+        """READING(st) reads commands where set -e does not count, also when they switch it on themselves. LEVEL 0: a
+        new shell, where it counts again."""
+        before, self.shared.lenient = self.shared.lenient, level
+        try:
             return reading(st)
-        return [s and s.but(errexit=True) for s in reading(st.but(errexit=False))]
+        finally:
+            self.shared.lenient = before
 
     def condition(self, st, word):
         """Reads the commands of an if, while or until up to WORD (then, do)."""
-        return self.without_errexit(st, lambda s: self.list(s, words=(word,)))
+        return self.leniently(lambda s: self.list(s, words=(word,)), st)
 
     def pipeline(self, st):
         negated = False
@@ -1234,14 +1277,12 @@ class _Reader:
             if m:
                 self.i = m.end()
                 self.space()
-        start, docs, mark, left = self.i, len(self.docs), self.shared.mark(), self.shared.left
+        spot, left = self.spot(), self.shared.left
         ok, fail, counts = self.parts(st, negated)
         if len(counts) > 1 and (any(counts) or self.shared.left != left):
-            self.i = start
-            del self.docs[docs:]
-            self.shared.back_to(mark)
+            self.again(spot)
             ok, fail, counts = self.parts(st, negated, counts, ok.branches)
-        return (fail, ok) if negated else (ok, fail)
+        return (fail, _join(ok, self.refused)) if negated else (ok, fail)
 
     def parts(self, st, negated, counts=None, after=None):
         """Reads the commands of one pipeline. Returns the two states after it, and how often each command switches
@@ -1262,7 +1303,7 @@ class _Reader:
 
         found, ends, flags, mark = [], [], [_Flag(True)], len(self.shared.out)
         self.flags.append(flags[0])
-        ok, fail = part(lambda s: self.without_errexit(s, self.command) if negated else self.command(s))
+        ok, fail = part(lambda s: self.leniently(self.command, s) if negated else self.command(s))
         self.flags.pop()
         self.space()
         while self.at("|") and not self.at("||"):
@@ -1289,7 +1330,7 @@ class _Reader:
 
     def command(self, st):
         """Reads one command: a simple one, a group, a loop, a test or a function."""
-        word = self.reserved()
+        word, self.refused = self.reserved(), None
         if word in ("", "time") and not self.at("("):
             return self.simple(st)
         self.shared.step()
@@ -1315,6 +1356,7 @@ class _Reader:
             flag.needs = (self.shared.quiet,)
         self.write(mark, io)
         self.deeper(-1)
+        self.refused = st if io.files else None  # "!" does not turn that result round
         return (result[0], _join(result[1], st)) if io.files else result
 
     def write(self, mark, io):
@@ -1479,10 +1521,10 @@ class _Reader:
         self.i += self.at(";")
         self.blank()
         self.shared.sure = self.shared.sure and word != "select"
-        start = self.i
+        start, docs = self.i, list(self.docs)
 
         def turn(state, value=UNKNOWN):
-            self.i = start
+            self.i, self.docs = start, docs + [d for d in self.docs if d not in docs]
             return self.then("do", state.set(**{name: value}) if name else state, ("done",))
 
         known = values and not any(UNKNOWN in v for v in values) and len(values) <= MAX_TURNS - self.shared.turns
@@ -1504,10 +1546,9 @@ class _Reader:
         return st, st
 
     def loop_while(self, st, word):
-        start, stop = self.i, [None]
+        stop = [None]
 
         def turn(state):
-            self.i = start
             ok, fail = self.condition(state, "do")
             go, stop[0] = (ok, fail) if word == "while" else (fail, ok)
             return self.then("do", go or state, ("done",))
@@ -1524,22 +1565,25 @@ class _Reader:
     def repeat(self, st, frame, turn):
         """Reads a loop when nobody knows how often it runs: TURN(state) reads it once. What a turn leaves behind is
         where the next one may start, so it is read again until that adds nothing. Returns every state it may end in."""
-        mark = self.shared.mark()
+        spot = self.spot()
         for k in range(5):
             more = _join(st, _join(turn(st), frame.again))
             if more == st or k == 4:
                 return more
-            self.shared.back_to(mark)
+            self.again(spot)
             st = more if k < 3 else more.lost()
 
     def define(self, name, st):
         """Reads the body of a function without listing its commands: they count when it is called."""
         self.blank()
-        start, mark = self.i, self.shared.mark()
+        start, docs, mark = self.i, list(self.docs), self.shared.mark()
         self.shared.enter("function")
         self.command(st)
         self.shared.frames.pop()
         self.shared.back_to(mark)
+        for d in self.docs:
+            if d not in docs:
+                d.flags = None  # a call can send it anywhere
         return (self.shared.define(st, name, (self.text, start, self.i)),) * 2
 
     def call(self, bodies, args, st, io):
@@ -1561,6 +1605,7 @@ class _Reader:
                 frame = self.shared.enter("function")
                 calling.append(body)
                 ok, fail = r.command(st.but(locals={}).set(**{"@": tuple(args[1:]) if again < 3 else UNKNOWN}))
+                r.behind()
                 calling.pop()
                 self.shared.frames.pop()
                 after = frame.after
@@ -1711,6 +1756,17 @@ class _Reader:
         added = [k for k in st.branches if k and len(k) > len(top) and (folder + "/").startswith(k + "/")]
         return max(added, key=len) if added else top or folder
 
+    def around(self, folder):
+        """The top folders that the repository of FOLDER may have. A folder that is not there yet may turn out to be one
+        of its own, or to belong to the repository around it."""
+        top, up = self.shared.top(folder) if folder else None, folder
+        if top or not folder:
+            return (top,)
+        while not top and up != "/":
+            up = posixpath.dirname(up)
+            top = self.shared.top(up)
+        return (folder, top) if top else (folder,)
+
     def inner(self, text, st, given=None):
         """Reads TEXT as a script of its own, whose commands read GIVEN. Returns the two states after it."""
         if UNKNOWN in text and not text.replace(UNKNOWN, "").strip():
@@ -1725,11 +1781,11 @@ class _Reader:
     def script(self, text, st, env, args=("",), errexit=False, given=None):
         """Reads TEXT as the script of a new shell: it sees what is exported and its own arguments."""
         seen = {k: UNKNOWN for k in st.vars if k not in env}
-        seen.update(env)
+        seen.update((k, UNKNOWN if v == PERHAPS else v) for k, v in env.items())
         seen["@"] = tuple(args[1:])
         child = st.but(vars=seen, exported=dict(env), errexit=errexit,
                        meanings=st.meanings if self.shared.shown else {})
-        return self.own_shell(st, lambda s: self.inner(text, s, given), child)
+        return self.own_shell(st, lambda s: self.leniently(lambda s: self.inner(text, s, given), s, 0), child)
 
     def run(self, args, st, env, io, glob=False, functions=True):
         """One simple command whose words are known. Lists it, or the commands that it runs. FUNCTIONS: its name may
@@ -2011,12 +2067,14 @@ class _Reader:
         if None in keys:  # it may be any repository
             keys.update(st.branches)
         branches = dict(st.branches)
-        for key in keys:
+        others = {top for folder in folders if folder and not new for top in self.around(folder)[1:]} - keys
+        for key in (*keys, *others):
             now, before = st.names(key)
             new = before if names == "-" else names
             if self.shared.racing:
                 new = _either(new, (UNKNOWN,), UNKNOWN)
-            branches[key] = (new, now) if sure else (_either(now, new, UNKNOWN), _either(before, now, UNKNOWN))
+            branches[key] = (new, now) if sure and key in keys else (
+                _either(now, new, UNKNOWN), _either(before, now, UNKNOWN))
         return st.but(branches=branches)
 
     def git(self, args, st, env, io, seen=()):
@@ -2034,7 +2092,10 @@ class _Reader:
             st = self.started(call, st, env, io, folders)
             return self.switch(call, st, (None,) if call.git_dir or call.work_tree or "GIT_DIR" in env else folders)
         if text.startswith("!"):
-            where = st.but(folders=tuple(self.shared.top(f) or f if f else None for f in folders))
+            tops = ()
+            for f in folders:
+                tops = _either(tops, self.around(f), None)
+            where = st.but(folders=tops)
             after = self.script(text[1:] + ' "$@"', where, env, ("", *call.rest), given=io.stdin)
             return [st.but(branches=s.branches) for s in after]
         words = _Reader(text, self.shared, self.depth + 1).only_words(st)
@@ -2138,8 +2199,10 @@ def read(text, folder="/", env=None, is_dir=None, top=None, has_branch=None, ali
     asks = (env or {}, is_dir or (lambda path: True), top or (lambda path: None),
             has_branch or (lambda path, name: True), alias or (lambda path, name: None))
     last, switches, known, steps = "$_" in text or "${_" in text, _SWITCHES.search(text) is not None, [], 0
+    strict = _STRICT.search(text) is not None
+    places = {}
     for _ in range(MAX_READINGS):
-        shared = _Shared(*asks, switches, last, known, steps)
+        shared = _Shared(*asks, switches, last, strict, known, places, steps)
         reader = _Reader(text, shared, 0, main=True)
         try:
             end = _join(_join(*reader.list(_State((folder,)))), shared.frames[0].after)
