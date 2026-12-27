@@ -42,9 +42,15 @@ the owner, repository and number. A very long answer that the host cuts off is n
 
 **What it does not prove.**
 
-- A claim worded outside its patterns is not caught, and neither is one inside a code block or a quotation.
+- A claim worded outside its patterns is not caught, and neither is one inside a code block or a quotation. Some
+  ordinary sentences look like claims and are blocked, such as "PR 1 mentions that the repo is public".
+- A short repository name means the folder's own repository when the names match. Without a checkout, any repository
+  with that name that was read counts, so name the owner when a fork exists.
+- Writes to GitHub are recognised for `git push`, `gh`, `curl` to `api.github.com` and connector tools. A script that
+  writes to GitHub in another way does not make earlier reads stale.
 - "CI is green" means that every check run listed for the head commit succeeded. A skipped run counts as not
-  proven, a job that has not been created yet cannot be seen, and commit statuses from older integrations are not read.
+  proven, `commits/NAME/check-runs` counts for an unnamed "CI" only when NAME is `main`, `master` or a branch that was
+  read, a job that has not been created yet cannot be seen, and commit statuses from older integrations are not read.
 - A failed read proves nothing, so "the release does not exist" cannot be supported. Neither can "renamed".
 - A site, a package registry, a scheduler or any system other than GitHub has no recognised read. Say what you saw and
   mark that clause "not checked yet".

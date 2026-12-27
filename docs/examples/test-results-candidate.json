@@ -167,6 +167,14 @@
      "pass"
     ],
     [
+     "test_reg055_a_condition_or_contraction_does_not_hide_a_claim",
+     "pass"
+    ],
+    [
+     "test_reg055_a_filter_cannot_move_a_value_to_another_field",
+     "pass"
+    ],
+    [
      "test_reg055_a_huge_command_or_answer_does_not_stop_the_hook",
      "pass"
     ],
@@ -247,6 +255,18 @@
      "pass"
     ],
     [
+     "test_reg055_counts_and_short_names_must_match",
+     "pass"
+    ],
+    [
+     "test_reg055_deployment_states_are_told_apart",
+     "pass"
+    ],
+    [
+     "test_reg055_empty_or_odd_answers_prove_nothing",
+     "pass"
+    ],
+    [
      "test_reg055_every_reply_finding_is_reported",
      "pass"
     ],
@@ -259,11 +279,23 @@
      "pass"
     ],
     [
+     "test_reg055_more_ways_to_write_to_github_make_reads_stale",
+     "pass"
+    ],
+    [
      "test_reg055_operations_that_establish_no_live_state",
      "pass"
     ],
     [
+     "test_reg055_ordinary_replies_are_not_claims",
+     "pass"
+    ],
+    [
      "test_reg055_reads_expire",
+     "pass"
+    ],
+    [
+     "test_reg055_repeated_words_do_not_stall_the_hook",
      "pass"
     ],
     [
@@ -272,6 +304,14 @@
     ],
     [
      "test_reg055_session_start_says_whether_reply_gates_are_on_and_why",
+     "pass"
+    ],
+    [
+     "test_reg055_true_replies_after_a_read_pass",
+     "pass"
+    ],
+    [
+     "test_reg055_unnamed_ci_is_about_a_branch_or_pull_request",
      "pass"
     ],
     [

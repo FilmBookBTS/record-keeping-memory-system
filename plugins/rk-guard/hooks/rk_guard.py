@@ -689,6 +689,7 @@ LIVE_MAX_WORD = 600       # characters; longer runs without a space are cut
 LIVE_MAX_SENTENCE = 1000
 _OWNER_REPO = r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)"
 _SHA_RE = LazyRe(r"[0-9a-f]{7,40}")
+_FULL_SHA_RE = LazyRe(r"[0-9a-f]{40}")
 # (kind, path below repos/OWNER/REPO). The group is the resource id. No other endpoint is a live read.
 LIVE_PATHS = (
     ("repo", LazyRe(r"")),
@@ -723,8 +724,9 @@ _JQ_RUNS_RE = LazyRe(
 CI_JQ = "{total_count,check_runs:[.check_runs[]|{name,status,conclusion}]}"
 PR_JQ = "{state,merged,draft,head:.head.sha,base:.base.ref}"
 # Anything that may change GitHub makes earlier reads stale: a push, a gh write, or a connector tool that writes.
+_GH_FLAGS = r"(?:\s+-[^\s=]+(?:=\S+|\s+[^\s-]\S*)?){0,4}"  # gh pr -R OWNER/REPO close 1
 LIVE_WRITE_CMD_RE = LazyRe(
-    r"\bgh\s+(?:pr|release|repo|issue|run|workflow|variable|secret|ruleset)\s+(?:merge|close|reopen|create|edit|"
+    r"\bgh" + _GH_FLAGS + r"\s+(?:pr|release|repo|issue|run|workflow|variable|secret|ruleset)" + _GH_FLAGS + r"\s+(?:merge|revert|close|reopen|create|edit|"
     r"delete|ready|rename|archive|unarchive|upload|rerun|cancel|run|enable|disable|sync|review|lock|unlock|transfer|"
     r"update-branch|set)\b")
 LIVE_WRITE_API_RE = LazyRe(r"\s-X|\s--method|\s-f|\s-F|\s--field|\s--raw-field|\s--input|\bgraphql\b")
@@ -834,9 +836,11 @@ def decode_live_output(out: str, jq: str | None):
     """(answer, requested paths or None for the whole answer). None when the output cannot be tied to GitHub's own
     fields: only plain field filters are understood, so a filter cannot make up a value."""
     out = out.strip()
+    if not out:
+        return None
     try:
         if jq is None:
-            return (json.loads(out), None) if out else None
+            return json.loads(out), None
         jq = jq.strip()
         if _JQ_RUNS_RE.fullmatch(re.sub(r"\s+", "", jq)):
             return json.loads(out), ["total_count", "check_runs"]
@@ -844,7 +848,7 @@ def decode_live_output(out: str, jq: str | None):
             if "\n" in out:
                 return None
             try:
-                val = json.loads(out) if out else None
+                val = json.loads(out)
             except ValueError:
                 val = out
             paths, vals = [jq[1:]], [val]
@@ -854,8 +858,9 @@ def decode_live_output(out: str, jq: str | None):
             if not all(ents) or not isinstance(data, dict):
                 return None
             paths = [(e.group(2) or "." + e.group(1))[1:] for e in ents]
-            if not all(e.group(1) in data for e in ents):
-                return None
+            names = [e.group(1) for e in ents]
+            if len(set(names)) != len(names) or set(names) != set(data):
+                return None  # with a repeated name, jq keeps only the last value
             vals = [data[e.group(1)] for e in ents]
         elif jq[:1] == "[" and jq[-1:] == "]":
             paths = [x.strip() for x in jq[1:-1].split(",")]
@@ -866,12 +871,30 @@ def decode_live_output(out: str, jq: str | None):
             paths = [x[1:] for x in paths]
         else:
             return None
+        if len(set(paths)) != len(paths):
+            return None
         obj: dict = {}
         for p, v in zip(paths, vals):
             _plant(obj, p, v)
         return obj, paths
     except (ValueError, RecursionError):
         return None
+
+
+def _is_time(value) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value))
+
+
+def _run_state(run: dict) -> str | None:
+    """passed, failed, pending or other for a check run or workflow run; None for an answer GitHub does not give."""
+    status, end = run.get("status"), run.get("conclusion")
+    if status in ("queued", "in_progress", "waiting", "requested", "pending"):
+        return "pending"
+    if status != "completed":
+        return None
+    return {"success": "passed", "failure": "failed", "timed_out": "failed", "cancelled": "failed",
+            "action_required": "failed", "startup_failure": "failed", "stale": "failed", "neutral": "other",
+            "skipped": "other"}.get(end)
 
 
 def live_facts_from_answer(kind: str, rid: str | None, repo: str, answer, paths: list | None) -> tuple | None:
@@ -897,12 +920,14 @@ def live_facts_from_answer(kind: str, rid: str | None, repo: str, answer, paths:
         if "private" in raw:
             f["public"] = (not raw["private"]) if isinstance(raw["private"], bool) else None
         if raw.get("visibility") is not None or "visibility" in raw and "private" not in raw:
-            f["public"] = {"public": True, "private": False, "internal": False}.get(raw["visibility"])
+            seen = {"public": True, "private": False, "internal": False}.get(raw["visibility"])
+            f["public"] = seen if "private" not in raw or seen == f["public"] else None
         if "archived" in raw:
             f["archived"] = raw["archived"] if isinstance(raw["archived"], bool) else None
     elif kind == "pr":
-        if "merged_at" in raw:
-            f["merged"] = bool(raw["merged_at"])
+        if "merged_at" in raw:  # empty proves "not merged" only next to a real state
+            known = raw["merged_at"] is None and raw.get("state") in ("open", "closed")
+            f["merged"] = True if _is_time(raw["merged_at"]) else False if known else None
         if "merged" in raw:
             f["merged"] = raw["merged"] if isinstance(raw["merged"], bool) else None
         if "state" in raw:
@@ -911,13 +936,13 @@ def live_facts_from_answer(kind: str, rid: str | None, repo: str, answer, paths:
             f["draft"] = raw["draft"] if isinstance(raw["draft"], bool) else None
         for k in ("head", "head_ref", "base_ref"):
             if k in raw:
-                f[k] = raw[k] if isinstance(raw[k], str) else None
+                f[k] = raw[k] if isinstance(raw[k], str) and (k != "head" or _FULL_SHA_RE.fullmatch(raw[k])) else None
     elif kind == "issue":
         if "state" in raw:
             f["open"] = {"open": True, "closed": False}.get(raw["state"])
     elif kind in ("branch", "tag"):
         sha = raw.get("commit") or raw.get("object")
-        f["head"] = sha if isinstance(sha, str) else None
+        f["head"] = sha if isinstance(sha, str) and _FULL_SHA_RE.fullmatch(sha) else None
         f["exists"] = True if f["head"] else None
     elif kind == "release":
         tag = raw.get("tag") or rid
@@ -926,29 +951,29 @@ def live_facts_from_answer(kind: str, rid: str | None, repo: str, answer, paths:
         rid = tag
         if "draft" in raw:
             f["published"] = (not raw["draft"]) if isinstance(raw["draft"], bool) else None
-            if "published_at" in raw and f["published"] and not raw["published_at"]:
+            if "published_at" in raw and f["published"] and not _is_time(raw["published_at"]):
                 f["published"] = None
-        f["exists"] = True
+        f["exists"] = True if raw.get("tag") or isinstance(raw.get("draft"), bool) or _is_time(
+            raw.get("published_at")) else None
     elif kind == "ci":
         runs, total = raw.get("runs"), raw.get("total")
-        ok = (isinstance(runs, list) and isinstance(total, int) and total == len(runs) > 0
-              and all(isinstance(r, dict) and "status" in r and "conclusion" in r for r in runs))
+        ok = (isinstance(runs, list) and type(total) is int and total == len(runs) > 0
+              and all(isinstance(r, dict) and _run_state(r) for r in runs))
         if ok and _SHA_RE.fullmatch(rid or ""):
             ok = all(str(r.get("head_sha") or rid).startswith(rid) for r in runs)
-        done = [r for r in runs if r["status"] == "completed"] if ok else []
         f["total"] = total if ok else None  # an incomplete list proves nothing
-        f["passed"] = sum(1 for r in done if r["conclusion"] == "success") if ok else None
-        f["pending"] = len(runs) - len(done) if ok else None
-        f["failed"] = sum(1 for r in done if r["conclusion"] not in ("success", "neutral", "skipped")) if ok else None
+        for k in ("passed", "failed", "pending"):
+            f[k] = sum(1 for r in runs if _run_state(r) == k) if ok else None
     elif kind == "run":
         if "status" in raw and "conclusion" in raw:
-            done = raw["status"] == "completed"
-            f.update(total=1, pending=0 if done else 1, passed=int(done and raw["conclusion"] == "success"),
-                     failed=int(done and raw["conclusion"] not in ("success", "neutral", "skipped")))
+            now = _run_state(raw)
+            f.update(total=1 if now else None, **{k: int(now == k) for k in ("passed", "failed", "pending")})
     elif kind == "deployment":
-        st = raw.get("state")
-        f["published"] = {"success": True, "failure": False, "error": False, "inactive": False, "pending": False,
-                          "queued": False, "in_progress": False}.get(st)
+        now = {"success": "passed", "failure": "failed", "error": "failed", "inactive": "inactive",
+               "pending": "pending", "queued": "pending", "in_progress": "pending"}.get(raw.get("state"))
+        for k in ("passed", "failed", "pending"):
+            f[k] = now == k if now else None
+        f["published"] = f["passed"]
     return (rid, f) if f else None
 
 
@@ -994,6 +1019,8 @@ def may_write_to_github(cmd: str) -> bool:
         api = re.search(r"\bgh api\b", line)
         if api and LIVE_WRITE_API_RE.search(line, api.end()):
             return True
+        if "api.github.com" in line and re.search(r"\s(?:-X|--request|-d|--data\S*|--json|-F|--form|-T)", line):
+            return True  # curl
         for part in re.split(r"[;&|]", line):
             git = re.search(r"\bgit\b", part)
             if git and re.compile(r"\bpush\b").search(part, git.end()):
@@ -1058,7 +1085,7 @@ _NOT_A_NAME = (
     "tomorrow").split()
 _NOT_A_NAME = frozenset(_NOT_A_NAME)
 # "release notes", "repo name", "PR description": the noun after the resource is the subject, not the resource.
-_COMPOUND = (r"(?!['\u2019]s\s+(?!merged|public|private|open|closed|live|green|red|archived|published|released|still|"
+_COMPOUND = (r"(?!\s+layouts?\b)(?!['\u2019]s\s+(?!merged|public|private|open|closed|live|green|red|archived|published|released|still|"
              r"now|not|already|status|state))"
              r"(?!\s*-)(?!\s+(?:notes?|names?|descriptions?|titles?|bod(?:y|ies)|files?|pages?|templates?|links?|urls?|"
              r"process|plans?|steps?|dates?|candidates?|folders?|settings|owners?|configs?|configuration|"
@@ -1077,11 +1104,12 @@ MENTION_RE = LazyRe("|".join((
     rf"(?:\s+(?P<repopost>[A-Za-z0-9][\w-]*/[\w.-]*\w))?{_COMPOUND})",
     rf"(?P<release>(?:\b(?:release|version)s?\s+(?P<relver>{_VERSION})\b"
     rf"|\b(?P<barever>v\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?)\b|\breleases?\b){_COMPOUND})",
-    rf"(?P<tag>\btags?\b(?:\s+(?P<tagver>{_VERSION})\b)?{_COMPOUND})",
+    rf"(?P<tag>(?<!html )(?<!image )(?<!docker )(?<!local git )\btags?\b(?:\s+(?P<tagver>{_VERSION})\b)?{_COMPOUND})",
     r"(?P<run>\b(?:workflow\s+|CI\s+)?run\s+#?(?P<runnum>\d{3,})\b)",
     r"(?P<deployment>\bdeployment\s+(?P<depnum>\d+)\b|\b(?:deploy|deployment|(?:web)?site)\b" + _COMPOUND + ")",
     r"(?P<ci>\bCI\b(?:\s+(?:checks?|jobs?|runs?|build))?|\b(?:status|GitHub|one|required)\s+check\b"
-    r"|\b(?<!local )(?:status\s+)?checks\b)",
+    r"|\bcheck\s+runs?\b|\bworkflow(?:s|\s+runs?)\b"
+    r"|\b(?<!local )(?:status\s+)?checks\b(?!\s+in\s+\S+\.\w))",
     rf"(?P<branch>\bbranch\s+(?P<brpost>[\w.-]*[/_-][\w./-]*\w|main|master)\b"
     rf"|(?:\b(?P<brpre>[\w./-]*\w)\s+)?\bbranch\b(?!\s+protection)"
     r"|(?<=\bon )(?P<bron>main|master)\b|^\s*(?P<brsub>main|master)\b)",
@@ -1111,7 +1139,7 @@ _KIND_STATES = {
     "run": {"passed", "failed", "pending"},
 }
 _ADV = (r"(?:(?:still|now|already|not|yet|fully|been|just|currently|actually|finally|also|all|both|never|no\s+longer|"
-        r"officially|successfully|squash|being|again|only|really|indeed|definitely|clearly|both)\s+)*")
+        r"officially|successfully|squash|being|again|only|really|indeed|definitely|clearly)\s+)*")
 _COPULA_RE = LazyRe(
     rf"(?:\b(?:is|are|was|were|been|has|have|had|got|gets|remains?|stays?|went|gone|made|looks?|seems?|became)\s+"
     rf"|n['\u2019]t\s+|['\u2019](?:s|re|ve)\s+){_ADV}$", re.I)
@@ -1127,6 +1155,11 @@ _INDEFINITE_RE = LazyRe(r"\b(?:an?|any|every|each|no|some|another)\s+(?:\w+\s+)?
 _GENERIC_THAT_RE = LazyRe(
     r"\b(?:an?|any|every|each|no|only)\s[^,;]*\b(?:that|which|whose)\s+(?:(?:has|have|is|are)\s+)?$", re.I)
 _IMPERATIVE_RE = LazyRe(r"\W*(?:(?:please|then|now|and|just|next|first)\W+)*", re.I)
+_NO_NEED_RE = LazyRe(r"\b(?:no|without|instead\s+of)\b", re.I)
+_INSTRUCTION_RE = LazyRe(
+    r"\b(?:make\s+sure|(?:do\s+not|don['\u2019]t|never)\s+(?:assume|say|claim|report))\b[^,;:]*$"
+    r"|^\W*(?:(?:please|then|now|and|just|next|first)\W+)?(?:ensure|(?:check|verify|confirm)\s+that"
+    r"|(?:keep|leave)\s+(?:the|this|that|our|your|my|it|PR|both)\b)[^,;:]*$", re.I)
 _NUMBER_WORDS = {w: str(i) for i, w in enumerate(
     "one two three four five six seven eight nine ten eleven twelve".split(), 1)}
 _VERBAL = frozenset("pass passes passed fail fails failed succeeded exists exist".split())
@@ -1138,7 +1171,8 @@ _GO_PUBLIC_RE = LazyRe(
 _TO_MAIN_RE = LazyRe(
     r"\b(?:merged|pushed|landed)\s+(?:(?:it|this|that|them)\s+)?(?:to|into|in|on)\s+(?:main|master)\b", re.I)
 _MAIN_HAS_RE = LazyRe(
-    r"\b(?:main|master)\s+(?:now\s+|already\s+)?(?:has|contains|includes)\b"
+    r"\b(?:main|master)\s+(?:now\s+|already\s+)?(?:has|contains|includes)\s+(?:\w+\s+){0,3}?"
+    r"(?:fix(?:es)?|changes?|work|updates?|patch(?:es)?|features?|commits?|PRs?|pull\s+requests?|it|them|everything)\b"
     r"|\b(?:fix|change|work|code|update|patch|feature|it|commit)e?s?\s+(?:is|are)\s+(?:now\s+|already\s+)?(?:on|in)\s+"
     r"(?:main|master)\b", re.I)
 _WORK_RE = LazyRe(r"\b(?:everything|all|fix(?:es)?|changes?|work|code|updates?|patch(?:es)?|features?|commits?)\b", re.I)
@@ -1229,6 +1263,12 @@ def _blank_conditions(s: str) -> str:
         if not m:
             return s
         end = re.compile(stop, re.I).search(s, m.end())
+        if m.re.pattern == _COND_RE.args[0] and not (end and re.fullmatch(r"\W*(?:\w+\W+)?", s[:m.start()])):
+            # In mid-sentence ("I don't know if it helps but PR 1 is merged") a new statement ends the condition too.
+            for w in re.finditer(r"\b(but|so|and)\b", s[m.end():end.start() if end else len(s)], re.I):
+                if w.group(1).lower() == "but" or not _mentions_in(s[m.end():m.end() + w.start()]):
+                    end = re.compile(w.group(0)).search(s, m.end() + w.start())
+                    break
         s = s[:m.start()] + " " + (s[end.start():] if end else "")
 
 
@@ -1274,8 +1314,18 @@ def _mentions_in(clause: str) -> list:
     return out
 
 
-def _repo_hint(clause: str, mentions: list) -> str | None:
-    """The repository a clause names, in any form: OWNER/NAME, "the NAME repo", "PR 12 in NAME"."""
+_COMPOUND_PARTS = frozenset(  # "follow-up", "read-only", "end-to-end": words, not repository names
+    "up off out in on to by only and the of a or re pre post non self end day long short real time term party hand side "
+    "wide level based free ready first second third one two three multi cross follow read write step back half full high "
+    "low well so all check sign".split())
+_NAME_NEXT_RE = LazyRe(
+    r"\s*(?:$|[^\w\s]|(?:is|are|was|were|has|have|had|and|or|but|so|now|still|already|yet|today|because|while|since|"
+    r"which|that|not|as|at|on|in|with|by|for|from|to|after|before)\b)", re.I)
+
+
+def _repo_hint(clause: str, mentions: list, known: set) -> str | None:
+    """The repository a clause names, in any form: OWNER/NAME, "the NAME repo", "PR 12 in NAME". `known` holds the
+    names of the repositories that were read, and of the folder's origin."""
     for m in mentions:
         if m["repo"]:
             return m["repo"]
@@ -1286,7 +1336,12 @@ def _repo_hint(clause: str, mentions: list) -> str | None:
                 x["start"] <= m.start(2) < x["end"] for x in mentions):
             continue
         after_pr = any(x["end"] == len(clause[:m.start()].rstrip()) and x["kind"] != "repo" for x in mentions)
-        if "/" in name or "-" in name or (m.group(1).lower() in ("in", "of", "from") and after_pr):
+        if name.lower() in known or "/" in name:
+            return name
+        if _COMPOUND_PARTS & set(name.lower().split("-")):
+            continue
+        if ("-" in name and _NAME_NEXT_RE.match(clause, m.end())) or (
+                m.group(1).lower() in ("in", "of", "from") and after_pr):
             return name
         if m.group(1).lower() == "in" and STATE_RE.search(clause[max(0, m.start() - 12):m.start()]):
             return name
@@ -1297,9 +1352,12 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
     """The claims one clause makes: (mentions, state, wanted value, clause)."""
     mentions = _mentions_in(clause)
     claims = []
-    if _GO_PUBLIC_RE.search(clause):  # a public repository cannot still be made public
-        repos = [m for m in mentions if m["kind"] == "repo"] or [{"kind": "repo", "ids": [], "repo": None}]
-        claims.append((repos, "public", False))
+    whole = clause
+    go = _GO_PUBLIC_RE.search(clause)
+    if go:  # a public repository cannot still be made public
+        if not (_NEG_RE.search(clause[:go.start()]) or _NO_NEED_RE.search(clause[:go.start()])):
+            repos = [m for m in mentions if m["kind"] == "repo"] or [{"kind": "repo", "ids": [], "repo": None}]
+            claims.append((repos, "public", False))
         clause = _GO_PUBLIC_RE.sub(lambda m: " " * len(m.group(0)), clause)
     generic_pr = [{"kind": "pr", "ids": [], "repo": None}]
     prs = [m for m in mentions if m["kind"] == "pr"]
@@ -1312,8 +1370,12 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
         to_main = _TO_MAIN_RE.match(clause, m.start())
         if _GENERIC_THAT_RE.search(pre) or (word == "open" and _IMPERATIVE_RE.fullmatch(pre)):
             continue  # "a change that passes its checks", "Open PR 2 and press Merge"
-        if _MODAL_RE.search(pre) and not re.search(r"(?:has|have|is|was|are|were)n['\u2019]t\s+(?:\w+\s+)*$", pre, re.I):
+        if _MODAL_RE.search(pre) and not re.search(
+                r"\b(?:(?:has|have|is|was|are|were)n['\u2019]t\s+(?:\w+\s+)*"
+                r"|(?:do|does|did)n['\u2019]t\s+(?:(?:even|still|yet|actually|always|currently)\s+)*)$", pre, re.I):
             continue  # a plan or a wish, not a state
+        if _INSTRUCTION_RE.search(pre):
+            continue  # "make sure CI is green" asks for a state and does not report one
         before = [x for x in mentions if x["end"] <= m.start()]
         after = [x for x in mentions if x["start"] >= m.end()]
         copula = bool(_COPULA_RE.search(pre))
@@ -1376,7 +1438,7 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
         m = re.search(r"\b(?:pushed|landed)\b", clause, re.I)
         if m and _TO_MAIN_RE.match(clause, m.start()) and not _MODAL_RE.search(clause[:m.start()]):
             claims += [(prs or generic_pr, "merged", True), (prs or generic_pr, "base_main", True)]
-    return [(fit, state, want, clause, mentions) for fit, state, want in claims]
+    return [(fit, state, want, whole, mentions) for fit, state, want in claims]
 
 
 def _run_of(after: list, clause: str) -> list:
@@ -1484,21 +1546,22 @@ def _ci_supports(f: dict, state: str, want: bool, clause: str) -> str | None:
                     flags=re.I)
     passed, failed, pending = f["passed"], f["failed"], f["pending"]
     said = f"the last read has {passed} of {total} passed, {failed} failed, {pending} not finished"
+    count = {"passed": passed, "failed": failed, "pending": pending}[state]
+    n_of_m = re.search(r"\b(\d+)\s*(?:of|/|out\s+of)\s*(?:the\s+)?(\d+)\b", clause)
+    if n_of_m and want:
+        return None if (count, total) == (int(n_of_m.group(1)), int(n_of_m.group(2))) else said
+    words = {"passed": "green|passing|passed|successful", "failed": "red|failing|failed|broken",
+             "pending": "pending|running|queued"}[state]
+    noun = r"(?:(?:check|workflow|CI)\s+runs|checks|jobs|workflows|runs)\b"
     if state == "passed":
-        n_of_m = re.search(r"\b(\d+)\s*(?:of|/|out\s+of)\s*(?:the\s+)?(\d+)\b", clause)
-        if n_of_m and want:
-            return None if (passed, total) == (int(n_of_m.group(1)), int(n_of_m.group(2))) else said
-        ok = passed == total
-        n = re.search(r"\b(\d+)\s+(?:(?:green|passing|passed|successful|CI|status|GitHub|required)\s+)*(?:checks|jobs)\b",
-                      clause, re.I)
-        if n and want and int(n.group(1)) != total:
-            ok = False
-    elif state == "failed":
-        ok = failed > 0
-        if not want and pending:
-            return said  # a check that is still running may yet fail
+        n = re.search(rf"\b(\d+)\s+(?:(?:{words}|CI|status|GitHub|required)\s+)*{noun}", clause, re.I)
+        ok = passed == total and not (n and want and int(n.group(1)) != total)
     else:
-        ok = pending > 0
+        n = re.search(rf"\b(\d+)\s+(?:(?:CI|status|GitHub|required)\s+)*(?:(?:{words})\s+{noun}"
+                      rf"|{noun}\s+(?:(?:have|has|are|is|still)\s+)*(?:{words})\b)", clause, re.I)
+        ok = count > 0 and not (n and want and int(n.group(1)) != count)
+        if state == "failed" and not want and pending:
+            return said  # a check that is still running may yet fail
     return None if ok == want else said
 
 
@@ -1512,15 +1575,17 @@ def check_live_claims(text: str, st: dict, cwd: str) -> list:
                 facts.append({**ent, "fields": fresh})
         except (KeyError, TypeError, IndexError, AttributeError):
             continue  # not written by this version: not a read
-    default = None
+    claims = live_claims(text)
+    default = (origin_repo(cwd) or "") if claims else ""
+    known = {n for full in [default, *(f["repo"] for f in facts)] for n in (full, full.rsplit("/", 1)[-1]) if n}
     bad = []
-    for subjects, state, want, clause, mentions in live_claims(text):
-        hint = _repo_hint(clause, mentions)
-        if hint is None and default is None:
-            default = origin_repo(cwd) or ""
+    for subjects, state, want, clause, mentions in claims:
+        hint = _repo_hint(clause, mentions, known)
         for sub in subjects:
-            why = _claim_problem(sub, state, want, clause, mentions, (sub.get("repo") or hint or default or "").lower(),
-                                 facts)
+            repo = (sub.get("repo") or hint or default).lower()
+            if default and repo == default.rsplit("/", 1)[-1]:
+                repo = default  # the folder's own repository, not a fork with the same name
+            why = _claim_problem(sub, state, want, clause, mentions, repo, facts)
             if why:
                 item = (re.sub(r"\s+", " ", clause).strip(" ,;:.")[:120], why)
                 if item not in bad:
@@ -1562,14 +1627,10 @@ def _claim_problem(sub: dict, state: str, want: bool, clause: str, mentions: lis
     kind, ids = sub["kind"], sub["ids"]
     if state in ("passed", "failed", "pending") and kind in ("pr", "ci", "branch"):
         return _ci_problem(sub, state, want, clause, mentions, pool, pick)
-    if kind == "run" or (kind == "deployment" and state != "published"):
-        if kind == "deployment":
-            state = "published"
-        else:
-            got, why = pick("run", ids)
-            return why or next((w for w in (_ci_supports(e["fields"], state, want, "") if "total" in e["fields"] else
-                                            "the run was read without its status and conclusion" for e in got) if w),
-                               None)
+    if kind == "run":
+        got, why = pick("run", ids)
+        return why or next((w for w in (_ci_supports(e["fields"], state, want, "") if "total" in e["fields"] else
+                                        "the run was read without its status and conclusion" for e in got) if w), None)
     if kind == "branch" and state == "merged":  # a branch is merged when its pull request is
         got = [f for f in pool if f["kind"] == "pr" and (not ids or f["fields"].get("head_ref") == ids[0])]
         if len(got) != 1:
@@ -1616,8 +1677,11 @@ def _ci_problem(sub: dict, state: str, want: bool, clause: str, mentions: list, 
                 return why + ", so its current commit is unknown"
             entries += got
     else:
-        entries = [f for f in pool if f["kind"] in ("pr", "branch")
-                   or f["kind"] == "ci" and not _SHA_RE.fullmatch(f["id"])]
+        # commits/NAME/check-runs also accepts a tag, so NAME counts only when it is known to be a branch.
+        branches = {f["id"] for f in pool if f["kind"] == "branch"}
+        named = {f["id"] for f in pool if f["kind"] == "ci" and f["id"] in branches | {"main", "master"}}
+        entries = [f for f in pool if f["kind"] == "pr" or f["kind"] == "branch" and f["id"] not in named
+                   or f["kind"] == "ci" and f["id"] in named]
         if len(entries) != 1:
             return ("no pull request or branch was read, so the current commit is unknown" if not entries
                     else "more than one pull request or branch was read; name the one you mean")
