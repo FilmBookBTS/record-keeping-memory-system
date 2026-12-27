@@ -29,3 +29,6 @@ bash records/tools/check_records.sh
 python3 -I records/tools/privacy_check.py
 python3 -I records/tools/tests/test_starter_tools.py
 ```
+`check_records.sh` and `privacy_check.py` check your records. `test_starter_tools.py` checks only the tools: it copies
+`records/tools/`, runs it on example records of its own and never reads yours, so it keeps passing as your records grow.
+If it fails, look for the cause in `records/tools/`, not in your records.

@@ -24,6 +24,11 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **The recorded results must cover every suite** (`REG-057`): `tools/record_results.py --check` passed a record with no
   suites, a suite left out or an extra failing suite. It now needs exactly the three suites, in order, with the test
   methods that exist, and names the problem when the record is missing or malformed.
+- **A records repository in use passes its own checks** (`REG-060`): the starter's tool tests ran on the records of the
+  repository they were in, so `verify-records` failed as soon as the clocks were started or an example workstream was
+  replaced, as its setup steps say to do. They now run on example records of their own (`EXAMPLE_RECORDS`, identical
+  to the starter's), with the tools of the repository they are in. A repository made from the 1.0.3 starter gets the fix
+  by replacing `records/tools/tests/test_starter_tools.py` and running `bash records/tools/refresh_sums.sh`.
 
 ## 1.0.3 — 2026-12-12
 
