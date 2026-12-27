@@ -2898,6 +2898,21 @@ SHELL_TEXTS = [
     "export V=1; unset V; V=3; bash -c 'git x $V'", "export V=1; export -n V; bash -c 'git x $V'",
     "export V=1; declare +x V; V=2; bash -c 'git x $V'", "export V=1; printf -v V hi; bash -c 'git x $V'",
     "{ cd a; git x; } < nowhere; git y", "{ cd a; git x; } > no/f; git y", "{ cd a; git x; } < list && git y; git z",
+    "set -u; git x a\"$(echo \"b $NOPE\")\" c", "bash -uc 'git x a$(echo b$NOPE) c'",
+    "if ! { cd a; } > no/f; then git x; else git y; fi", "! (cd a) > no/f && git x || git y",
+    "for V in a b; do bash <<EOF; done\ngit x $V\nEOF\ngit y",
+    "for V in a b; do bash <<A; bash <<B; done\ngit x $V\nA\ngit y $V\nB\ngit z",
+    "cat <<A; true | {\ncat <<'X'\nA\ngit x\nX\n} | git checkout b",
+    "cat <<A; {\ncat <<'X'\nA\ngit x\nX\n} & wait; git checkout b",
+    "set -e; cat <<A; {\ncat <<'X'\nA\nfalse\ngit x\nX\n} || git y",
+    "cat <<A; while read -r V; do\ncat <<'X'\nA\ngit x $V\nX\ndone < list",
+    "cat <<A; for V in a b; do\ncat <<'X'\nA\ngit x $V\nX\ndone",
+    "f() { cat <<A; }; bash <<B; f\none\nA\ngit x\nB\ngit y",
+    "bash <<B; f() { cat <<A; }; f\ngit x\nB\none\nA\ngit y", "f() { bash <<A; }; f\ngit x\nA\ngit y",
+    "f() { bash <<A; }\ngit x $1\nA\nf b; f c", "f() { bash <<A; bash <<B; }; f; f\ngit x\nA\ngit y\nB",
+    "f() { cat <<A; }; f | bash\ngit x\nA", "f() { bash; } <<A\ngit x\nA\nf; git y",
+    "for V in a b; do f() { bash <<A; }; f; done\ngit x $V\nA", "cat <<A; f() {\none\nA\nbash <<B; }; f\ngit x\nB",
+    "eval 'f() { bash <<A; }\ngit x $V\nA\n'; V=b; f",
 ]
 
 
@@ -3002,6 +3017,10 @@ class TestShellReader(unittest.TestCase):
             ("B=x; if y; then B=main; fi; git push origin $B", ["y", "git push origin ?"]),
             ("B=x; y && B=main; git push origin $B", ["y", "git push origin ?"]),
             ("B=main; (B=dev); git push origin $B", ["git push origin main"]),
+            ("export B; B=dev; bash -c 'git push origin $B'", ["export B", "git push origin dev"]),
+            ("true | export B; B=dev; bash -c 'git push origin $B'", ["true", "export B", "git push origin ?"]),
+            ("if y; then export B; fi; for B in dev; do bash -c 'git push origin $B'; done",
+             ["y", "export B", "git push origin ?"]),
             ("B=x; read B; git push origin $B", ["read B", "git push origin ?"]),
             ("B=ma; B+=in; git push origin $B", ["git push origin main"]),
             ("B=main; unset B; git push origin $B", ["unset B", "git push origin ?"]),
@@ -3022,6 +3041,11 @@ class TestShellReader(unittest.TestCase):
             ("git push origin $([[ -n $B ]] && echo topic)", ["echo topic", "git push origin ?"]),
             ("git push origin $(true; echo topic)", ["true", "echo topic", "git push origin topic"]),
             ("git push origin $(<f) $(true)", ["true", "git push origin ?"]),
+            ("git push origin main$(echo -x$V)", ["echo -x?", "git push origin main-x?"]),
+            ("set -eu; git push origin main$(echo -x$V)", ["set -eu", "echo -x?", "git push origin main?"]),
+            ("git push -u origin $(echo x$V)", ["echo x?", "git push -u origin x?"]),
+            ("set -o nounset; V=a; git push origin main$(echo -x$V)",
+             ["set -o nounset", "echo -xa", "git push origin main-xa"]),
             ("mkdir new && cd $_", ["mkdir new", "cd new"]),
             ("B=$(git branch --show-current); git push origin \"$B\"",
              ["git branch --show-current", "git push origin @"]),
@@ -3200,6 +3224,14 @@ class TestShellReader(unittest.TestCase):
                 ("cd new || true; git x", ["/w/new or /w"]),
                 ("set -e\ncd new\ngit x", ["/w/new"]),
                 ("set -euo pipefail; mkdir new && cd new; git x", ["/w/new or /w"]),
+                # Nothing under a condition stops at an error, whatever it switches on itself. A new shell does.
+                ("(set -e; cd new; git x) || echo no", ["/w/new or /w"]),
+                ("(set -e; cd new; git x); echo no", ["/w/new"]),
+                ("if { set -e; cd new; git x; }; then :; fi", ["/w/new or /w"]),
+                ("f() { set -e; cd new; git x; }; f && echo yes", ["/w/new or /w"]),
+                ("(set -e; V=$(cd new; git x)) || echo no", ["/w/new or /w"]),
+                ("bash -c 'set -e; cd new; git x' || echo no", ["/w/new"]),
+                ("{ set -e; } && echo yes; cd new; git x", ["/w/new"]),
                 ("if cd new; then git x; else git y; fi", ["/w/new", "/w"]),
                 ("if ! cd new; then git x; fi; git y", ["/w", "/w or /w/new"]),
                 ("cd new && popd || git x", ["/w/new or /w"]),
@@ -3276,6 +3308,9 @@ class TestShellReader(unittest.TestCase):
                 ("trap 'git switch main' DEBUG; git x", "main"),
                 ("trap 'git switch main' ERR; false; git x", "main"),
                 ("f() { git switch main; }; trap f USR1; git checkout -b new && git x", "main"),
+                ("{ git x; git checkout -b new; } | sh <<'EOF'\ngit switch main\nEOF", "main"),
+                ("git x | sh <<'EOF'\ngit switch main\nEOF", "main"),
+                ("{ git checkout -b new && git x; } | { sh; } <<'EOF'\ngit switch main\nEOF", "main"),
         ]:
             with self.subTest(text=text):
                 got = [c.branches for c in self.read(text, **here).commands if c.args == ["git", "x"]]
@@ -3306,6 +3341,14 @@ class TestShellReader(unittest.TestCase):
             with self.subTest(text=text):
                 got = [c.branches for c in self.read(text, **here).commands if c.args[-1] in ("x", "y")]
                 self.assertEqual([" or ".join(b).replace("\0", "?").replace("\1", "@") for b in got], want)
+
+    def test_shell_reader_knows_that_a_new_folder_may_belong_to_the_repository_around_it(self):
+        """top() is None for a folder that is not there yet."""
+        here = {"top": lambda folder: None if folder.startswith("/w/new") else "/w"}
+        got = self.read("mkdir -p new/a && cd new/a && git checkout topic; git -C /w x; git y", **here).commands
+        self.assertEqual([c.branches for c in got[-2:]], [(self.sh.BRANCH, "topic"), ("topic", self.sh.BRANCH)])
+        got = self.read("cd new; git sh", alias=lambda folder, name: "!git x" if name == "sh" else None, **here).commands
+        self.assertEqual(set(got[-1].folders), {"/w/new", "/w"})
 
     def test_shell_reader_knows_the_branch_of_a_new_worktree(self):
         here = {"has_branch": lambda folder, name: name == "topic",
@@ -3388,7 +3431,9 @@ class TestShellReader(unittest.TestCase):
                 r = self.read(text)
                 self.assertFalse(r.sure)
                 self.assertEqual(r.masked, text)
-        for text in ["git push", "a && b || c; d | e", "echo \"$(a)\" ${b:-c} $((1+2))", "x=(a b); echo \"${x[@]}\""]:
+        for text in ["git push", "a && b || c; d | e", "echo \"$(a)\" ${b:-c} $((1+2))", "x=(a b); echo \"${x[@]}\"",
+                     "git x | sh <<'EOF'\ngit switch -c b\nEOF", "for x in a b; do cat <<EOF; done\n$x\nEOF",
+                     "git switch -c b | while read -r x; do cat <<EOF; done\n$x\nEOF"]:
             with self.subTest(text=text):
                 self.assertTrue(self.read(text).sure)
 
