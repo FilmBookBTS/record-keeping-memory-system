@@ -179,11 +179,23 @@
      "pass"
     ],
     [
+     "test_reg055_a_habit_is_not_an_instruction",
+     "pass"
+    ],
+    [
      "test_reg055_a_huge_command_or_answer_does_not_stop_the_hook",
      "pass"
     ],
     [
+     "test_reg055_a_list_shorter_than_its_number_is_not_all",
+     "pass"
+    ],
+    [
      "test_reg055_a_long_reply_is_checked_in_time",
+     "pass"
+    ],
+    [
+     "test_reg055_a_long_reply_of_one_kind_is_read_in_time",
      "pass"
     ],
     [
@@ -208,6 +220,10 @@
     ],
     [
      "test_reg055_a_question_list_or_condition_can_hold_a_claim",
+     "pass"
+    ],
+    [
+     "test_reg055_a_release_named_after_a_tool_is_still_ours",
      "pass"
     ],
     [
@@ -315,6 +331,10 @@
      "pass"
     ],
     [
+     "test_reg055_closing_several_without_merging_is_about_each",
+     "pass"
+    ],
+    [
      "test_reg055_connector_reads_name_the_resource",
      "pass"
     ],
@@ -332,6 +352,10 @@
     ],
     [
      "test_reg055_did_not_merge_is_a_claim",
+     "pass"
+    ],
+    [
+     "test_reg055_did_not_merge_the_docs_pull_request",
      "pass"
     ],
     [
@@ -356,6 +380,10 @@
     ],
     [
      "test_reg055_more_ways_to_write_to_github_make_reads_stale",
+     "pass"
+    ],
+    [
+     "test_reg055_no_pattern_slows_down_on_a_repeated_word",
      "pass"
     ],
     [

@@ -43,10 +43,10 @@ the owner, repository and number. A very long answer that the host cuts off is n
 **What it does not prove.**
 
 - A claim worded outside its patterns is not caught ("PR 1 is in", "the merge of PR 1 is complete", "the latest release
-  is 1.0.3", "6/6 checks on PR 1", "CI broke", "I did not merge or close PR 1", "both sites are live"), and neither is
-  one inside a code block or a quotation, a plain question ("why not make the repo public?"), what can or should happen
-  ("PR 1 cannot be merged") or a statement about pull requests in general ("a PR that is merged"). People can always
-  find another wording, so this list is not complete.
+  is 1.0.3", "6/6 checks on PR 1", "CI broke", "I did not merge or close PR 1", "PR 1 is ready, I did not close it",
+  "both sites are live"), and neither is one inside a code block or a quotation, a plain question ("why not make the
+  repo public?"), what can or should happen ("PR 1 cannot be merged") or a statement about pull requests in general ("a
+  PR that is merged"). People can always find another wording, so this list is not complete.
 - "Issue", "branches" and "deployments" are everyday words. Without a number or name they count only in statements such
   as "all issues are closed", "there are no open issues", "the branches are merged" and "three deployments failed".
   "The issue is closed", "the pricing issues are closed" and "most branches are merged" are not caught.
@@ -58,12 +58,15 @@ the owner, repository and number. A very long answer that the host cuts off is n
   NAME repo" or "the repo called NAME". A one-word name in another place ("Backend's PR 1") is not seen as a name.
   A capitalised word after "from" is read as a person ("PR 1 from Alice"), unless a repository of that name was read.
 - A version after the name of a widely used tool ("Python 3.12.16 is available") is not taken for a release of this
-  project, unless a repository of that name was read. `_TOOL_RE` in the hook lists the names. After any other name
-  ("Blender 4.3.0 is out") it is, and it blocks.
+  project, unless a repository of that name was read. `_TOOL_RE` in the hook lists the names. It is taken for one, and
+  blocks, after any other name ("Blender 4.3.0 is out"), beside the word "release" ("the Python release 3.12.16"), below
+  1.10 ("Python v1.0.4"), below 10 after the name of a system or a place to publish ("npm v2.0.0", "iOS 1.0.4") and
+  after an ordinary word without its capital ("so go v2.0.0 is out").
 - One read shows one resource. "All PRs are merged", "PR 1 and the rest are merged", "there are no open issues" and
   "everything is merged except PR 2" cannot be supported: name each one. A list that says which ones is checked name by
-  name ("both PRs are merged (PR 1 and PR 2)"). Not caught: a state that is only pointed to ("PR 1 is merged, and so is
-  PR 2", "we merged PR 1 and the rest") and "every PR that PR 1 needs is merged", which counts as said of PR 1.
+  name ("both PRs are merged (PR 1 and PR 2)"), and it blocks when it names fewer than the words before it say ("all
+  three PRs are merged (PR 1 and PR 2)"). Not caught: a state that is only pointed to ("PR 1 is merged, and so is PR 2",
+  "we merged PR 1 and the rest") and "every PR that PR 1 needs is merged", which counts as said of PR 1.
 - A short repository name means the folder's own repository when the names match. Without a checkout, any repository
   with that name that was read counts, so name the owner when a fork exists.
 - Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com` and connector tools. A
