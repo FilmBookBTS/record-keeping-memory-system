@@ -183,11 +183,35 @@
      "pass"
     ],
     [
+     "test_reg055_a_name_made_of_ordinary_words_is_still_a_name",
+     "pass"
+    ],
+    [
+     "test_reg055_a_newer_branch_commit_outdates_the_pull_request",
+     "pass"
+    ],
+    [
+     "test_reg055_a_not_must_belong_to_the_state",
+     "pass"
+    ],
+    [
+     "test_reg055_a_question_list_or_condition_can_hold_a_claim",
+     "pass"
+    ],
+    [
      "test_reg055_a_supporting_read_allows_the_claim",
      "pass"
     ],
     [
      "test_reg055_a_write_to_github_makes_earlier_reads_stale",
+     "pass"
+    ],
+    [
+     "test_reg055_an_instruction_excuses_only_its_own_state",
+     "pass"
+    ],
+    [
+     "test_reg055_an_unrelated_no_does_not_excuse_going_public",
      "pass"
     ],
     [
@@ -251,7 +275,19 @@
      "pass"
     ],
     [
+     "test_reg055_check_counts_are_compared_with_the_read",
+     "pass"
+    ],
+    [
+     "test_reg055_checks_of_another_commit_do_not_count_for_a_branch",
+     "pass"
+    ],
+    [
      "test_reg055_connector_reads_name_the_resource",
+     "pass"
+    ],
+    [
+     "test_reg055_contradictory_answers_and_uploads",
      "pass"
     ],
     [
@@ -279,7 +315,15 @@
      "pass"
     ],
     [
+     "test_reg055_more_ordinary_replies_are_not_claims",
+     "pass"
+    ],
+    [
      "test_reg055_more_ways_to_write_to_github_make_reads_stale",
+     "pass"
+    ],
+    [
+     "test_reg055_one_read_does_not_speak_for_all",
      "pass"
     ],
     [
@@ -288,6 +332,10 @@
     ],
     [
      "test_reg055_ordinary_replies_are_not_claims",
+     "pass"
+    ],
+    [
+     "test_reg055_other_words_for_a_state",
      "pass"
     ],
     [
@@ -300,6 +348,10 @@
     ],
     [
      "test_reg055_repo_thread_records_read_is_not_a_live_check",
+     "pass"
+    ],
+    [
+     "test_reg055_sentences_around_a_claim_never_excuse_it",
      "pass"
     ],
     [

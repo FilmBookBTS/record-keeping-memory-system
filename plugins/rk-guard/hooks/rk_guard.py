@@ -687,6 +687,7 @@ class LazyRe:
 LIVE_MAX_RESOURCES = 60
 LIVE_MAX_WORD = 600       # characters; longer runs without a space are cut
 LIVE_MAX_SENTENCE = 1000
+LIVE_TAIL = 300           # how far before a state word its verb is looked for
 _OWNER_REPO = r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)"
 _SHA_RE = LazyRe(r"[0-9a-f]{7,40}")
 _FULL_SHA_RE = LazyRe(r"[0-9a-f]{40}")
@@ -932,6 +933,9 @@ def live_facts_from_answer(kind: str, rid: str | None, repo: str, answer, paths:
             f["merged"] = raw["merged"] if isinstance(raw["merged"], bool) else None
         if "state" in raw:
             f["open"] = {"open": True, "closed": False}.get(raw["state"])
+        if f.get("merged") and f.get("open") or raw.get("merged") is False and raw.get("merged_at") or (
+                raw.get("merged") is True and raw.get("merged_at") is None and "merged_at" in answer):
+            f["merged"] = f["open"] = None  # GitHub never answers this
         if "draft" in raw:
             f["draft"] = raw["draft"] if isinstance(raw["draft"], bool) else None
         for k in ("head", "head_ref", "base_ref"):
@@ -961,6 +965,11 @@ def live_facts_from_answer(kind: str, rid: str | None, repo: str, answer, paths:
               and all(isinstance(r, dict) and _run_state(r) for r in runs))
         if ok and _SHA_RE.fullmatch(rid or ""):
             ok = all(str(r.get("head_sha") or rid).startswith(rid) for r in runs)
+        heads = {r.get("head_sha") for r in runs} if ok else set()
+        head = heads.pop() if len(heads) == 1 else None
+        if heads or head is not None and not (isinstance(head, str) and _FULL_SHA_RE.fullmatch(head)):
+            ok = False  # check runs of more than one commit
+        f["head"] = head if ok else None
         f["total"] = total if ok else None  # an incomplete list proves nothing
         for k in ("passed", "failed", "pending"):
             f[k] = sum(1 for r in runs if _run_state(r) == k) if ok else None
@@ -1019,8 +1028,9 @@ def may_write_to_github(cmd: str) -> bool:
         api = re.search(r"\bgh api\b", line)
         if api and LIVE_WRITE_API_RE.search(line, api.end()):
             return True
-        if "api.github.com" in line and re.search(r"\s(?:-X|--request|-d|--data\S*|--json|-F|--form|-T)", line):
-            return True  # curl
+        if "api.github.com" in line and re.search(
+                r"\s(?:-[A-Za-z]*[XdFT]|--(?:request|data|json|form|upload-file|method|post|body))", line):
+            return True  # curl or wget
         for part in re.split(r"[;&|]", line):
             git = re.search(r"\bgit\b", part)
             if git and re.compile(r"\bpush\b").search(part, git.end()):
@@ -1085,9 +1095,11 @@ _NOT_A_NAME = (
     "tomorrow").split()
 _NOT_A_NAME = frozenset(_NOT_A_NAME)
 # "release notes", "repo name", "PR description": the noun after the resource is the subject, not the resource.
-_COMPOUND = (r"(?!\s+layouts?\b)(?!['\u2019]s\s+(?!merged|public|private|open|closed|live|green|red|archived|published|released|still|"
+_COMPOUND = (r"(?!\s+layouts?\b)(?!['\u2019]s\s+(?!merged|public|private|open|closed|live|green|red|archived|"
+             r"published|released|still|"
              r"now|not|already|status|state))"
-             r"(?!\s*-)(?!\s+(?:notes?|names?|descriptions?|titles?|bod(?:y|ies)|files?|pages?|templates?|links?|urls?|"
+             r"(?!\s*-)(?!\s+(?:notes?|names?|descriptions?|titles?|bod(?:y|ies)|files?|pages?|templates?|links?|"
+             r"urls?|"
              r"process|plans?|steps?|dates?|candidates?|folders?|settings|owners?|configs?|configuration|"
              r"history|comments?|reviews?|numbers?|protection|rules?|checklist|guide|scripts?|tests?|"
              r"instructions|messages?|work|manager|identity|checks?|jobs?|runs?|branch(?:es)?|text|badge|readme|"
@@ -1098,25 +1110,32 @@ _NUMS = r"#?\d+(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|or)\s+|\s*&\s*)#?\d+(?!\w|\.\d
 MENTION_RE = LazyRe("|".join((
     rf"(?P<pr>\b(?:pull\s+requests?|PRs?)\b(?:\s*(?P<prnum>{_NUMS})(?!\w|\.\d))?{_COMPOUND})",
     r"(?P<prhash>(?<![\w/#])#(?P<hashnum>\d+)\b)",
-    r"(?P<prref>\b(?P<refrepo>[A-Za-z0-9][\w-]*/[\w.-]+)#(?P<refnum>\d+)\b)",
+    r"(?P<prref>\b(?!(?:issue|step|item|finding|fix|task|bug|no|number|section|case|point)#)"
+    r"(?P<refrepo>[A-Za-z][\w-]*(?:/[\w.-]+)?)#(?P<refnum>\d+)\b)",
     rf"(?P<issue>\bissues?\s+(?P<issnum>{_NUMS})(?!\w|\.\d))",
     rf"(?P<repo>(?:\b(?P<repopre>{_NAME})\s+)?\b(?:repo|repos|repository|repositories)\b"
     rf"(?:\s+(?P<repopost>[A-Za-z0-9][\w-]*/[\w.-]*\w))?{_COMPOUND})",
     rf"(?P<release>(?:\b(?:release|version)s?\s+(?P<relver>{_VERSION})\b"
-    rf"|\b(?P<barever>v\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?)\b|\breleases?\b){_COMPOUND})",
-    rf"(?P<tag>(?<!html )(?<!image )(?<!docker )(?<!local git )\btags?\b(?:\s+(?P<tagver>{_VERSION})\b)?{_COMPOUND})",
+    rf"|\b(?:new|latest|current)\s+version\b|\b(?P<barever>v\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?|"
+    rf"(?<![\w.])\d+\.\d+\.\d+(?=\s+(?:is|was|has|went)\b))\b|\breleases?\b){_COMPOUND})",
+    rf"(?P<tag>(?<!html )(?<!xml )(?<!image )(?<!docker )(?<!local )(?<!local git )"
+    rf"\btags?\b(?:\s+(?P<tagver>{_VERSION})\b)?{_COMPOUND})",
     r"(?P<run>\b(?:workflow\s+|CI\s+)?run\s+#?(?P<runnum>\d{3,})\b)",
-    r"(?P<deployment>\bdeployment\s+(?P<depnum>\d+)\b|\b(?:deploy|deployment|(?:web)?site)\b" + _COMPOUND + ")",
-    r"(?P<ci>\bCI\b(?:\s+(?:checks?|jobs?|runs?|build))?|\b(?:status|GitHub|one|required)\s+check\b"
-    r"|\bcheck\s+runs?\b|\bworkflow(?:s|\s+runs?)\b"
-    r"|\b(?<!local )(?:status\s+)?checks\b(?!\s+in\s+\S+\.\w))",
+    r"(?P<deployment>\bdeployment\s+(?P<depnum>\d+)\b|(?<!local )\b(?:deploy|deployment|"
+    r"(?:web)?site)\b" + _COMPOUND + ")",
+    r"(?P<ci>\bCI\b(?:\s+(?:checks?|jobs?|runs?|build))?|\b(?:status|GitHub|one|no|every|each|single|"
+    r"required)\s+check\b|\bGitHub\s+Actions\b|\bActions\s+runs?\b|\btests\s+on\s+GitHub\b|\bGitHub\s+tests\b"
+    r"|\bcheck\s+runs?\b|(?<!approval )(?<!review )(?<!local )(?<!manual )(?<!editing )(?<!business )"
+    r"\bworkflow(?:s|\s+runs?)\b"
+    r"|\b(?<!local )(?:status\s+)?checks\b(?!\s+in\s+\S+\.(?:py|js|ts|sh|md|ya?ml|json|txt|rb|go|rs|html|css)\b))",
     rf"(?P<branch>\bbranch\s+(?P<brpost>[\w.-]*[/_-][\w./-]*\w|main|master)\b"
     rf"|(?:\b(?P<brpre>[\w./-]*\w)\s+)?\bbranch\b(?!\s+protection)"
     r"|(?<=\bon )(?P<bron>main|master)\b|^\s*(?P<brsub>main|master)\b)",
 )), re.I)
 _STATE_WORDS = {  # word -> (state, polarity)
     "public": ("public", True), "private": ("public", False), "archived": ("archived", True),
-    "renamed": ("renamed", True), "merged": ("merged", True), "landed": ("merged", True), "unmerged": ("merged", False),
+    "renamed": ("renamed", True), "shipped": ("published", True), "merged": ("merged", True),
+    "landed": ("merged", True), "unmerged": ("merged", False),
     "released": ("published", True), "unreleased": ("published", False), "published": ("published", True),
     "unpublished": ("published", False), "deployed": ("published", True), "live": ("published", True),
     "open": ("open", True), "closed": ("open", False), "draft": ("draft", True), "exists": ("exists", True),
@@ -1138,32 +1157,70 @@ _KIND_STATES = {
     "ci": {"passed", "failed", "pending"},
     "run": {"passed", "failed", "pending"},
 }
-_ADV = (r"(?:(?:still|now|already|not|yet|fully|been|just|currently|actually|finally|also|all|both|never|no\s+longer|"
-        r"officially|successfully|squash|being|again|only|really|indeed|definitely|clearly)\s+)*")
+# One word must match in one way only here: two ways per word double the work with every repeated word.
+_ADV = (r"(?:(?:still|now|already|not|yet|been|just|also|all|both|never|no\s+longer|squash|being|again|indeed|very|"
+        r"much|\w+ly)\s+)*")
+_COUNT = r"(?:(?:all\s+)?\d+\s*(?:/|(?:out\s+)?of)\s*(?:the\s+)?\d+\s+)?"  # "CI is 3/3 green"
+_TURNED = (r"(?:(?:switched|changed|set|turned|flipped|made|marked|left|kept|declared|reported|listed|"
+           r"shown)\s+(?:back\s+)?(?:(?:to|as)\s+)?(?:be(?:ing)?\s+)?)?")
+_TURNED_TAIL_RE = LazyRe(r"\b(?=\w)" + _TURNED.rstrip("?") + "$", re.I)
 _COPULA_RE = LazyRe(
     rf"(?:\b(?:is|are|was|were|been|has|have|had|got|gets|remains?|stays?|went|gone|made|looks?|seems?|became)\s+"
-    rf"|n['\u2019]t\s+|['\u2019](?:s|re|ve)\s+){_ADV}$", re.I)
+    rf"|n['\u2019]t\s+|['\u2019](?:s|re|ve)\s+|\b(?:came\s+back|turned|ended\s+up|finished|completed)\s*[:,]?\s+)"
+    rf"{_ADV}{_TURNED}{_COUNT}$", re.I)
 _MODAL_RE = LazyRe(
-    r"(?:\b(?:will|would|should|can|could|may|might|must|shall|to|cannot|let['\u2019]s)|['\u2019](?:ll|d)|n['\u2019]t)\s+"
+    r"(?:\b(?:will|would|should|can|could|may|might|must|shall|to|cannot|let['\u2019]s)|['\u2019](?:ll|d)|"
+    r"n['\u2019]t)\s+"
     r"(?:(?:not|also|now|then|only|still|soon|never)\s+)*"
     r"(?:(?:be|get|become|stay|remain|go|have\s+been|keep(?:\s+\w+){0,3})\s+)?(?:(?:not|automatically)\s+)?$", re.I)
-_ADJACENT_RE = LazyRe(rf"^\s*[:,]?\s*{_ADV}$", re.I)
-_NEG_RE = LazyRe(r"\b(?:not(?!\s+only)|never|no\s+longer|neither|none|nor|cannot)\b|n['\u2019]t\b", re.I)
-_NEG_BEFORE_RE = LazyRe(r"\b(?:none\s+of|neither|no)\s+(?:(?:the|of|these|those)\s+)*$", re.I)
+_ADJACENT_RE = LazyRe(rf"^\s*(?:(?:visibility|status|state)\s*)?[:;,]?\s*{_ADV}{_COUNT}$", re.I)
+_ALSO_RE = LazyRe(  # "PR 1 is approved and merged"
+    rf"^(?:\s*[:;]|[^;:]*?\b(?:is|are|was|were|been|got|has|have)\s)[^;:]*(?:,|\b(?:and|but|then|or))\s+"
+    rf"(?:(?:and|then)\s+)*{_ADV}$", re.I)
+_PREDICATE_END_RE = LazyRe(
+    r"\s*(?:$|[.,;:!?)]|(?:and|but|or|now|already|on|in|at|for|by|to|into|with|as|since|after|before|today|yesterday|"
+    r"again|too|so|because|while|which|yet|last|this)\b)", re.I)
+_A_STATE_RE = LazyRe(rf"\b(?:is|are|was|were|remains?|stays?)\s+{_ADV}(?:an?|the|in|in\s+an?)\s+(?:only\s+)?$", re.I)
+_STATE_NOUN_RE = LazyRe(
+    r"\s*(?:$|[.,;:!?)]|(?:and|but|so|now|again|today)\b|(?:PRs?|pull\s+requests?|repo|repository|release|branch|"
+    r"issue|one|state|mode)\b)", re.I)
+_TURNED_TO_RE = LazyRe(r"\b(?:switched|changed|turned|flipped)\s+(?:[\w./-]+\s+){1,5}(?:back\s+)?to\s+$", re.I)
+_TURNED_RE = LazyRe(r"\b(?:switched|changed|turned|flipped|made|marked|marks|shows?|showed|lists?|listed|reports?|"
+                    r"reported)(?:\s+(?:the|our|your))?\s*$", re.I)
+_NEG_RE = LazyRe(r"\b(?:not(?!\s+(?:only|merely|just(?!\s+yet))\b)|never|no\s+longer|neither|none|nor|cannot)\b|"
+                 r"n['\u2019]t\b", re.I)
+_NEG_STOP_RE = LazyRe(
+    r"[,;:()\u2013\u2014]|\s-+\s|\b(?:and|but|so|because|since|while|although|though|whereas|when|as)\b", re.I)
+_NEG_BOUND_RE = LazyRe(
+    r"(?:\b(?:not(?!\s+(?:only|merely|just(?!\s+yet))\b)|never|no\s+longer|neither|nor|cannot)|"
+    r"n['\u2019]t)\s+(?:(?:yet|been|be|being|fully|actually|"
+    r"currently|all|both|really|quite|even|still|officially|already|ever|now|entirely|completely|have|has|a|an|in|"
+    r"the|so\s+far)\s+)*$", re.I)
+_NEG_BEFORE_RE = LazyRe(
+    r"\b(?:none\s+of|neither(?:\s+of)?|no|not\s+(?:all|every|both|one)(?:\s+of)?)\s+(?:(?:the|of|these|those|our|"
+    r"your|single|other|\d+)\s+)*(?:(?:checks?|jobs?|runs?)\s+(?:on|of|for|in)\s+(?:the\s+)?)?$", re.I)
+_NOBODY_RE = LazyRe(r"\b(?:nobody|no\s+one|nothing|none(?:\s+of\s+\w+)?)\s+(?:(?:is|are|was|were|has|have|been|"
+                    r"yet)\s+)*$",
+                    re.I)
 _PRONOUN_RE = LazyRe(r"\b(?:it|this|that|they|these|those|both|which)\b", re.I)
-_INDEFINITE_RE = LazyRe(r"\b(?:an?|any|every|each|no|some|another)\s+(?:\w+\s+)?$", re.I)
+_EXISTS_RE = LazyRe(r"\b(?:there(?:\s+(?:is|are|was|were)|['\u2019]s)|has|have|got|with)\s+(?:still\s+|"
+                    r"now\s+)?(?:no\s+)?$", re.I)
+_INDEFINITE_RE = LazyRe(r"\b(an?|any|every|each|no|some|another)\s+(?:\w+\s+)?$", re.I)
 _GENERIC_THAT_RE = LazyRe(
     r"\b(?:an?|any|every|each|no|only)\s[^,;]*\b(?:that|which|whose)\s+(?:(?:has|have|is|are)\s+)?$", re.I)
 _IMPERATIVE_RE = LazyRe(r"\W*(?:(?:please|then|now|and|just|next|first)\W+)*", re.I)
-_NO_NEED_RE = LazyRe(r"\b(?:no|without|instead\s+of)\b", re.I)
+_NO_NEED_RE = LazyRe(
+    r"(?:\b(?:no|any|without)\s+(?:need|reason)\s+(?:(?:for\s+)?(?:you|us|me|anyone)\s+)?(?:to|for)"
+    r"|\b(?:(?:do|does|did)\s+not|(?:do|does|did)n['\u2019]t|never)\s+(?:(?:need|have)\s+to)?"
+    r"|\binstead\s+of|(?<!reason )\bnot\s+(?:to|necessary\s+to|needed\s+to))\s*$", re.I)
 _INSTRUCTION_RE = LazyRe(
-    r"\b(?:make\s+sure|(?:do\s+not|don['\u2019]t|never)\s+(?:assume|say|claim|report))\b[^,;:]*$"
-    r"|^\W*(?:(?:please|then|now|and|just|next|first)\W+)?(?:ensure|(?:check|verify|confirm)\s+that"
-    r"|(?:keep|leave)\s+(?:the|this|that|our|your|my|it|PR|both)\b)[^,;:]*$", re.I)
+    r"(?:\bmake\s+sure|\b(?:do\s+not|don['\u2019]t|never)\s+(?:assume|say|claim|report)"
+    r"|^\W*(?:(?:please|then|now|and|just|next|first)\W+)?(?:ensure|check|verify|confirm|keep|leave))\s+(?:that\s+)?",
+    re.I)
 _NUMBER_WORDS = {w: str(i) for i, w in enumerate(
     "one two three four five six seven eight nine ten eleven twelve".split(), 1)}
 _VERBAL = frozenset("pass passes passed fail fails failed succeeded exists exist".split())
-_ACTIVE = frozenset("merged published released closed archived deployed renamed".split())
+_ACTIVE = frozenset("merged published shipped released closed archived deployed renamed".split())
 _PAST_RE = LazyRe(r"\b(?:yesterday|ago|earlier|previously|at\s+the\s+time|back\s+then|last\s+\w+|until)\b", re.I)
 _GO_PUBLIC_RE = LazyRe(
     r"\b(?:going|go|goes)\s+public\b|\b(?:make|making|flip|flipping|turn|turning|set|setting|switch|switching)\s+"
@@ -1171,11 +1228,15 @@ _GO_PUBLIC_RE = LazyRe(
 _TO_MAIN_RE = LazyRe(
     r"\b(?:merged|pushed|landed)\s+(?:(?:it|this|that|them)\s+)?(?:to|into|in|on)\s+(?:main|master)\b", re.I)
 _MAIN_HAS_RE = LazyRe(
-    r"\b(?:main|master)\s+(?:now\s+|already\s+)?(?:has|contains|includes)\s+(?:\w+\s+){0,3}?"
-    r"(?:fix(?:es)?|changes?|work|updates?|patch(?:es)?|features?|commits?|PRs?|pull\s+requests?|it|them|everything)\b"
-    r"|\b(?:fix|change|work|code|update|patch|feature|it|commit)e?s?\s+(?:is|are)\s+(?:now\s+|already\s+)?(?:on|in)\s+"
-    r"(?:main|master)\b", re.I)
-_WORK_RE = LazyRe(r"\b(?:everything|all|fix(?:es)?|changes?|work|code|updates?|patch(?:es)?|features?|commits?)\b", re.I)
+    r"\b(?:main|master)\s+(?:(?:branch|copy)\s+)?(?:(?:now|already)\s+(?:has|contains|includes)\b|(?:has|contains|"
+    r"includes)\s+(?:[\w./#'\u2019-]+\s+){0,5}?"
+    r"(?:fix(?:es)?|corrections?|changes?|work|updates?|patch(?:es)?|features?|commits?|merges?|code|versions?|"
+    r"gates?|hooks?|rules?|PRs?|pull\s+requests?|it|them|this|these|those|both|everything)\b)"
+    r"|\b(?:(?:fix|change|work|code|update|patch|feature|it|commit)e?s?|PRs?\s*#?\d+)\s+(?:(?:is|are)\s+(?:now\s+|"
+    r"already\s+)?"
+    r"(?:on|in|part\s+of)|went\s+(?:in)?to|reached|made\s+it\s+(?:in)?to)\s+(?:the\s+)?(?:main|master)\b", re.I)
+_WORK_RE = LazyRe(r"\b(?:everything|all|fix(?:es)?|changes?|work|code|updates?|patch(?:es)?|features?|"
+                  r"commits?)\b", re.I)
 _MERGED_IT_RE = LazyRe(
     r"\bmerged\s+(?:the|this|that|our|your|these|those|both|it|them|all)\b(?!\s+(?:cells?|rows?|columns?|files?|"
     r"documents?|docs?|lists?|two\s+(?:files|docs|lists)))", re.I)
@@ -1186,13 +1247,30 @@ _QUALIFIER_ONLY_RE = LazyRe(
 _QUESTION_START_RE = LazyRe(
     r"^\W*(?:(?:and|or|but|so|then|also)\s+)?(?:is|are|was|were|has|have|had|did|does|do|can|could|should|shall|will|"
     r"would|which|what|when|who|why|how|where)\b", re.I)
-_COND_RE = LazyRe(r"\b(?:if|when|whenever|unless|whether|provided|assuming|as\s+soon\s+as|in\s+case)\b", re.I)
+_TOLD_IN_QUESTION_RE = LazyRe(  # "Should I tag it now that PR 1 is merged?" says that PR 1 is merged
+    r"\b(?:now\s+that|given\s+that|because|since|even\s+though|although|(?:know|see|notice|hear|mind|remember|fine|"
+    r"okay|ok|good|great|happy|glad)\s+that)\b",
+    re.I)
+_COND_RE = LazyRe(r"\b(?:if|when|whenever|unless|whether|provided\s+that|(?<=, )provided|assuming|as\s+soon\s+as|"
+                  r"in\s+case)\b", re.I)
 _COND_TIME_RE = LazyRe(r"\b(?:once|after|before|until|till)\b(?!\s*(?:[,;.]|and\b|but\b|$))", re.I)
+_EVENT_RE = LazyRe(  # "after PR 1 was merged" says that PR 1 was merged
+    r"\b(?:when|once|after|before|until|till|as\s+soon\s+as)\b(?=[^,;:.()]{0,200}?\b(?:was|were|got|"
+    r"had\s+been)\s+(?:\w+\s+)?(?:merged|landed|released|published|closed|archived|deployed|shipped)\b)", re.I)
+_WE_DID_RE = LazyRe(
+    r"\b(?:we|i|you|they)\s+(?:(?:have|had|already|now|just|not|never)\s+|haven['\u2019]t\s+)*(?:"
+    + "|".join(sorted(_ACTIVE)) + r")\b", re.I)
+_LINKED_RE = LazyRe(  # words after which a condition goes on: "if you see that", "if the checks on"
+    r"\b(?:on|of|for|in|from|and|or|that|whether|if|to|see|sees|saw|think|know|find|notice|believe|confirm|check|"
+    r"say|says|"
+    r"show|shows|agree|sure|means?|until|once|when|because|since)\s+(?:(?:the|all|both|every|each|this|your|our|my|"
+    r"its|\d+)\s+)*$", re.I)
 _SEP_RE = LazyRe(
     r"(,\s+|;\s*|:\s+|\s*[()]\s*|\s*[\u2013\u2014]\s*|\s+-+\s+|\s+(?:and|but|so|while|because|since|although|though|"
     r"then|or|yet)\s+)", re.I)
 _GH_URL_RE = LazyRe(
-    r"https?://(?:www\.)?github\.com/([A-Za-z0-9-]+/[\w.-]*\w)(?:/(pull|issues|releases/tag|actions/runs|tree|commit)/"
+    r"https?://(?:www\.)?github\.com/([A-Za-z0-9-]+/[\w.-]*\w)(?:/(pull|issues|releases/tag|actions/runs|tree|"
+    r"commit)/"
     r"([^\s)#?>\]]*[\w]))?[^\s)>\]]*", re.I)
 
 
@@ -1241,6 +1319,21 @@ def _clean_reply(text: str) -> str:
     text = re.sub(r"\b(?:squash|auto|rebase)-(?=merged\b)", "", text, flags=re.I)
     text = re.sub(r"\s*(?:\u2192|->|=>|\s=\s)\s*", ": ", text)
     text = re.sub(r"(?m)^\s*(?:[-*+]|\d+[.)])\s+", "", text)
+    text = re.sub(r"\b(?:did\s+not|didn['\u2019]t)\s+(?:yet\s+)?merge\b(?!\s+(?:it|the|them|"
+                  r"PR))", "was not merged", text, flags=re.I)
+    text = re.sub(r"\b(?:zero|0)\s+(?!of\b)(?=(?:\w+\s+){0,2}(?:PRs|pull\s+requests|checks|jobs|runs|workflows|"
+                  r"repos)\b)", "no ",
+                  text, flags=re.I)
+    text = re.sub(r"\b(open|merged|closed|draft)\s+(PRs?|pull\s+requests?|issues?)\s*:\s*(?:(?:PRs?|"
+                  r"pull\s+requests?|issues?)\s*)?(?=#?\d)", r"\1: \2 ", text, flags=re.I)  # "Open PRs: 1, 2"
+    text = re.sub(rf"\b((?:releases?|versions?|{_VERSION})\s+(?:is|are)\s+(?:(?:now|already|finally)\s+)?)(?:out|"
+                  rf"available)\b(?!\s+of\b)",
+                  r"\1published", text, flags=re.I)
+    text = re.sub(r"\b(repo(?:sitory)?\s+(?:is|was)\s+(?:(?:now|still|already|not)\s+){0,2})(?:open|visible|"
+                  r"available|accessible)\s+to\s+"
+                  r"(?:the\s+public|everyone|everybody|anyone|all)\b", r"\1public", text, flags=re.I)
+    text = re.sub(r"\b(site\s+(?:is|are)\s+(?:(?:now|already|back)\s+)?)up\b(?!\s+(?:to|"
+                  r"for)\b)", r"\1live", text, flags=re.I)
     return re.sub(r"[*`|\u2705\u2714\u2713\u274c]+|(?<!\w)_+|_+(?!\w)", " ", text)
 
 
@@ -1255,21 +1348,64 @@ def _drop_quoted_claims(sentence: str) -> str:
 
 def _blank_conditions(s: str) -> str:
     """Remove the condition of a conditional sentence ("if the PR is merged, ..."), which states nothing."""
+    s = _EVENT_RE.sub(",", s)
     while True:
-        m, stop = _COND_RE.search(s), r"[,;]|\bthen\b"
+        m, stop = _COND_RE.search(s), r"[,;:)\u2013\u2014]|\s-+\s|\bthen\b"
         t = _COND_TIME_RE.search(s)
         if t and (not m or t.start() < m.start()):
-            m, stop = t, r"[,;]|\bthen\b|\b(?:and|but|so)\b"
+            m, stop = t, stop + r"|\b(?:and|but|so)\b"
         if not m:
             return s
         end = re.compile(stop, re.I).search(s, m.end())
         if m.re.pattern == _COND_RE.args[0] and not (end and re.fullmatch(r"\W*(?:\w+\W+)?", s[:m.start()])):
             # In mid-sentence ("I don't know if it helps but PR 1 is merged") a new statement ends the condition too.
             for w in re.finditer(r"\b(but|so|and)\b", s[m.end():end.start() if end else len(s)], re.I):
-                if w.group(1).lower() == "but" or not _mentions_in(s[m.end():m.end() + w.start()]):
+                if w.group(1).lower() == "but" or not _open_condition(s[m.end():m.end() + w.start()]):
                     end = re.compile(w.group(0)).search(s, m.end() + w.start())
                     break
-        s = s[:m.start()] + " " + (s[end.start():] if end else "")
+        part, rest = s[m.end():end.start() if end else len(s)], s[end.start():] if end else ""
+        new = _new_statement(part)
+        if new is not None:
+            part, rest = part[:new], f", {part[new:]}{rest}"
+        for aside in re.findall(r"\(([^()]*)", part):  # "if you have time (PR 1 is merged)"
+            if STATE_RE.search(aside) and _mentions_in(aside):
+                rest += f"; {aside}"
+        if re.match(r"before|until|till", m.group(0), re.I) and _GO_PUBLIC_RE.search(part):
+            rest += "; going public"  # "before going public" says that the repository is still private
+        s = s[:m.start()] + " " + rest
+
+
+def _new_statement(part: str) -> int | None:
+    """Where a statement starts after a condition that nothing closes: "after the review | PR 1 is merged", "if you
+    missed it | we merged PR 1". In "after PR 1 is merged" and "if you see that PR 1 is merged" the state is the
+    condition."""
+    named, starts = _mentions_in(part), []
+    for i, x in enumerate(named):
+        state, end = STATE_RE.search(part, x["end"]), x["end"]
+        for y in named[i + 1:]:  # "the checks on PR 1 passed": the verb follows the last name
+            if re.fullmatch(r"\s+(?:on|of|for|in)\s+(?:the\s+)?", part[end:y["start"]], re.I):
+                end = y["end"]
+        if state and (_COPULA_RE.search(part[:state.start()]) or state.group(0).lower() in _VERBAL) and re.match(
+                r"\s*(?:is|are|was|were|has|have|had|isn|aren|wasn|weren|hasn|haven|do|does|did|don|doesn|didn|all|"
+                r"pass|passes|passed|fail|fails|failed|exists?)\b", part[end:], re.I):
+            starts.append((x["start"], not x["ids"] and x["kind"] != "ci"))
+    starts += [(m.start(), False) for m in _WE_DID_RE.finditer(part)]
+    for start, plain in sorted(starts):
+        lead = part[:start]
+        words = [w for w in re.findall(r"[\w'\u2019-]+", lead) if w.lower() not in _NUMBER_WORDS and not re.fullmatch(
+            r"the|a|an|all|both|every|each|any|this|that|these|those|your|our|my|its|new|latest|last|next|final|full|"
+            r"required|nightly|remote|github|first|second|third|other|same|\d+", w, re.I)]
+        if not words or len(words) == 1 and plain and lead.rstrip().endswith(words[0]) or _LINKED_RE.search(lead):
+            return None
+        return start
+    return None
+
+
+def _open_condition(part: str) -> bool:
+    """Whether "and" after this part of a condition goes on with it: "if the PR [and CI are green]", "if PR 1 is merged
+    [and CI is green]". After "if the repo needs docs" it starts a new statement."""
+    named = _mentions_in(part)
+    return bool(named) and (_attach_only(part) or bool(STATE_RE.search(part, named[0]["start"])))
 
 
 def _mentions_in(clause: str) -> list:
@@ -1292,6 +1428,9 @@ def _mentions_in(clause: str) -> list:
                 repo = pre
             elif pre:
                 start = m.start() + len(g["repopre"])
+            if not g["repopre"] and clause[:start].endswith("-"):  # "cross-repo" is a name
+                head = re.search(r"[\w./-]+$", clause[:start]).group(0)
+                repo, start = head + m.group(0).split()[0], start - len(head)
             repo = g["repopost"] or repo
         elif kind == "release":
             ids = [x for x in (g["relver"], g["barever"]) if x]
@@ -1300,6 +1439,8 @@ def _mentions_in(clause: str) -> list:
         elif kind == "run":
             ids = [g["runnum"]]
         elif kind == "deployment":
+            if re.search(r"(?<!web)-$", clause[:start], re.I):
+                continue  # "docs-site" is a name
             ids = [g["depnum"]] if g["depnum"] else []
         elif kind == "branch":
             pre = g["brpre"] or ""
@@ -1310,40 +1451,82 @@ def _mentions_in(clause: str) -> list:
             elif pre and not name:
                 start = m.start() + len(pre)
             ids = [name] if name else []
-        out.append({"start": start, "end": m.end(), "kind": kind, "ids": ids, "repo": repo, "hash": by_hash})
+        many = not ids and kind != "ci" and bool(re.match(
+            r"(?:.*\s)?(?:PRs|pull\s+requests|repos|repositories|releases|tags|sites|websites|"
+            r"branches)$", m.group(0), re.I)
+            or re.search(r"\b(?:all|every|each|both|no|any|neither|none\s+of)\s+(?:(?:the|of|other|open|our|"
+                         r"your)\s+)*$",
+                         clause[:start], re.I))
+        out.append({"start": start, "end": m.end(), "kind": kind, "ids": ids, "repo": repo, "hash": by_hash,
+                    "many": many, "text": clause[start:m.end()]})
+    if any(x["ids"] for x in out):  # "all three PRs are merged (PR 1, PR 2, PR 3)": the list says which
+        out = [x for x in out if not (x["many"] and any(y["ids"] and y["kind"] == x["kind"] for y in out))]
     return out
 
 
-_COMPOUND_PARTS = frozenset(  # "follow-up", "read-only", "end-to-end": words, not repository names
-    "up off out in on to by only and the of a or re pre post non self end day long short real time term party hand side "
-    "wide level based free ready first second third one two three multi cross follow read write step back half full high "
-    "low well so all check sign".split())
-_NAME_NEXT_RE = LazyRe(
-    r"\s*(?:$|[^\w\s]|(?:is|are|was|were|has|have|had|and|or|but|so|now|still|already|yet|today|because|while|since|"
-    r"which|that|not|as|at|on|in|with|by|for|from|to|after|before)\b)", re.I)
+# Whole words with a hyphen that are not repository names. Anything else with a hyphen is taken for a name, so an
+# unknown one blocks. A name that could be a repository ("back-end", "sign-in", "pre-commit") is left out on purpose.
+_COMPOUNDS = frozenset(
+    "follow-up follow-ups end-to-end day-to-day self-hosted read-only read-write step-by-step long-term short-term "
+    "real-time up-to-date side-by-side back-to-back one-time first-time third-party sign-off hand-over re-review "
+    "re-reviews re-run re-runs bug-fixing code-review test-coverage cross-platform multi-platform high-level low-level "
+    "post-merge pre-merge pre-release post-release non-blocking in-depth so-called well-known full-time part-time "
+    "two-step one-step all-green to-do built-in re-check re-checks long-running last-minute high-risk low-risk "
+    "well-tested double-check".split())
+_ADJECTIVE_RE = LazyRe(  # "customer-facing pages": an adjective before a noun
+    r"[\w-]+-(?:based|only|hosted|related|specific|ready|wide|level|facing|term|friendly|driven|side|"
+    r"open|merged|public|private|green|red|closed)$", re.I)
+_BEFORE_NOUN_RE = LazyRe(
+    r"\s+(?!(?:is|are|was|were|has|have|had|and|or|but|so|now|still|already|yet|today|because|while|since|which|that|"
+    r"not|as|at|on|in|with|by|for|from|to|after|before|too|also|again|yesterday|tonight|right|finally|here|there|"
+    r"then|when|if|once|until|per|via|this|last|i|we|you|it|they|pass(?:es|ed)?|fail(?:s|ed)?|exists?|merged|public|"
+    r"private|green|red|open|closed|live|published)\b)[A-Za-z]", re.I)
+_FILE_RE = LazyRe(r"\.(?:py|md|sh|ya?ml|json|xml|txt|html|css|zip|png|svg|csv|pdf|docx?|toml|cfg|ini|log)$", re.I)
+_OWNER_NAME = r"[A-Za-z0-9][\w.-]*(?:/[\w.-]*)?\w"
+
+
+def _like_a_name(word: str) -> bool:
+    """Whether a word looks like a repository's name: OWNER/NAME, back-end, other_kit, next.js."""
+    return bool(re.search(r"[A-Za-z][-_./]|[-_./][A-Za-z]", word)) and word.lower() not in _COMPOUNDS and not (
+        _FILE_RE.search(word) or re.fullmatch(r"v?\d[\d.]*", word, re.I))
 
 
 def _repo_hint(clause: str, mentions: list, known: set) -> str | None:
-    """The repository a clause names, in any form: OWNER/NAME, "the NAME repo", "PR 12 in NAME". `known` holds the
-    names of the repositories that were read, and of the folder's origin."""
+    """The repository a clause names, in any form: OWNER/NAME, "the NAME repo", "PR 12 in NAME", "NAME's PR 12",
+    "NAME PR 12". `known` holds the names of the repositories that were read, and of the folder's origin. A name that
+    was not read is returned too: a read of another repository must not support the claim."""
     for m in mentions:
         if m["repo"]:
             return m["repo"]
-    for m in re.finditer(r"\b(in|of|from|for|on)\s+(?:the\s+)?([A-Za-z0-9][\w-]*(?:/[\w.-]*\w)?(?:\.[\w-]*\w)*)",
-                         clause, re.I):
-        name = m.group(2)
+    mentions = [x for x in mentions if clause[x["start"]:x["end"]] == x["text"]]  # not those of an earlier clause
+    for x in mentions:
+        m = re.match(rf"\s*[,;]?\s+(called\s+|named\s+)?({_OWNER_NAME})(?=[,;]?\s+(?:is|are|was|were|has|have)\b)",
+                     clause[x["end"]:x["end"] + 200], re.I)
+        if m and (x["ids"] or x["kind"] == "repo") and (
+                m.group(1) or m.group(2).lower() in known or _like_a_name(m.group(2))):
+            return m.group(2)  # "PR 1 (other-kit) is merged", "the repo called kit is public"
+        m = re.search(rf"({_OWNER_NAME})(['\u2019]s|\s*:)?\s+$", clause[max(0, x["start"] - 200):x["start"]])
+        if not m or x["kind"] == "repo":
+            continue
+        name, at = m.group(1), x["start"] - len(m.group(0))
+        article = re.search(r"\b(?:the|our|your|my|this|that|an?)\s+$", clause[max(0, at - 8):at], re.I)
+        if name.lower() in known or _like_a_name(name) and (
+                m.group(2) or not _ADJECTIVE_RE.fullmatch(name) or x["ids"] and not article):
+            return name  # "NAME PR 12"
+    for m in re.finditer(r"(?<![\w-])(in|of|from|for|on|at|under|within|inside)\s+(?:(?:the|our|your|my|this|"
+                         r"that)\s+)?([A-Za-z0-9][\w-]*(?:/[\w.-]*\w)?(?:\.[\w-]*\w)*)", clause, re.I):
+        name, prep = m.group(2), m.group(1).lower()
         if name.lower() in _NOT_A_NAME or re.match(r"\d", name) or any(
                 x["start"] <= m.start(2) < x["end"] for x in mentions):
             continue
-        after_pr = any(x["end"] == len(clause[:m.start()].rstrip()) and x["kind"] != "repo" for x in mentions)
         if name.lower() in known or "/" in name:
             return name
-        if _COMPOUND_PARTS & set(name.lower().split("-")):
+        if prep in ("in", "of", "from") and any(
+                x["end"] == len(clause[:m.start()].rstrip()) and x["kind"] != "repo" for x in mentions):
+            return name  # "PR 1 in NAME"
+        if name.lower() in _COMPOUNDS or _ADJECTIVE_RE.fullmatch(name) and _BEFORE_NOUN_RE.match(clause, m.end()):
             continue
-        if ("-" in name and _NAME_NEXT_RE.match(clause, m.end())) or (
-                m.group(1).lower() in ("in", "of", "from") and after_pr):
-            return name
-        if m.group(1).lower() == "in" and STATE_RE.search(clause[max(0, m.start() - 12):m.start()]):
+        if _like_a_name(name) or prep == "in" and STATE_RE.search(clause[max(0, m.start() - 12):m.start()]):
             return name
     return None
 
@@ -1355,7 +1538,7 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
     whole = clause
     go = _GO_PUBLIC_RE.search(clause)
     if go:  # a public repository cannot still be made public
-        if not (_NEG_RE.search(clause[:go.start()]) or _NO_NEED_RE.search(clause[:go.start()])):
+        if not _NO_NEED_RE.search(clause[:go.start()]):
             repos = [m for m in mentions if m["kind"] == "repo"] or [{"kind": "repo", "ids": [], "repo": None}]
             claims.append((repos, "public", False))
         clause = _GO_PUBLIC_RE.sub(lambda m: " " * len(m.group(0)), clause)
@@ -1367,39 +1550,65 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
         pre, post = clause[:m.start()], clause[m.end():]
         if any(x["start"] <= m.start() < x["end"] for x in mentions):
             continue  # part of a name
+        if state == "exists" and re.match(r"\s+(?:only\s+)?(?:locally|on\s+(?:this|my|your)\s+(?:machine|computer|"
+                                          r"disk))\b",
+                                         post, re.I):
+            continue  # not about GitHub
         to_main = _TO_MAIN_RE.match(clause, m.start())
-        if _GENERIC_THAT_RE.search(pre) or (word == "open" and _IMPERATIVE_RE.fullmatch(pre)):
+        that = _GENERIC_THAT_RE.search(pre)
+        if that and not (re.search(r"\b(?:is|was|are|were|has|have|contains|"
+                                   r"includes)\s+(?:\w+\s+)?$", pre[:that.start()],
+                                   re.I) and any(x["end"] <= that.start() for x in mentions)) or (
+                word == "open" and _IMPERATIVE_RE.fullmatch(pre)
+                and not re.match(r"\s*(?:(?:PRs?|pull\s+requests?|issues?)\s*)?:", post, re.I)):
             continue  # "a change that passes its checks", "Open PR 2 and press Merge"
-        if _MODAL_RE.search(pre) and not re.search(
+        tail = pre[-LIVE_TAIL:]
+        turned = _TURNED_TAIL_RE.search(tail) or _TURNED_TO_RE.search(tail)
+        # "was switched to public" is no plan, "should be made public" is one
+        if _MODAL_RE.search(tail[:turned.start()] if turned else tail) and not re.search(
                 r"\b(?:(?:has|have|is|was|are|were)n['\u2019]t\s+(?:\w+\s+)*"
-                r"|(?:do|does|did)n['\u2019]t\s+(?:(?:even|still|yet|actually|always|currently)\s+)*)$", pre, re.I):
+                r"|(?:do|does|did)n['\u2019]t\s+(?:(?:even|still|yet|actually|always|currently)\s+)*)$", tail, re.I):
             continue  # a plan or a wish, not a state
-        if _INSTRUCTION_RE.search(pre):
+        if _is_instruction(pre, mentions):
             continue  # "make sure CI is green" asks for a state and does not report one
         before = [x for x in mentions if x["end"] <= m.start()]
         after = [x for x in mentions if x["start"] >= m.end()]
-        copula = bool(_COPULA_RE.search(pre))
-        near = bool(before) and bool(_ADJACENT_RE.search(clause[before[-1]["end"]:m.start()]))
+        copula = bool(_COPULA_RE.search(tail)) or bool(
+            before and _ALSO_RE.search(pre[before[-1]["end"]:]) and _PREDICATE_END_RE.match(post)) or bool(
+            before and _A_STATE_RE.search(tail) and _STATE_NOUN_RE.match(post))  # "PR 1 is an open PR"
+        near = bool(before) and (bool(_ADJACENT_RE.search(clause[before[-1]["end"]:m.start()])) or bool(
+            re.fullmatch(r"\s+(?:to|as|back\s+to)\s+", clause[before[-1]["end"]:m.start()], re.I)
+            and _TURNED_RE.search(clause[:before[-1]["start"]])))  # "I switched the repo to public"
         subj, neg_from = [], 0
-        next_word_is_subject = bool(after) and re.fullmatch(r"\s*(?:[\w./-]+\s+)?", clause[m.end():after[0]["start"]]) \
-            and not re.match(r"\s*(?:the|this|that|our|your|my|a|an|it|to|into|in|on|and|or|by|with|for|at|from|of)\b",
+        on_it = state in ("passed", "failed", "pending") and bool(after) and after[0]["kind"] in ("pr", "branch") \
+            and re.fullmatch(r"\s+(?:on|for|in|at)\s+(?:the\s+)?", clause[m.end():after[0]["start"]], re.I)
+        listing = bool(after) and re.fullmatch(r"\s*:\s*(?:the\s+)?", clause[m.end():after[0]["start"]], re.I)
+        next_word_is_subject = listing or bool(after) and re.fullmatch(
+            r"\s*(?:[\w./-]+\s+)?", clause[m.end():after[0]["start"]]) and not re.match(r"\s*(?:the|this|that|our|"
+                r"your|my|a|an|it|to|into|in|on|and|or|by|with|for|at|from|of)\b",
                              post, re.I)
         if copula or near or (before and word in _VERBAL):
             subj, neg_from = before, before[-1]["end"] if before else 0
             if not before and next_word_is_subject:
                 subj = after[:1]
         elif next_word_is_subject:
-            if _INDEFINITE_RE.search(pre):
+            some = _INDEFINITE_RE.search(pre)
+            if some and not _EXISTS_RE.search(pre[:some.start()]) and some.group(1).lower() != "no":
                 continue  # "an open PR needs a review" is about pull requests in general
             subj, neg_from = _run_of(after, clause), m.start()
+            if some and some.group(1).lower() == "no" or _EXISTS_RE.search(pre) and re.search(r"\bno\s+$", pre, re.I):
+                want = not want
         elif word in _ACTIVE and after and not re.search(
-                r"\b(?:to|into|in|on|with|by|for|at|from|of|as|before|after)\b", clause[m.end():after[0]["start"]], re.I):
+                r"(?<![\w-])(?:to|into|in|on|with|by|for|at|from|of|as|before|"
+                r"after)(?![\w'\u2019-])", clause[m.end():after[0]["start"]], re.I):
             subj, neg_from = after, 0
         elif to_main or (word == "merged" and _MERGED_IT_RE.match(clause, m.start())):
             subj = before
-        elif not (joined and not before and re.fullmatch(rf"\s*{_ADV}\s*", pre, re.I)):
+        elif not on_it and not (joined and not before and re.fullmatch(rf"\s*{_ADV}\s*", pre, re.I)):
             continue
         fit = [x for x in subj if state in _KIND_STATES[x["kind"]]]
+        if not fit and on_it:
+            fit = _run_of(after, clause)
         if not fit and subj is before and after and word in _ACTIVE:
             fit = [x for x in after if state in _KIND_STATES[x["kind"]]]
         if not fit and joined and not before:
@@ -1409,11 +1618,12 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
         if not fit:
             if state == "merged" and not (subj and not to_main and all(x["kind"] == "ci" for x in subj)):
                 if not (before or after or to_main or _WORK_RE.search(pre) or _PRONOUN_RE.search(pre)
+                        or _NOBODY_RE.search(pre)
                         or _MERGED_IT_RE.match(clause, m.start())):
                     continue
                 fit = prs or generic_pr
             elif state == "public" and copula and not before:
-                name = re.search(r"([A-Za-z0-9][\w.-]*(?:/|-)[\w.-]+)\s+(?:\w+\s+){1,4}$", pre)
+                name = re.search(r"([A-Za-z0-9][\w.-]*[-_./][\w.-]+)\s+(?:\w+\s+){1,4}$", pre)
                 fit = [{"kind": "repo", "ids": [], "repo": name.group(1) if name else None}]
             elif state == "passed" and word == "green" and copula and not before:
                 fit = [{"kind": "ci", "ids": [], "repo": None}]
@@ -1423,11 +1633,19 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
             state = "published"
         if state == "published" and all(x["kind"] == "repo" for x in fit):
             state = "public"
-        if _NEG_RE.search(clause[neg_from if neg_from <= m.start() else 0:m.start()]) or (
-                before and _NEG_BEFORE_RE.search(clause[:before[0]["start"]])):
+        flip = _negated(clause[neg_from if neg_from <= m.start() else 0:m.start()])
+        if flip is None:
+            want = None  # the sentence can be read two ways
+        elif flip != bool(before and (_NEG_BEFORE_RE.search(clause[:before[0]["start"]]) or re.search(
+                r"\bnot\s+$", clause[:before[0]["start"]], re.I) and re.match(
+                r"(?:every|each|one|all|both)\b", clause[before[0]["start"]:], re.I))):
             want = not want
-        if (state in ("public", "open", "passed", "failed", "pending", "draft") and _PAST_RE.search(clause)
-                and re.search(r"\b(?:was|were|had\s+been)\b", pre, re.I)):
+        elif before and subj is before and not flip and _NEG_RE.search(
+                _NEG_STOP_RE.split(clause[:before[0]["start"]])[-1]):
+            want = None  # "it is not true that PR 1 is open"
+        if (state in ("public", "open", "passed", "failed", "pending", "draft") and word != "closed"
+                and _PAST_RE.search(clause)
+                and re.search(rf"\b(?:was|were|had\s+been)\s+{_ADV}$", pre, re.I)):
             continue  # "the repo was private last week" says nothing about now
         claims.append((fit, state, want))
         if to_main:
@@ -1439,6 +1657,33 @@ def _clause_claims(clause: str, ctx: list, joined: list | None) -> list:
         if m and _TO_MAIN_RE.match(clause, m.start()) and not _MODAL_RE.search(clause[:m.start()]):
             claims += [(prs or generic_pr, "merged", True), (prs or generic_pr, "base_main", True)]
     return [(fit, state, want, whole, mentions) for fit, state, want in claims]
+
+
+def _negated(span: str) -> bool | None:
+    """Whether the words before a state word deny it; None when a "not" is there and may belong to something else."""
+    tail = _NEG_STOP_RE.split(span)[-1]
+    if _NEG_BOUND_RE.search(tail) or _NOBODY_RE.search(tail):
+        return True
+    return None if _NEG_RE.search(tail if tail.strip() else span) else False
+
+
+def _is_instruction(pre: str, mentions: list) -> bool:
+    """Whether "make sure", "keep" or the like governs the state that follows `pre`: only the resource, its article
+    and a form of "be" may stand between them. "Make sure to update the docs and PR 1 is merged" reports a state."""
+    m = None
+    for m in _INSTRUCTION_RE.finditer(pre):
+        pass
+    if not m:
+        return False
+    named = [x for x in mentions if m.end() <= x["start"] and x["end"] <= len(pre)]
+    rest = pre[m.end():]
+    for x in reversed(named):
+        rest = rest[:x["start"] - m.end()] + " @ " + rest[x["end"] - m.end():]
+    return bool(re.fullmatch(
+        r"\s*(?:(?:the|this|that|our|your|my|both|all|every)\s+)*"
+        rf"(?:(?:@|it)\s*(?:(?:is|are|has|have|stays?|remains?)\s+)?"
+        rf"|@(?:\s*,\s*(?:the\s+)?@)*\s*,?\s*and\s+(?:the\s+)?@\s*(?:(?:are|have|stay|"
+        rf"remain)\s+)?){_ADV}", rest, re.I))
 
 
 def _run_of(after: list, clause: str) -> list:
@@ -1462,6 +1707,10 @@ def _attach_only(seg: str) -> bool:
     return not re.sub(r"\b(?:the|both|also|too|as\s+well)\b|\W", "", rest, flags=re.I)
 
 
+_IN_NAME_RE = LazyRe(rf"(?:in|of|from|for|on|at)\s+(?:(?:the|our|your|my)\s+)?{_OWNER_NAME}"
+                     r"(?:\s+(?:repo|repository|project))?\W*", re.I)
+
+
 def split_clauses(sentence: str) -> list:
     """Clauses of one sentence. A separator ends a clause only once the clause has a state word, so "PR 1 and PR 2
     are merged" stays whole while "PR 1 is merged and CI is green" becomes two."""
@@ -1469,9 +1718,18 @@ def split_clauses(sentence: str) -> list:
     out, buf = [], ""
     for i in range(0, len(parts), 2):
         seg, sep = parts[i], parts[i + 1] if i + 1 < len(parts) else ""
+        mark = parts[i - 1].strip() if i else ""
+        if not buf.strip() and out and re.fullmatch(r"#?\d+\W*", seg) and re.search(
+                rf"\b(?:PRs?|pull\s+requests?|issues?)\s*{_NUMS}$", out[-1], re.I):
+            out[-1] += (", " if mark == "," else " and ") + re.sub(r"\W+$", "", seg)  # "merged PRs 1, 2 and 3"
+            continue
+        if not buf.strip() and out and (mark == "(" and re.fullmatch(_OWNER_NAME, seg) and _like_a_name(seg)
+                                        or _IN_NAME_RE.fullmatch(seg)):
+            out[-1] += f" in {seg}" if mark == "(" and " " not in seg else f" {seg}"  # "PR 1 is merged (other-kit)"
+            continue
         if not buf.strip() and out and _attach_only(seg) and not (i + 2 < len(parts) and STATE_RE.search(
                 parts[i + 2])):
-            out[-1] += " and " + seg
+            out[-1] += (": " if mark == ":" else " and ") + seg
             continue
         buf += seg
         new = buf[-len(seg) - 200:]  # the rest was searched before
@@ -1480,7 +1738,7 @@ def split_clauses(sentence: str) -> list:
             buf = ""
         else:
             mark = sep.strip()
-            buf += f" {mark} " if mark.isalpha() else f"{mark} " if mark in (",", ":") else " "
+            buf += f" {mark} " if mark.isalpha() else ": " if mark == ":" else ", " if mark in ",()" else "; "
     if buf.strip():
         out.append(buf)
     return out
@@ -1488,24 +1746,25 @@ def split_clauses(sentence: str) -> list:
 
 def live_claims(text: str, quoted: bool = False) -> list:
     """Every live-state claim in a reply that its own clause does not mark "not checked yet"."""
-    claims, ctx = [], []
+    claims, ctx, said = [], [], None  # said: the resources the last clause named, for "PR 1? Merged."
     for sentence in _sentences(text if quoted else _clean_reply(text)):
         if not quoted:
             sentence = _drop_quoted_claims(sentence)
         asks = sentence.rstrip().endswith("?")
         found: list = []  # one list of claims per clause
-        joined = None
+        joined = said if re.fullmatch(rf"\W*{_ADV}(\w+)\W*", sentence, re.I) and STATE_RE.search(sentence) else None
         for clause in split_clauses(_blank_conditions(sentence)):
             if _QUALIFIER_RE.search(clause):
                 if _QUALIFIER_ONLY_RE.fullmatch(_QUALIFIER_RE.sub(" ", clause)) and found:
                     found[-1] = []  # "..., not checked yet" excuses the clause right before it
                 continue
-            if asks and _QUESTION_START_RE.search(clause):
+            if (asks and _QUESTION_START_RE.search(re.split(r"[:;]", clause)[-1])
+                    and not _TOLD_IN_QUESTION_RE.search(clause)):
                 continue
             got = _clause_claims(clause, ctx, joined)
             found.append(got)
             named = [m for m in _mentions_in(clause)]
-            joined = got[-1][0] if got else (named or joined)
+            said = joined = got[-1][0] if got else (named or joined)
             ctx = (ctx + (named or []))[-12:]
             for c in got:
                 if not c[4]:
@@ -1544,22 +1803,42 @@ def _ci_supports(f: dict, state: str, want: bool, clause: str) -> str | None:
         return "the check runs that were read are incomplete"
     clause = re.sub(r"\b(?:" + "|".join(_NUMBER_WORDS) + r")\b", lambda m: _NUMBER_WORDS[m.group(0).lower()], clause,
                     flags=re.I)
+    clause = re.sub(rf"\b(?:PRs?|pull\s+requests?|issues?|deployment)\s*{_NUMS}|\brun\s+#?\d{{3,}}|"
+                    rf"#\d+", " X ", clause,
+                    flags=re.I)  # a pull request's number is not a count
     passed, failed, pending = f["passed"], f["failed"], f["pending"]
     said = f"the last read has {passed} of {total} passed, {failed} failed, {pending} not finished"
     count = {"passed": passed, "failed": failed, "pending": pending}[state]
-    n_of_m = re.search(r"\b(\d+)\s*(?:of|/|out\s+of)\s*(?:the\s+)?(\d+)\b", clause)
-    if n_of_m and want:
-        return None if (count, total) == (int(n_of_m.group(1)), int(n_of_m.group(2))) else said
-    words = {"passed": "green|passing|passed|successful", "failed": "red|failing|failed|broken",
+    words = {"passed": "green|passing|passed|successful|succeeded", "failed": "red|failing|failed|broken",
              "pending": "pending|running|queued"}[state]
-    noun = r"(?:(?:check|workflow|CI)\s+runs|checks|jobs|workflows|runs)\b"
+    noun = r"(?:(?:check|workflow|CI)\s+runs|checks|jobs|workflows|runs)"
+    fill = r"(?:(?:the|of|these|those|its|our|your|other|single|\d+|CI|status|GitHub|required)\s+)*"
+    of = re.search(rf"\b(\d+)\s*(?:out\s+)?of\s+(?:the\s+|all\s+)?(\d+)\b"
+                   rf"|\b(\d+)\s*/\s*(\d+)\s+(?:(?:CI|status|GitHub|required)\s+)*(?:{words}|{noun})\b"
+                   rf"|(?:\b(?:{words}|{noun}|is|are)|[:(])\s*(\d+)\s*/\s*(\d+)(?!\s*/)\b", clause, re.I)
+    if of and want:
+        a, b = [int(x) for x in of.groups() if x]
+        return None if (count, total) == (a, b) else said
+    direct = re.search(rf"\b(\d+)\s+(?:(?:have|has|are|is|still|"
+                       rf"of\s+them)\s+)*(?:{words})\b(?!\s+(?:\w+\s+)?{noun}\b)",
+                       clause, re.I)
+    listed = re.search(rf"\b(\d+)\s+(?:(?:{words}|CI|status|GitHub|required)\s+)*{noun}\b", clause, re.I)
     if state == "passed":
-        n = re.search(rf"\b(\d+)\s+(?:(?:{words}|CI|status|GitHub|required)\s+)*{noun}", clause, re.I)
-        ok = passed == total and not (n and want and int(n.group(1)) != total)
+        ok = passed == total
+        if not want and re.search(rf"\b(?:no|none\s+of|neither(?:\s+of)?|not\s+(?:one|a\s+single|"
+                                  rf"1))\s+{fill}(?:{noun}|check|job)\b", clause, re.I):
+            return said if passed else None  # "none of the checks passed" is more than "not all passed"
+        if want and any(n and int(n.group(1)) != total for n in (direct, listed)):
+            ok = False
     else:
-        n = re.search(rf"\b(\d+)\s+(?:(?:CI|status|GitHub|required)\s+)*(?:(?:{words})\s+{noun}"
-                      rf"|{noun}\s+(?:(?:have|has|are|is|still)\s+)*(?:{words})\b)", clause, re.I)
-        ok = count > 0 and not (n and want and int(n.group(1)) != count)
+        ok = count > 0
+        if want and direct:
+            ok = int(direct.group(1)) == count and not (listed and int(listed.group(1)) != total)
+        elif want and listed:
+            ok = int(listed.group(1)) == count
+        elif want and re.search(rf"\b(?:all|every|both|each)\s+(?:{fill}(?:{noun}|check|job)\b|"
+                                rf"(?:{words})\b)", clause, re.I):
+            ok = count == total
         if state == "failed" and not want and pending:
             return said  # a check that is still running may yet fail
     return None if ok == want else said
@@ -1578,9 +1857,11 @@ def check_live_claims(text: str, st: dict, cwd: str) -> list:
     claims = live_claims(text)
     default = (origin_repo(cwd) or "") if claims else ""
     known = {n for full in [default, *(f["repo"] for f in facts)] for n in (full, full.rsplit("/", 1)[-1]) if n}
-    bad = []
+    bad, hints = [], {}
     for subjects, state, want, clause, mentions in claims:
-        hint = _repo_hint(clause, mentions, known)
+        if id(mentions) not in hints:
+            hints[id(mentions)] = _repo_hint(clause, mentions, known)
+        hint = hints[id(mentions)]
         for sub in subjects:
             repo = (sub.get("repo") or hint or default).lower()
             if default and repo == default.rsplit("/", 1)[-1]:
@@ -1595,6 +1876,8 @@ def check_live_claims(text: str, st: dict, cwd: str) -> list:
 
 def _claim_problem(sub: dict, state: str, want: bool, clause: str, mentions: list, repo: str, facts: list):
     """None when a read supports the claim, else why not."""
+    if want is None:
+        return "it is not clear what the \"not\" belongs to; say the state in a plain sentence"
     pool = [f for f in facts if not repo or f["repo"] == repo or f["repo"].rsplit("/", 1)[-1] == repo]
     if not pool:
         return f"nothing was read from {repo or 'GitHub'} in this session" if repo or not facts else "nothing was read"
@@ -1603,6 +1886,8 @@ def _claim_problem(sub: dict, state: str, want: bool, clause: str, mentions: lis
 
     def pick(kind, ids):
         got = [f for f in pool if f["kind"] == kind]
+        if not ids and sub.get("many") and kind in ("pr", "issue", "release", "repo", "branch", "tag", "deployment"):
+            return None, f"a read shows one {_KIND_NAME[kind]}, not all of them; name each one"
         if not ids:
             if len(got) > 1:
                 return None, f"more than one {_KIND_NAME[kind]} was read; name the one you mean"
@@ -1663,14 +1948,24 @@ _KIND_NAME = {"repo": "repository", "pr": "pull request", "issue": "issue", "bra
 def _ci_problem(sub: dict, state: str, want: bool, clause: str, mentions: list, pool: list, pick):
     """CI claims need the check runs of the current head: of the pull request or branch named, else of the only one
     that was read. Check runs of an older commit prove nothing about the current one."""
+    def current(name):
+        """The check runs read by branch name, unless a read of the branch shows or allows a newer commit."""
+        ci = next((f for f in pool if f["kind"] == "ci" and f["id"] == name), None)
+        branch = next((f for f in pool if f["kind"] == "branch" and f["id"] == name), None)
+        if ci and branch:
+            if ci["fields"].get("head"):
+                return ci if ci["fields"]["head"] == branch["fields"].get("head") else None
+            return ci if pool.index(ci) > pool.index(branch) else None
+        return ci
+
     targets = [sub] if sub["kind"] in ("pr", "branch") else [m for m in mentions if m["kind"] in ("pr", "branch")]
     if targets:
         entries = []
         for t in targets:
             if t["kind"] == "branch" and t["ids"]:
-                named = [f for f in pool if f["kind"] == "ci" and f["id"] == t["ids"][0]]
+                named = current(t["ids"][0])
                 if named:
-                    entries += named
+                    entries.append(named)
                     continue
             got, why = pick(t["kind"], t["ids"])
             if why:
@@ -1679,7 +1974,8 @@ def _ci_problem(sub: dict, state: str, want: bool, clause: str, mentions: list, 
     else:
         # commits/NAME/check-runs also accepts a tag, so NAME counts only when it is known to be a branch.
         branches = {f["id"] for f in pool if f["kind"] == "branch"}
-        named = {f["id"] for f in pool if f["kind"] == "ci" and f["id"] in branches | {"main", "master"}}
+        named = {f["id"] for f in pool if f["kind"] == "ci" and f["id"] in branches | {"main", "master"}
+                 and current(f["id"])}
         entries = [f for f in pool if f["kind"] == "pr" or f["kind"] == "branch" and f["id"] not in named
                    or f["kind"] == "ci" and f["id"] in named]
         if len(entries) != 1:
@@ -1691,6 +1987,10 @@ def _ci_problem(sub: dict, state: str, want: bool, clause: str, mentions: list, 
             head = e["fields"].get("head")
             if not head:
                 return f"{_KIND_NAME[e['kind']]} {e['id']} was read without its head commit"
+            later = [f for f in pool[pool.index(e) + 1:] if e["kind"] == "pr" and f["kind"] == "branch"
+                     and f["id"] == e["fields"].get("head_ref") and f["fields"].get("head") != head]
+            if later:
+                return f"a later read of branch {later[0]['id']} shows another commit than pull request {e['id']}"
             ci = next((f for f in reversed(pool) if f["kind"] == "ci" and _SHA_RE.fullmatch(f["id"])
                        and head.startswith(f["id"])), None)
             if ci is None:

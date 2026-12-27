@@ -42,15 +42,24 @@ the owner, repository and number. A very long answer that the host cuts off is n
 
 **What it does not prove.**
 
-- A claim worded outside its patterns is not caught, and neither is one inside a code block or a quotation. Some
-  ordinary sentences look like claims and are blocked, such as "PR 1 mentions that the repo is public".
+- A claim worded outside its patterns is not caught ("PR 1 is in", "the merge of PR 1 is complete", "the latest release
+  is 1.0.3"), and neither is one inside a code block or a quotation, a plain question ("why not make the repo public?")
+  or a statement about pull requests in general ("a PR that is merged").
+- Some ordinary sentences look like claims and are blocked, such as "PR 1 mentions that the repo is public" or
+  "pre-commit checks passed", where "pre-commit" is taken for a repository. "2 checks passed and 1 failed" is blocked
+  too: write "2 of 3 checks passed". A "not" that could belong to something else blocks until the state is said plainly.
+- A repository's name is recognised when it has a hyphen, underscore, dot or slash, or stands in "PR 1 in NAME", "the
+  NAME repo" or "the repo called NAME". A one-word name in another place ("Backend's PR 1") is not seen as a name.
+- One read shows one resource. "All PRs are merged" and "there are no open PRs" cannot be supported: name each one.
 - A short repository name means the folder's own repository when the names match. Without a checkout, any repository
   with that name that was read counts, so name the owner when a fork exists.
-- Writes to GitHub are recognised for `git push`, `gh`, `curl` to `api.github.com` and connector tools. A script that
-  writes to GitHub in another way does not make earlier reads stale.
+- Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com` and connector tools. A
+  script that writes to GitHub in another way does not make earlier reads stale.
 - "CI is green" means that every check run listed for the head commit succeeded. A skipped run counts as not
   proven, `commits/NAME/check-runs` counts for an unnamed "CI" only when NAME is `main`, `master` or a branch that was
-  read, a job that has not been created yet cannot be seen, and commit statuses from older integrations are not read.
+  read, and not when a read of that branch shows another commit (or came later and the check runs were read without
+  `head_sha`). A job that has not been created yet cannot be seen, and commit statuses from older integrations are not
+  read.
 - A failed read proves nothing, so "the release does not exist" cannot be supported. Neither can "renamed".
 - A site, a package registry, a scheduler or any system other than GitHub has no recognised read. Say what you saw and
   mark that clause "not checked yet".

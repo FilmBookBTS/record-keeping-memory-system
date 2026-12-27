@@ -1604,11 +1604,12 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                   {"state": "open", "merged": False, "draft": False, "head": self.HEAD, "base": "main", **over},
                   self.PR_JQ)
 
-    def _runs(self, sid, sha, conclusions, total=None):
-        runs = [{"name": f"job {i}", "status": "completed" if c else "in_progress", "conclusion": c}
-                for i, c in enumerate(conclusions)]
+    def _runs(self, sid, sha, conclusions, total=None, head=None):
+        runs = [{"name": f"job {i}", "status": "completed" if c else "in_progress", "conclusion": c,
+                 **({"head_sha": head} if head else {})} for i, c in enumerate(conclusions)]
         self._get(sid, f"{self.KIT}/commits/{sha}/check-runs",
-                  {"total_count": len(runs) if total is None else total, "check_runs": runs}, self.CI_JQ)
+                  {"total_count": len(runs) if total is None else total, "check_runs": runs},
+                  self.CI_JQ.replace("conclusion}", "conclusion,head_sha}") if head else self.CI_JQ)
 
     def _reply(self, sid, text, blocked, why=""):
         rc, _, err = self._coord(sid, "mcp__hearthbot__post_message", {"text": text})
@@ -1967,7 +1968,7 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
     def test_reg055_unnamed_ci_is_about_a_branch_or_pull_request(self):
         self._runs("ref-tag", "v1.0.3", ["success"])
         self._reply("ref-tag", "CI is green.", True)
-        self._runs("ref-main", "main", ["success"])
+        self._runs("ref-main", "main", ["success"], head=self.HEAD)
         self._reply("ref-main", "CI is green.", False)
         self._get("ref-main", f"{self.KIT}/branches/main", {"name": "main", "commit": {"sha": self.HEAD}})
         self._reply("ref-main", "CI is green.", False)
@@ -2059,6 +2060,227 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                                   "Keep in mind PR 1 is merged.", "Check it yourself: PR 1 is merged.")):
             with self.subTest(text=text):
                 self._reply(f"claim-{i}", text, True)
+
+    # --- the second outside review of this gate (2026-12-27): every excuse must belong to the words it excuses
+
+    def _facts(self, good=True, passed=None, failed=None, pending=0):
+        """What reads of example-kit returned: all well (public, merged, green), or the opposite."""
+        g = self._hook()
+        now, kit = g.utc_iso(), "example-org/example-kit"
+        passed = (3 if good else 2) if passed is None else passed
+        failed = (0 if good else 1) if failed is None else failed
+        rows = (("repo", "", {"public": good, "archived": False}),
+                ("pr", "1", {"merged": good, "open": not good, "draft": False, "head": self.HEAD, "base_ref": "main"}),
+                ("release", "v1.0.3", {"published": good, "exists": True}),
+                ("ci", self.HEAD, {"total": passed + failed + pending, "passed": passed, "failed": failed,
+                                   "pending": pending, "head": self.HEAD}))
+        return {"live_facts": {f"{kit}|{kind}|{rid}": {
+            "repo": kit, "kind": kind, "id": rid, "path": "x", "utc": now,
+            "fields": {k: [v, now] for k, v in fields.items()}} for kind, rid, fields in rows}}
+
+    def _hook(self):
+        cls = type(self)
+        if not hasattr(cls, "_module"):
+            cls._module = _load_hook_module()
+        return cls._module
+
+    def _table(self, facts, blocked, texts):
+        for text in texts:
+            with self.subTest(text=text):
+                self.assertEqual(bool(self._hook().check_live_claims(text, facts, str(self.tmp))), blocked, text)
+
+    def test_reg055_sentences_around_a_claim_never_excuse_it(self):
+        pairs = (("PR 1 is merged", "PR 1 is not merged"), ("the repo is public", "the repo is still private"),
+                 ("CI is green", "CI is not green"), ("we merged PR 1", "we have not merged PR 1"),
+                 ("the release v1.0.3 is published", "the release v1.0.3 is not published yet"),
+                 ("the checks on PR 1 passed", "the checks on PR 1 did not pass"), ("PR 1 is closed", "PR 1 is open"))
+        leads = ("No problem", "Not a problem", "There is no doubt", "Without delay", "No need to wait",
+                 "No blockers are left", "Make sure to update the docs", "Keep the README short",
+                 "Ensure everything is clean", "Verify that tests run", "Check that the build works",
+                 "Don't assume the worst", "Never claim victory early", "Leave the comments alone",
+                 "I don't know if it helps", "I asked if the repo needs docs", "I looked when you asked",
+                 "Any change that helps is welcome", "The docs are not finished", "The plan was wrong last week")
+        joins = (", and ", ",", "; ", ": ", " \u2014 ", ". ", " and ", " but ", " - ")
+        conditions = ("If you missed it", "When you asked", "After the review", "Once more", "Assuming nothing changed")
+        around = (["{}."] + [lead + j + "{}." for lead in leads for j in joins]
+                  + [c + j + "{}." for c in conditions for j in (", ", ": ", " \u2014 ", " ")]
+                  + ["{}, no need to worry.", "{} without problems.", "{}, and I did not touch main.",
+                     "{}, but the tag is not checked yet.", "{}, right?", "{} for customer-facing pages.",
+                     "Which means {}.", "Should I tag it now that {}?", "The log you provided shows {}."])
+        g, wrong, count = self._hook(), [], 0
+        states = {True: self._facts(True), False: self._facts(False)}
+        for said, denied in pairs:
+            for frame in around:
+                for good, claim in ((True, said), (False, denied)):
+                    text = frame.format(claim)
+                    count += 1
+                    for facts, blocked in (({"live_facts": {}}, True), (states[good], False), (states[not good], True)):
+                        if bool(g.check_live_claims(text, facts, str(self.tmp))) != blocked:
+                            wrong.append((blocked, text))
+        self.assertGreater(count, 2500)
+        self.assertEqual(wrong, [], f"{len(wrong)} of {count} sentences")
+
+    def test_reg055_a_name_made_of_ordinary_words_is_still_a_name(self):
+        good = self._facts()
+        for name in ("back-end", "pre-commit", "sign-in", "multi-agent", "read-docs", "cross-repo", "time-tracker",
+                     "self-host", "high-score", "other_kit", "next.js", "docs-site"):
+            self._table(good, True, [t.format(name) for t in (
+                "PR 1 in {} is merged.", "PR 1 is merged in {}.", "PR 1 is merged, in {}.", "PR 1 ({}) is merged.",
+                "PR 1 is merged ({}).", "{}: PR 1 is merged.", "{}'s PR 1 is merged.", "We merged {}'s PR 1.",
+                "The {} PR is merged.", "{} CI is green.", "CI is green for {}.", "The repo is public in {}.",
+                "The {} repo is public.", "The repo {} is public.", "{} is public.", "{}#1 is merged.",
+                "The release v1.0.3 of {} is published.", "The checks on PR 1 in {} passed.")])
+        self._table(good, True, ("PR 1 in backend is merged.", "The backend repo is public.",
+                                 "The repo called backend is public."))
+        self._table(good, False, (
+            "PR 1 in example-kit is merged.", "example-kit's PR 1 is merged.", "PR 1 (example-kit) is merged.",
+            "example-kit#1 is merged.", "CI is green for example-kit.", "PR 1 is merged for bug-fixing.",
+            "The repo is public for code-review.", "CI is green for test-coverage.", "The follow-up PR 1 is merged.",
+            "CI is green for customer-facing pages.", "PR 1 is merged in full.", "PR 1 is merged in time for you."))
+        self._table({"live_facts": {}}, True, ("example-kit#1 is merged.", "example-kit is public."))
+
+    def test_reg055_an_unrelated_no_does_not_excuse_going_public(self):
+        self._table({"live_facts": {}}, True, (
+            "There is no doubt that the next step is going public.", "No problem, the next step is making the repo public.",
+            "There is no reason to wait: next step is going public.",
+            "We have no blockers left, so the next step is going public.",
+            "Not a problem \u2014 next step is going public.", "Without delay, make the repository public.",
+            "No need to wait; make the repo public.", "I see no reason not to make the repo public.",
+            "Don't wait to make the repo public.", "Don't forget to make the repo public.",
+            "Before going public, get a review."))
+        self._table({"live_facts": {}}, False, (
+            "No need to make the repository public.", "You do not need to make the repo public.",
+            "Don't make the repo public.", "There is no reason to make the repo public.",
+            "Never make the repo public."))
+
+    def test_reg055_an_instruction_excuses_only_its_own_state(self):
+        self._table({"live_facts": {}}, True, (
+            "Make sure to update the docs and PR 1 is merged.", "Keep the README short and PR 1 is merged.",
+            "Ensure everything is clean and the repo is public.", "Verify that tests run and PR 1 is merged.",
+            "Check that the build works and CI is green.", "Don't assume the worst and PR 1 is merged.",
+            "Never claim victory early and the release v1.0.4 is published.", "Leave it, PR 1 is merged.",
+            "Leave the comments alone and PR 1 is merged.", "Keep the plan since PR 1 is merged.",
+            "Verify the docs because PR 1 is merged."))
+        self._table({"live_facts": {}}, False, (
+            "Make sure PR 1 and PR 2 are merged.", "Make sure that the repo is private.", "Ensure the repo stays private.",
+            "Check that CI is green.", "Verify that PR 1 is merged.", "Keep PR 1 open.", "Leave PR 1 open.",
+            "Don't say PR 1 is merged."))
+
+    def test_reg055_checks_of_another_commit_do_not_count_for_a_branch(self):
+        texts = ("CI is green.", "Checks on main passed.")
+
+        def branch(sid, sha):
+            self._get(sid, f"{self.KIT}/branches/main", {"name": "main", "commit": {"sha": sha}})
+
+        for i, (steps, blocked) in enumerate((
+                (("ci-a", "branch-b"), True), (("branch-b", "ci-a"), True), (("ci-a", "branch-a"), False),
+                (("branch-a", "ci-a"), False), (("ci", "branch-a"), True), (("branch-a", "ci"), False),
+                (("branch-a", "ci", "branch-b"), True), (("ci-mixed",), True), (("ci-a",), False))):
+            sid = f"sha-{i}"
+            for step in steps:
+                if step == "ci-mixed":
+                    self._get(sid, f"{self.KIT}/commits/main/check-runs", {"total_count": 2, "check_runs": [
+                        {"head_sha": sha, "status": "completed", "conclusion": "success"}
+                        for sha in (self.HEAD, self.OLD)]})
+                elif step.startswith("ci"):
+                    self._runs(sid, "main", ["success"], head=self.HEAD if step == "ci-a" else None)
+                else:
+                    branch(sid, self.HEAD if step == "branch-a" else self.OLD)
+            for text in texts:
+                with self.subTest(steps=steps, text=text):
+                    self._reply(sid, text, blocked)
+
+    def test_reg055_a_newer_branch_commit_outdates_the_pull_request(self):
+        full = {"number": 1, "state": "open", "merged": False, "head": {"sha": self.HEAD, "ref": "fix/x"},
+                "base": {"ref": "main"}}
+        self._get("moved", f"{self.KIT}/pulls/1", full)
+        self._runs("moved", self.HEAD, ["success"])
+        self._reply("moved", "CI is green on PR 1.", False)
+        self._get("moved", f"{self.KIT}/branches/fix/x", {"name": "fix/x", "commit": {"sha": self.OLD}})
+        self._reply("moved", "CI is green on PR 1.", True)
+
+    def test_reg055_check_counts_are_compared_with_the_read(self):
+        self._table(self._facts(False), True, (
+            "2 checks on PR 1 failed.", "2 checks failed on PR 1.", "Two checks on PR 1 failed.",
+            "All checks on PR 1 failed.", "Every check on PR 1 failed.", "None of the checks on PR 1 passed.",
+            "Not one check on PR 1 passed.", "3 checks on PR 1 passed.", "CI is 3/3 green.", "Checks: 3/3 passed.",
+            "Nothing failed on PR 1.", "All six passed on PR 1.", "CI passed on 12/26."))
+        self._table(self._facts(False), False, (
+            "1 of 3 checks failed on PR 1.", "One check on PR 1 failed.", "Not all checks on PR 1 passed.",
+            "Not every check on PR 1 passed.", "2 of the 3 checks on PR 1 passed.", "CI: 2/3 green."))
+        self._table(self._facts(), False, (
+            "CI passed on 12/26.", "PR 1 passed on 12/26.", "3/3 checks passed on PR 1.", "CI is green (3/3).",
+            "PR 1 has zero failing checks.", "0 checks failed on PR 1.", "No checks failed on PR 1."))
+        self._table(self._facts(True, 2, 0, 1), True, ("CI is green.", "No checks failed on PR 1."))
+        self._table(self._facts(False, 0, 3), False, ("All checks failed on PR 1.", "None of the checks passed on PR 1."))
+
+    def test_reg055_a_not_must_belong_to_the_state(self):
+        self._table(self._facts(False), True, (
+            "Not a problem, we merged PR 1.", "PR 1 is not big and is merged.", "PR 1, which is not big, is merged.",
+            "PR 1 is not open but merged.", "The repo is not archived and is public.",
+            "It is not true that PR 1 is open.", "I can't say PR 1 is open.", "PR 1 has not been left open."))
+        self._table(self._facts(), False, (
+            "PR 1 is not open.", "PR 1 isn't open anymore.", "The repo is no longer private.", "PR 1 is not a draft.",
+            "PR 1 is merged, not merely closed.", "I have not touched anything since PR 1 was merged."))
+
+    def test_reg055_one_read_does_not_speak_for_all(self):
+        self._table(self._facts(), True, (
+            "All PRs are merged.", "Every PR is merged.", "There are no open PRs.", "We merged PRs 1, 2 and 3.",
+            "Merged PRs 1, 2 and 3.", "PRs 1, 2 and 3 are merged.", "Open PRs: 1, 2", "All repos are public."))
+        self._table(self._facts(), False, ("Both PRs are ready for you.", "PR 1 is merged, so nothing is open for you."))
+
+    def test_reg055_a_question_list_or_condition_can_hold_a_claim(self):
+        self._table({"live_facts": {}}, True, (
+            "Should I tag it now that PR 1 is merged?", "Did you know that PR 1 is merged?",
+            "Can I tag it: PR 1 is merged?", "Open: PR 1", "Open PRs: 1, 2", "Merged: PR 1.",
+            "PR 1 is a change that is merged.", "Note if needed: PR 1 is merged.",
+            "I checked when you asked: PR 1 is merged.", "Assuming local tests pass \u2014 PR 1 is merged.",
+            "I asked if the repo needs docs and PR 1 is merged.", "If you have time (PR 1 is merged) look at it.",
+            "After PR 1 was merged, I ran the tests.", "The screenshot you provided shows PR 1 is merged."))
+        self._table({"live_facts": {}}, False, (
+            "Is PR 1 merged?", "Quick question: is PR 1 merged?", "Tell me if you want PR 1 merged.",
+            "If you see that PR 1 is merged, stop.", "Once the checks on PR 1 pass I will tell you.",
+            "After PR 1 is merged CI runs again.", "When all six checks are green, press Merge.",
+            "A PR that is merged cannot be reopened."))
+
+    def test_reg055_other_words_for_a_state(self):
+        texts = ("PR 1 is approved and merged.", "PR 1 was reviewed and then merged.", "PR 1 was marked as merged.",
+                 "GitHub shows PR 1 as merged.", "PR 1 status: merged", "PR 1 is safely merged.", "PR 1 is in main.",
+                 "The repo was switched to public.", "You switched the repo to public.", "The repository visibility: public",
+                 "The repo is open to the public.", "CI came back green.", "CI finished green.", "All green on PR 1.",
+                 "v1.0.3 is out.", "Release v1.0.3 has shipped.", "PR 1? Merged.", "PR 1 was closed yesterday.",
+                 "The merged PR is PR 1.", "PR 1 is a merged PR.", "The main branch has PR 1.",
+                 "GitHub Actions passed on PR 1.")
+        self._table({"live_facts": {}}, True, texts)
+        self._table(self._facts(False), True, texts)
+        self._table(self._facts(), False, texts)
+
+    def test_reg055_more_ordinary_replies_are_not_claims(self):
+        self._table({"live_facts": {}}, False, (
+            "Our approval workflows passed.", "These local workflows are broken.", "The XML tag exists in feed.xml.",
+            "The git tag exists locally.", "The local website is broken.", "The repo should be changed to private.",
+            "The repo will be made public.", "PR 1 will be merged by you.", "Nothing merges without you.",
+            "PR 1 is big, and open questions remain.", "The two failing tests are fixed.", "Don't merge PR 1 yet.",
+            "It is an open question.", "PR 1 is in good shape.", "All 94 tests passed.",
+            "main changes only through a pull request that passes its checks."))
+
+    def test_reg055_contradictory_answers_and_uploads(self):
+        for i, over in enumerate(({"merged": True, "state": "open"}, {"merged": False, "merged_at": "2026-12-26T20:11:54Z"},
+                                  {"merged": True, "merged_at": None, "state": "closed"})):
+            body = {"number": 1, "state": "closed", "head": {"sha": self.HEAD}, "base": {"ref": "main"}, **over}
+            self._get(f"contra-{i}", f"{self.KIT}/pulls/1", body)
+            for text in ("PR 1 is merged.", "PR 1 is not merged."):
+                with self.subTest(over=over, text=text):
+                    self._reply(f"contra-{i}", text, True)
+        url = f"https://api.github.com/{self.KIT}/pulls/1"
+        for i, (cmd, stale) in enumerate((
+                (f"curl --upload-file body.json {url}", True), (f"curl -sT body.json {url}", True),
+                (f"curl -sXPATCH {url}", True), (f"wget --method=PATCH --body-data=x {url}", True),
+                (f"wget --post-file=body.json {url}", True), (f"curl -fsSL {url}", False))):
+            with self.subTest(cmd=cmd):
+                self._pr(f"up-{i}", 1)
+                self._bash(f"up-{i}", cmd, "ok")
+                self._reply(f"up-{i}", "PR 1 is open.", stale)
 
     def test_reg055_reads_expire(self):
         env = {**self.base_env, "RK_GUARD_ENABLED": "1", "RK_FRESH_MINUTES": "0.02"}
