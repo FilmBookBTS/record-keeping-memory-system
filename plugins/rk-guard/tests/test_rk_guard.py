@@ -2218,10 +2218,16 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
         self._table(self._facts(False), True, (
             "Not a problem, we merged PR 1.", "PR 1 is not big and is merged.", "PR 1, which is not big, is merged.",
             "PR 1 is not open but merged.", "The repo is not archived and is public.",
-            "It is not true that PR 1 is open.", "I can't say PR 1 is open.", "PR 1 has not been left open."))
+            "It is not true that PR 1 is open.", "I can't say PR 1 is open.", "PR 1 has not been left open.",
+            "PR 1 is neither open nor draft.", "PR 1 doesn't seem to be open.", "No check on PR 1 is red."))
+        self._table(self._facts(), True, (
+            "PR 1 is neither merged nor closed.", "PR 1 isn't quite merged.", "PR 1 doesn't seem to be merged.",
+            "PR 1 is anything but merged.", "PR 1 is far from merged.", "PR 1 is not even closed.",
+            "No check on PR 1 is green.", "None of the three checks passed on PR 1."))
         self._table(self._facts(), False, (
             "PR 1 is not open.", "PR 1 isn't open anymore.", "The repo is no longer private.", "PR 1 is not a draft.",
-            "PR 1 is merged, not merely closed.", "I have not touched anything since PR 1 was merged."))
+            "PR 1 is neither open nor draft.", "No check on PR 1 is red.", "None of the three checks failed on PR 1.",
+            "PR 1 is not (yet) open.", "PR 1 doesn't seem to be open.", "PR 1 is merged, not merely closed.", "I have not touched anything since PR 1 was merged."))
 
     def test_reg055_one_read_does_not_speak_for_all(self):
         self._table(self._facts(), True, (
@@ -2250,7 +2256,11 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                  "The repo is open to the public.", "CI came back green.", "CI finished green.", "All green on PR 1.",
                  "v1.0.3 is out.", "Release v1.0.3 has shipped.", "PR 1? Merged.", "PR 1 was closed yesterday.",
                  "The merged PR is PR 1.", "PR 1 is a merged PR.", "The main branch has PR 1.",
-                 "GitHub Actions passed on PR 1.")
+                 "GitHub Actions passed on PR 1.", "PR 1 [merged] is done.", "PR 1 has always been merged.",
+                 "PR 1 seems to be merged.", "PR 1 appears merged.", "PR 1 turned out to be merged.", "PR 1 is, as far as I can see, merged.",
+                 "PR 1 is, as the page shows, merged.", "PR 1 is \u2014 finally \u2014 merged.", "PR 1 is 100% merged.", "PR 1 is confirmed to be merged.",
+                 "PR 1 is once again closed.", "PR 1 is done: merged.", "PR 1 must be merged by now.", "PR 1 shows as merged.",
+                 "The repo is not non-public.", "example-kit: public", "Status: example-kit public")
         self._table({"live_facts": {}}, True, texts)
         self._table(self._facts(False), True, texts)
         self._table(self._facts(), False, texts)
@@ -2261,7 +2271,8 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
             "The git tag exists locally.", "The local website is broken.", "The repo should be changed to private.",
             "The repo will be made public.", "PR 1 will be merged by you.", "Nothing merges without you.",
             "PR 1 is big, and open questions remain.", "The two failing tests are fixed.", "Don't merge PR 1 yet.",
-            "It is an open question.", "PR 1 is in good shape.", "All 94 tests passed.",
+            "It is an open question.", "PR 1 has one question open.", "The repo has a folder marked private.",
+            "PR 1 is ready: keep the page open.", "PR 1 is in good shape.", "All 94 tests passed.",
             "main changes only through a pull request that passes its checks."))
 
     def test_reg055_contradictory_answers_and_uploads(self):

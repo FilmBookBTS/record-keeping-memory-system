@@ -43,11 +43,13 @@ the owner, repository and number. A very long answer that the host cuts off is n
 **What it does not prove.**
 
 - A claim worded outside its patterns is not caught ("PR 1 is in", "the merge of PR 1 is complete", "the latest release
-  is 1.0.3"), and neither is one inside a code block or a quotation, a plain question ("why not make the repo public?")
-  or a statement about pull requests in general ("a PR that is merged").
+  is 1.0.3", "6/6 checks on PR 1", "CI broke"), and neither is one inside a code block or a quotation, a plain question
+  ("why not make the repo public?"), what can or should happen ("PR 1 cannot be merged") or a statement about pull
+  requests in general ("a PR that is merged"). People can always find another wording, so this list is not complete.
 - Some ordinary sentences look like claims and are blocked, such as "PR 1 mentions that the repo is public" or
   "pre-commit checks passed", where "pre-commit" is taken for a repository. "2 checks passed and 1 failed" is blocked
-  too: write "2 of 3 checks passed". A "not" that could belong to something else blocks until the state is said plainly.
+  too: write "2 of 3 checks passed". A "not" that could belong to something else, or a loose one ("far from merged"),
+  blocks until the state is said plainly.
 - A repository's name is recognised when it has a hyphen, underscore, dot or slash, or stands in "PR 1 in NAME", "the
   NAME repo" or "the repo called NAME". A one-word name in another place ("Backend's PR 1") is not seen as a name.
 - One read shows one resource. "All PRs are merged" and "there are no open PRs" cannot be supported: name each one.
