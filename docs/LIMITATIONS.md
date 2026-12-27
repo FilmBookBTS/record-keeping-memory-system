@@ -19,7 +19,7 @@ ran.
 | `SessionStart` (fresh) | A boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
 | `SessionStart` (after compaction) | The recovery obligations still open | never | never | — | opens recovery if `PreCompact` did not run |
 | `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
-| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; push to `main`, force-push, `gh pr merge` without the owner's go; a commit whose records, validator or privacy check fails or does not finish in time | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
+| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; a push to `main`, a force push or a merge without the owner's go, and any change of a repository's settings or protection ([one-way doors](#one-way-doors-reg-067)); a commit whose records, validator or privacy check fails or does not finish in time | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
 | `PostToolUse` | — | never | never | — | a successful read of a required records file, a records check, a skill load, what a live read returned (a plain `gh api` GET, a GitHub connector read); a failed or unrecognised result never counts |
 | `Stop` (local CLI only) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
 
@@ -87,6 +87,44 @@ whether the reply gates are on, and why. The skill rule and the hand-over rule a
 
 ---
 
+## One-way doors (`REG-067`)
+
+The hook reads the command of a Bash call the way a shell does and judges every command in it: in `sh -c`, `eval`,
+functions, loops, `$(...)`, here-documents, `xargs`, `find -exec`, git aliases, and variables whose value stands in the
+text. Text that nothing runs, such as a commit message or an `echo`, does not count. When a push does not say which
+branch it pushes, the hook asks git for the current branch and for the push settings. The input of GitHub connector
+tools is judged by the same rules.
+
+| Step | Without the owner's go | With `RK_OWNER_GO=1` in the hook's own environment |
+|---|---|---|
+| A push that reaches `main` or `master`, or a write to them through the GitHub API | blocked | allowed |
+| A force push, to any branch | blocked | allowed |
+| A merge on GitHub: `gh pr merge`, auto-merge, the REST and GraphQL calls | blocked | allowed |
+| A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, Actions permissions | blocked | blocked: the owner does it on GitHub's own pages |
+| One of these that the text leaves open, such as `git push origin $BRANCH` | blocked, and the message says how to write it | allowed, except for the settings |
+
+**It applies in every repository**, also in one without records, wherever the plugin is installed. A setting in the
+command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
+
+**What it does not see.**
+
+- What is not in the text: a script file (`bash release.sh`), a sourced file, `make`, `eval "$(cat file)"`, a `curl` config
+  file, and code in another language (`python3 -c`).
+- Aliases and functions from the start files of your own shell, and aliases defined in `gh`.
+- A program that pushes by itself (`jj git push`, a release tool), and command strings given to a program it does not
+  know (`parallel`, `tmux send-keys`).
+- `git $COMMAND`, `gh $COMMAND` and `curl $URL` when nothing else in the call says what they do.
+- Pushes inside submodules that `git push --recurse-submodules=on-demand` starts.
+- Secrets, variables, releases and Pages, and the tools of other hosts (`glab mr merge`).
+- A web browser, and anything that runs outside Claude.
+- For a shell on another machine behind a connector: which branch is checked out there, and its push settings. A push
+  has to name its branch there.
+
+**What it blocks although nothing would happen**: a push that git itself would refuse, `--dry-run`, and text that the
+reader cannot follow (an open quote, `select`, `coproc`) when its words name a push or a merge.
+
+---
+
 ## D-185 rules, one by one (Codex `RK-082`)
 
 D-185 is the incident where one audit row bundled two fixes and was marked complete after only one shipped. Its
@@ -125,7 +163,7 @@ or accounts, whose access boundaries the host does enforce.
 
 | Property | Level | Notes |
 |---|---|---|
-| Direct push or merge to `main` | **Hook + GitHub ruleset** | The hook blocks local pushes and merges; branch protection with the required `verify-records` check is the authoritative control. |
+| Direct push or merge to `main` | **Hook + GitHub ruleset** | The hook blocks the pushes, merges and settings changes that it sees ([what it does not see](#one-way-doors-reg-067)); branch protection with the required `verify-records` check is the authoritative control. |
 | Workstream file-scope lock (after the first write binds a thread) | **Hook-blocked** | Reads and writes of another workstream's folder are refused. |
 | Post-compaction recovery | **Hook-blocked** | Writes wait until the skills are reloaded and the scoped records are re-read. Owner messages and decision cards wait for all three steps: until the skills and records are done, only a standalone recovery notice can be sent: one line of at most 160 characters that announces the compaction and the skill reload or records re-read and nothing else, such as "Context was compacted; reloading skills and re-reading records before continuing." It is matched as a whole against an allowlist, so a sentence that only contains a compaction word ("Context was compacted and the rollout is finished.") is blocked. The first message after that must say that the context was compacted unless a notice did. The announcement is checked where the hook sees owner messages: `post_message` calls in cloud threads, and the final reply at `Stop` on the local CLI (once per turn). On the CLI and in subagents a plain-text notice is invisible to the hook before a tool call, so writes never wait for it. See [COMPATIBILITY.md](COMPATIBILITY.md#where-the-hook-sees-owner-messages). |
 | Ledger, decision, question, routing, evidence-digest and registry schemas | **CI-blocked** | `rk_validate.py` via `check_records.sh` on every pull request. |

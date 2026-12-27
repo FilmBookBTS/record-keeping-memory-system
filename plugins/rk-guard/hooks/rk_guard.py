@@ -34,9 +34,11 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -154,6 +156,8 @@ GIT_PUSH_FORCE_RE = re.compile(
 PROTECTED_BRANCHES = ("main", "master")
 GH_PR_MERGE_RE = re.compile(r"(?:^|[;&|\n`(\s])gh\s+pr\s+merge\b")
 DANGEROUS_RM_RE = re.compile(r"(?:^|[;&|\n`(\s])rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$)")
+# REG-067: a Bash call with one of these words, quotes left out, is read by rk_git.py (see check_one_way_doors).
+DOOR_WORDS_RE = re.compile(r"git|\bgh\b|\bhub\b|curl|wget|\bhttps?\b|\bxhs?\b|\bapi\b|\brepo\b|push|merge", re.I)
 COMMIT_ALL_RE = re.compile(r"\bcommit\b[^;&|\n]*\s(?:-a\b|--all\b|-[a-zA-Z]*a[a-zA-Z]*\b)")
 
 
@@ -3125,24 +3129,105 @@ def _remaining(deadline: float) -> float:
     return deadline - time.monotonic()
 
 
+PUSH_BLOCKED = ("Direct push to main/master or force-push is blocked. Push to a feature branch and open a PR for owner "
+                "merge.")
+MERGE_BLOCKED = ("is blocked without explicit owner go (set RK_OWNER_GO=1 only after owner approval, or let owner click "
+                 "Merge).")
+
+
+def git_reader():
+    """rk_git.py, a part of this hook in the same folder: it says what the git and GitHub commands of a call do."""
+    spec = importlib.util.spec_from_file_location("rk_git", str(Path(__file__).resolve().with_name("rk_git.py")))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def block_unread(error: Exception, mode: str, ev_meta: dict) -> int:
+    """REG-067: a command that cannot be read is not let through. The message shows nothing of the command."""
+    where = getattr(error, "filename", None)
+    return block_or_observe(
+        mode, "ONE_WAY_DOOR_UNREAD",
+        "This call may push, merge or change a repository, and rk-guard could not read it. The files rk_git.py and "
+        f"rk_shell.py must be in the folder of rk_guard.py; install the plugin again when one is missing or damaged. "
+        f"({type(error).__name__}{': ' + os.path.basename(str(where)) if where else ''})", ev_meta, hard=True)
+
+
+def door_message(door) -> str:
+    """What a blocked one-way door says (REG-067)."""
+    if door.kind in ("push", "force"):
+        return f"{PUSH_BLOCKED} ({door.what})"
+    if door.kind == "merge":
+        return f"{door.what} {MERGE_BLOCKED}"
+    if door.kind == "settings":
+        return (f"{door.what} changes the settings or the protection of a repository. Only the owner does that, on "
+                "GitHub's own pages; RK_OWNER_GO=1 does not open it.")
+    if door.code == "PUSH":
+        return (f"The command does not say which branch this pushes to ({door.what}), so it may be main. Name the "
+                "branch on both sides: git push -u origin BRANCH:BRANCH.")
+    if door.code == "MERGE":
+        return (f"The command may merge on GitHub ({door.what}), but a part of it is not in the text. Write it out, or "
+                "let owner click Merge.")
+    return (f"The command does not say what it writes to ({door.what}), so it may change the settings of a repository. "
+            "Write the whole address, or the whole query, in the command.")
+
+
+def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict) -> int:
+    """Gate 6, first half: one-way doors. No escape hatch. RK_OWNER_GO=1 in the hook's own environment opens pushes and
+    merges, never a change of the settings. rk_git.py finds the commands in every spelling and leaves out text that
+    nothing runs (REG-067). The patterns from before stay as a second check. CWD is None when the command runs on
+    another machine."""
+    if not (DANGEROUS_RM_RE.search(cmd) or DOOR_WORDS_RE.search(re.sub(r"[\\'\"]", "", cmd))):
+        return 0
+    try:
+        call = git_reader().Call(cmd, cwd, os.environ)
+        text, sure = call.script.masked, call.script.sure
+        doors = call.doors()
+    except Exception as e:  # noqa: BLE001 - whatever went wrong, the command was not checked
+        return block_unread(e, mode, ev_meta)
+    if DANGEROUS_RM_RE.search(text):
+        return block_or_observe(mode, "ONE_WAY_DOOR_RM", "Blocked destructive 'rm -rf /' command.", ev_meta, hard=True)
+    return check_doors(doors, sure, mode, ev_meta, text)
+
+
+def check_doors(doors: list, sure: bool, mode: str, ev_meta: dict, text: str = "") -> int:
+    """Blocks the first of the doors that nothing opens: a change of the settings, then a merge, then a push."""
+    owner_go = os.environ.get("RK_OWNER_GO") == "1"
+    for door in sorted(doors, key=lambda d: (("SETTINGS", "MERGE", "PUSH").index(d.code), d.kind == "unknown")):
+        if door.code == "SETTINGS" or not owner_go:
+            split = "" if sure else " rk-guard cannot follow this text; split it into simple commands."
+            return block_or_observe(mode, "ONE_WAY_DOOR_" + door.code, door_message(door) + split, ev_meta, hard=True)
+    if not owner_go:
+        if pushes_protected_branch(text) or GIT_PUSH_FORCE_RE.search(text):
+            return block_or_observe(mode, "ONE_WAY_DOOR_PUSH", PUSH_BLOCKED, ev_meta, hard=True)
+        if GH_PR_MERGE_RE.search(text):
+            return block_or_observe(mode, "ONE_WAY_DOOR_MERGE", "gh pr merge " + MERGE_BLOCKED, ev_meta, hard=True)
+    return 0
+
+
+def check_connector_doors(tool: str, ti: dict, mode: str, ev_meta: dict) -> int:
+    """Gate 6 for connector tools (REG-067): a GitHub tool can push, merge and change settings too, and a shell on
+    another machine can run any command."""
+    for given in (ti.get("command"), ti.get("cmd")):
+        if isinstance(given, list) and all(isinstance(word, str) for word in given):
+            given = shlex.join(given)
+        rc = check_one_way_doors(given, None, mode, ev_meta) if isinstance(given, str) else 0
+        if rc:
+            return rc
+    if not ("github" in tool.lower() or "merge" in tool.lower() or "owner" in ti and "repo" in ti):
+        return 0
+    try:
+        doors = git_reader().tool_doors(tool, ti)
+    except Exception as e:  # noqa: BLE001
+        return block_unread(e, mode, ev_meta)
+    return check_doors(doors, True, mode, ev_meta)
+
+
 def check_bash_command(cmd: str, cwd: str, st: dict, mode: str, ev_meta: dict) -> int:
     """Gate 6: One-way doors (no escape hatch) + commit integrity via the validator and privacy_check.py."""
-    owner_go = os.environ.get("RK_OWNER_GO") == "1"
-
-    if DANGEROUS_RM_RE.search(cmd):
-        return block_or_observe(mode, "ONE_WAY_DOOR_RM", "Blocked destructive 'rm -rf /' command.", ev_meta, hard=True)
-
-    if not owner_go:
-        if pushes_protected_branch(cmd) or GIT_PUSH_FORCE_RE.search(cmd):
-            return block_or_observe(
-                mode, "ONE_WAY_DOOR_PUSH",
-                "Direct push to main/master or force-push is blocked. Push to a feature branch and open a PR for "
-                "owner merge.", ev_meta, hard=True)
-        if GH_PR_MERGE_RE.search(cmd):
-            return block_or_observe(
-                mode, "ONE_WAY_DOOR_MERGE",
-                "gh pr merge is blocked without explicit owner go (set RK_OWNER_GO=1 only after owner approval, or "
-                "let owner click Merge).", ev_meta, hard=True)
+    rc = check_one_way_doors(cmd, cwd, mode, ev_meta)
+    if rc:
+        return rc
 
     if not (GIT_COMMIT_RE.search(cmd) and cwd):
         return 0
@@ -3253,9 +3338,11 @@ def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str,
         if rc != 0:
             return rc
 
-    # Gate 6: Bash one-way doors & commit integrity
+    # Gate 6: Bash one-way doors & commit integrity, and the same doors behind a connector
     if tool == "Bash":
         return check_bash_command(str(ti.get("command", "") or ""), cwd, st, mode, ev_meta)
+    if tool.startswith("mcp__"):
+        return check_connector_doors(tool, ti, mode, ev_meta)
     return 0
 
 

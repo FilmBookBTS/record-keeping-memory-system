@@ -30,6 +30,18 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   replaced, as its setup steps say to do. They now run on example records of their own (`EXAMPLE_RECORDS`, identical
   to the starter's), with the tools of the repository they are in. A repository made from the 1.0.3 starter gets the fix
   by replacing `records/tools/tests/test_starter_tools.py` and running `bash records/tools/refresh_sums.sh`.
+- **No spelling gets around the push and merge blocks** (`REG-067`): the hook looked for `git push ... main` and
+  `gh pr merge` in the text, so `sh -c "..."`, a full path, `git push` with `main` checked out, `git push -uf`, a push
+  setting or alias, `gh api .../merge` and `curl` passed, and an `echo` or a commit message that only mentioned a push was
+  blocked. Two new parts of the hook, `rk_shell.py` and `rk_git.py`, find the commands that a call really runs and what
+  they push, merge or change. A push whose branch the text leaves open is blocked, and the message says how to write it.
+  Without the two files, or when one is damaged, such a call is refused.
+
+### Changed
+- **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
+  branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments and Actions
+  permissions. The owner makes them on GitHub's own pages. GitHub connector tools and shells behind a connector follow
+  the same rules as Bash.
 
 ## 1.0.3 — 2026-12-12
 
