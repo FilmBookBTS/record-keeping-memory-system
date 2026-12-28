@@ -64,12 +64,16 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   again, and calls that only read go on. A new part of the hook, `rk_reads.py`, says which shell commands only read. A
   record counts as read again when its text was shown, not when a command only names it. When a skill or a record is gone
   for good, Claude tells the owner in a fixed sentence, and the owner's own words "release recovery" end the recovery;
-  before, such a session stayed locked ([how it works](docs/LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
+  before, such a session stayed locked. Outside a project Claude is asked to say in its final reply that the context
+  was compacted, because the hook sees no other text there
+  ([how it works](docs/LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
 - **One compaction asks for one recovery** (`REG-071`): the host reports the beginning of a compaction and later its end.
   When Claude had already loaded its skills in between, the hook took the end for a new compaction, threw the finished
   recovery away and asked for everything again. What is loaded or read while a compaction runs now counts. When the hook
   did not see the beginning, it asks for everything and says why. A reload that could not be saved is reported to Claude
-  instead of being lost without a word, and the checks of a commit no longer keep the other events waiting.
+  instead of being lost without a word, and the checks of a commit no longer keep the other events waiting. The text
+  that goes into the summary names what is due in this session and nothing else, and Claude is told when the recovery
+  is over.
 - **A cloud session that is not one of a project gets its replies checked** (`REG-070`): every cloud session counted as a
   thread of a project, so its final reply was never checked. What Claude sends to the owner by `SendUserMessage`, a push
   notification, an edited message or a card went around the reply checks too, and so did a message to the coordinator.
@@ -84,7 +88,8 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   Every reply check now looks at every reply, and one refusal names all findings. As before, a soft finding refuses the
   same text twice; the third attempt passes when nothing hard is left. "not checked yet" excuses the statement or
   question that it stands in or right behind, and the refusal quotes the ones that are left
-  ([what it covers](docs/LIMITATIONS.md#several-findings-in-one-reply-reg-068)).
+  ([what it covers](docs/LIMITATIONS.md#several-findings-in-one-reply-reg-068)). The refusal of a final reply asks for
+  the whole reply again, because the owner reads the last one.
 - **Quoting rk-guard's own line is no claim about CI** (`REG-079`): the records gate asks for the `PRE-ASK CHECK RUN` line
   as a source, and the live-state gate then took "still pending" in the next sentence for a check run on GitHub.
 - **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing

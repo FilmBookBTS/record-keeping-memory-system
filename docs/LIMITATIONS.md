@@ -135,13 +135,15 @@ whether the reply gates are on, and why. The skill rule and the hand-over rule a
 
 Every reply check looks at every reply. One refusal names all that they found, each finding on a line of its own, and
 each one is logged. A soft finding refuses the same text twice. At the third attempt the text passes when only soft
-findings are left, and all of them are logged as `UNRESOLVED`. As long as a hard one is left, nothing passes.
+findings are left, and all of them are logged as `UNRESOLVED`. As long as a hard one is left, nothing passes. When a
+final reply is refused, Claude is asked to write the whole reply again, because the next one takes its place.
 
 **What "not checked yet" covers.** In the check for status claims and questions these words stand in for a source, for
 the statement or question that they stand in or right behind, and for no other one: "The launch is still open (not
 checked yet)." or "The launch is still open. Not checked yet." A row of a table counts as one statement, and a heading
 goes by the list or the paragraph below it. The refusal quotes each statement that is left. For claims about live
-systems the words count [only in the same clause](#live-state-claims-reg-055).
+systems the words count [only in the same clause](#live-state-claims-reg-055). They are the way out where the system
+cannot be read, and the refusal names them.
 
 **What the check does not do.**
 
@@ -396,8 +398,9 @@ looks at who wrote the message, so the words count only when they are the owner'
 most 160 characters that announces the compaction and the reload and nothing else, such as "Context was compacted;
 reloading skills and re-reading records before continuing." It is compared as a whole, so "Context was compacted and the
 rollout is finished." is refused. When no notice went out, the first message afterwards has to say that the context was
-compacted. Outside a project the owner reads the final reply, which the hook sees once per turn. A notice in plain text
-before a tool call is invisible to it, so no call waits for that one.
+compacted. Outside a project the owner reads the final reply, which the hook sees once per turn, so Claude is asked for
+the notice there. One in plain text before a tool call is invisible to the hook: no call waits for it, and it does not
+count.
 
 **One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts. When the hook
 did not see the compaction begin, it asks for everything and says why.

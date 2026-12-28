@@ -46,7 +46,7 @@ notice can be enforced (`REG-046`):
 | `owner_messages` | Hosts | What the hook checks |
 |---|---|---|
 | `tool` | `claude-code-projects` | Every `post_message` call before it is sent, and every decision card: both wait for every recovery step and for the compaction notice. |
-| `final-reply` | `claude-code-cli`, `codex-cli` | The final reply at `Stop`, after it is shown. When it is refused, Claude writes another one, and that one passes, so that a session cannot hang there. Plain text before a tool call is invisible to the hook, so no call waits for the notice there. |
+| `final-reply` | `claude-code-cli`, `codex-cli` | The final reply at `Stop`, after it is shown. When it is refused, Claude is asked to write the whole reply again, and that one passes, so that a session cannot hang there. Plain text before a tool call is invisible to the hook, so no call waits for the notice there, and it has to stand in the final reply. |
 | `none` | `claude-ai-chat` | Nothing: the rule is guidance only. |
 
 On every host, what else goes to the owner by a tool gets the same reply checks (`REG-070`): `SendUserMessage`, a push
