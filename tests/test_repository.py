@@ -894,6 +894,8 @@ class TestReg061RecordsCI(RecordsRepository):
             self.do(clone, "git", "update-ref", "refs/remotes/origin/change", "change")
             self.do(clone, "git", "checkout", "-q", "--detach", "origin/main")
             self.do(clone, "git", "merge", "-q", "--no-ff", "-m", "merge", "change")
+        self.do(clone, "git", "rm", "-r", "-q", "--cached", ".")
+        self.do(clone, "git", "reset", "-q", "--hard")   # writes every file, as a fresh checkout does
         self.do(clone, "bash", "-ec", before)
         values = {"${{ github.base_ref }}": base}
         conditions = {"": True, "github.event_name == 'pull_request'": bool(base)}
@@ -979,14 +981,33 @@ class TestReg061RecordsCI(RecordsRepository):
         record = "echo '- Open at nine.' >> records/workstreams/tea-shop/STATE.md; "
         other = "echo '# a note' >> .github/workflows/records-ci.yml; echo '# Prices' > docs/prices.md; "
         moved = "git mv records/SEARCH_ALIASES.tsv records/tools/SEARCH_ALIASES.tsv"
+        renamed = "git mv records/SEARCH_ALIASES.tsv records/ALIASES.tsv"
         for change, both in [
                 (tool, ()), (record, ()), (other, ()), (tool + other, ()), (record + other, ()),
                 (tool + record, ("records/tools/route_answer.py", "records/workstreams/tea-shop/STATE.md")),
-                (moved, ("records/tools/SEARCH_ALIASES.tsv", "records/SEARCH_ALIASES.tsv"))]:
+                (moved, ("records/tools/SEARCH_ALIASES.tsv", "records/SEARCH_ALIASES.tsv")),
+                (tool + renamed, ("records/tools/route_answer.py", "records/SEARCH_ALIASES.tsv",
+                                  "records/ALIASES.tsv"))]:
             with self.subTest(change=change):
                 failed, said = self.github(change)
                 self.assertEqual(failed, self.steps()[0]["name"] if both else "", said)
                 self.assertEqual([name for name in both if name not in said.splitlines()], [], said)
+        # what main got after the pull request was merged into it for this run is no change of the pull request
+        failed, said = self.github(tool, before=f"""
+            merged=$(git rev-parse HEAD)
+            git checkout -q --detach origin/main
+            {record}
+            python3 -I '{self.VALIDATOR}' refresh-sums
+            git commit -q -a -m 'main has moved on'
+            git update-ref refs/remotes/origin/main HEAD
+            git checkout -q --detach "$merged" """)
+        self.assertEqual(failed, "", said)
+
+    def test_reg061_the_committed_files_count(self):
+        """A checkout can write other bytes than were committed, and only the committed ones get into main."""
+        failed, said = self.github("echo '*.md text eol=crlf' >> .gitattributes",
+                                   before="grep -q $'\r' docs/supplier.md")
+        self.assertEqual(failed, "", said)
 
     def test_reg061_the_files_that_check_have_an_owner(self):
         """Nothing in a run can stop a pull request that takes a step out of the workflow, so a person has to look."""
@@ -995,6 +1016,7 @@ class TestReg061RecordsCI(RecordsRepository):
         self.assertNotIn("pull_request_target", workflow)   # it would run with a token that may write
         self.assertRegex(workflow, r"\npermissions:\n  contents: read\n\n")
         self.assertIn("persist-credentials: false", workflow)
+        self.assertNotRegex(workflow, r"python3 (?!-I )")   # variables and files beside a script could change it
         owners = [line.split() for line in (ROOT / "starter-template/.github/CODEOWNERS").read_text(
             encoding="utf-8").splitlines() if line and not line.startswith("#")]
         paths = {path for path, *_ in owners}

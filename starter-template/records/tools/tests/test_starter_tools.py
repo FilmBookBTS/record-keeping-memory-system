@@ -844,6 +844,26 @@ class TestStage5Schemas(Base):
             p.unlink()
         (repo / "records" / "evidence" / "ok.md").write_text("reviewed text\n", encoding="utf-8")
         self.ok(run([sys.executable, "-I", "records/tools/privacy_check.py"], repo))
+        for name in ("a.yml a.yaml a.conf a.toml a.cfg a.ini a.json A.TXT LICENSE CODEOWNERS .gitattributes .rk_scope "
+                     ".editorconfig").split():
+            (repo / "docs").mkdir(exist_ok=True)
+            (repo / "docs" / name).write_text("reviewed text\n", encoding="utf-8")
+        self.ok(run([sys.executable, "-I", "records/tools/privacy_check.py"], repo))
+
+    def test_privacy_check_knows_what_belongs_in_external_storage(self):
+        repo = self.make_repo_copy()
+        limit = 5 * 1024 * 1024
+        for name, size, said in (("docs/export.txt", limit, ""), ("docs/export.txt", limit + 1, "OVERSIZED_FILE: "),
+                                 ("OWNER_MESSAGES.watermark.json", 3, "FORBIDDEN_FILE: "),
+                                 ("docs/owner_messages.jsonl", 3, "FORBIDDEN_FILE: ")):
+            with self.subTest(name=name, size=size):
+                path = repo / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text("a" * size, encoding="utf-8")
+                r = run([sys.executable, "-I", "records/tools/privacy_check.py"], repo)
+                self.assertEqual(r.stderr.partition(name)[0], f"PRIVACY_ERROR: {said}" if said else "")
+                self.assertEqual(r.returncode, 1 if said else 0)
+                path.unlink()
 
     def test_reg058_privacy_check_reads_the_tools_too(self):
         """No name of a file keeps a secret out of the scan, and no tool needs an exception."""
@@ -899,6 +919,8 @@ class TestStage5Schemas(Base):
         for path, said in ((os.environ["PATH"], ""), (f"{broken.parent}{os.pathsep}{os.environ['PATH']}", "COVERAGE")):
             self.assertEqual(self.ok(run(scan, repo, {"PATH": path})).stdout.partition(" COMMITTED_FILES: ")[0],
                              said or "PRIVACY CHECK: PASS\n")
+        shutil.rmtree(repo / ".git")   # nothing is committed in a folder without Git
+        self.assertEqual(self.ok(run(scan, repo)).stdout, "PRIVACY CHECK: PASS\n")
 
 
 # ------------------------------------------------------------------------------------------- checks that did not run
@@ -941,9 +963,10 @@ class TestReg077MissingFiles(Base):
         r = self.check(self.repo, *(extra or ("--compare-base", "HEAD")))
         return re.findall(r"^ERROR (\w+)", r.stdout, re.M) if r.returncode else None
 
-    def clock(self, text):
-        self.config.write_text(json.dumps({"schema_version": 1, "min_validator_version": "1.0.3",
-                                           "initialized_utc": text}) + "\n", encoding="utf-8")
+    def clock(self, text, **other):
+        settings = {"schema_version": 1, "min_validator_version": "1.0.3", "initialized_utc": text, **other}
+        self.config.write_text(json.dumps({k: v for k, v in settings.items() if v is not None}) + "\n",
+                               encoding="utf-8")
 
     def test_reg077_the_settings_cannot_be_taken_away(self):
         self.append(self.repo / "records" / "WORK_LEDGER.csv", "RK-09,1,Ship it,Done partial,Claude,x,2026-12-12\n")
@@ -963,13 +986,31 @@ class TestReg077MissingFiles(Base):
                 ("2026-12-01T09:00Z", "2026-12-01T09:00Z", False), ("2026-12-01T09:00Z", "", True),
                 ("2026-12-01T09:00Z", "2026-12-12T09:00Z", True), ("2026-12-01T09:00Z", "2026-12-01T09:01Z", True),
                 ("2026-12-01T09:00Z", "2026-11-30T09:00Z", False), ("", "2026-12-12T09:00Z", False), ("", "", False),
-                ("2027-12-01T09:00Z", "2026-12-12T09:00Z", False), ("soon", "2026-12-12T09:00Z", False)):
+                ("2027-12-01T09:00Z", "2026-12-12T09:00Z", False), ("soon", "2026-12-12T09:00Z", False),
+                ("2026-12-01T09:00Z", None, True), ("2027-12-01T09:00Z", "", False)):
             with self.subTest(base=base, now=now):
                 self.ok(run(["git", "reset", "-q", "--hard", first], self.repo))
                 self.clock(base)
                 self.commit(self.repo, "the base " + base)
                 self.clock(now)
                 self.assertEqual("CLOCK_RESET" in (self.fails() or []), refused)
+        self.clock("2026-12-01T09:00Z")
+        self.commit(self.repo)
+        self.clock("soon")
+        self.assertEqual(self.fails(), ["BAD_DATE"])
+
+    def test_reg077_broken_settings_are_named(self):
+        """A file that holds something else than settings ended the check with a Python error."""
+        self.assertIsNone(self.fails())
+        for broken in ("{", "[]", "null", "5"):
+            with self.subTest(broken):
+                self.config.write_text(broken + "\n", encoding="utf-8")
+                self.assertEqual(self.fails()[:1], ["BAD_CONFIG"])
+        for name, value in (("schema_version", "1"), ("schema_version", 0), ("schema_version", None),
+                            ("min_validator_version", None)):
+            with self.subTest(name=name, value=value):
+                self.clock("", **{name: value})
+                self.assertEqual(self.fails()[:1], ["BAD_CONFIG"])
 
     def test_reg077_a_log_cannot_go_with_its_rows(self):
         log = self.repo / "records" / "ops" / "VARIANCE_LOG.md"
@@ -979,6 +1020,35 @@ class TestReg077MissingFiles(Base):
         log.unlink()
         self.assertEqual(self.fails(), ["VARIANCE_TRANSITION"])
         self.assertIsNone(self.fails("--snapshot", "worktree"))
+        self.assertIn("WARN  VARIANCE_MISSING", self.check(self.repo).stdout)
+        self.commit(self.repo)
+        log.write_text("| V-01 | 2026-12-12 | A | B | C | D | E | Open |\n", encoding="utf-8")
+        self.assertIsNone(self.fails())   # the base has no such file
+
+    def test_the_rows_of_the_variance_log(self):
+        log = self.repo / "records" / "ops" / "VARIANCE_LOG.md"
+        empty = log.read_text(encoding="utf-8")
+        schema, moved = "VARIANCE_SCHEMA", "VARIANCE_TRANSITION"
+
+        def row(status, cells="2026-12-12 | A | B | C | D | E"):
+            return f"| V-01 | {cells} | {status} |\n"
+
+        no_evidence, too_short = "2026-12-12 | A | B |  | D | E", "2026-12-12 | A | B | C | D"
+        for before, now, found in (
+                ("", row("Mitigated"), None), ("", row("Closed"), None), ("", row("Closed", no_evidence), [schema]),
+                ("", row("Open", no_evidence), None), ("", row("Done"), [schema]),
+                ("", row("Open", too_short), [schema]), ("", row("Open", "soon | A | B | C | D | E"), ["BAD_DATE"]),
+                ("", row("Open") * 2, ["VARIANCE_DUPLICATE"]),
+                (row("Open"), row("Closed"), None), (row("Mitigated"), row("Mitigated"), None),
+                (row("Closed"), row("Mitigated"), [moved]), (row("Mitigated"), row("Open"), [moved]),
+                (row("Open"), row("Done"), [schema]), (row("Done"), row("Open"), None),
+                (row("Closed", too_short), row("Open"), None)):
+            with self.subTest(before=before, now=now):
+                if before:
+                    log.write_text(empty + before, encoding="utf-8")
+                    self.commit(self.repo)
+                log.write_text(empty + now, encoding="utf-8")
+                self.assertEqual(self.fails(), found)
 
 
 # ------------------------------------------------------------------------------------------- kept from 1.0.2

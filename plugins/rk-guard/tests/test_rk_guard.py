@@ -5794,6 +5794,12 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.wake("What does that mean?")  # the owner wrote: they get an answer
         self.sent(part)
         self.assertEqual(self.post(part)[0], 2)
+        kw = {"agent": "helper", "sid": "another"}  # another agent puts it into its report
+        self.load("retired:old-skill", **kw)
+        self.compact(**kw)
+        self.read(**kw)
+        code, said = self.post(self.LOST.format("reload the skill retired:old-skill", "it"), **kw)
+        self.assertEqual((code, "COMPACTION_MESSAGE_LOCK" in said), (2, True), said)
 
     def test_reg059_a_message_that_was_not_delivered_may_be_sent_again(self):
         self.load("retired:old-skill")
@@ -6408,15 +6414,21 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
                 prepare()
                 with self.later(hours=48 if name == "two-days-ago" else 1):
                     told = self.told(self.fire("SessionStart", source="compact", **kw)[1])
-                for text in (told, self.assertOpen(self.SKILL, "records/STATE.md, records/REGRESSIONS.md", **kw),
-                             self.post("Done.", **kw)[1]):
-                    self.assertIn("PreCompact", text)
+                for text, before, then in (
+                        (told, "unbound). ", "Outstanding: "),
+                        (self.assertOpen(self.SKILL, "records/STATE.md, records/REGRESSIONS.md", **kw),
+                         "records/REGRESSIONS.md. ", "Until then only"),
+                        (self.post("Done.", **kw)[1], "records/REGRESSIONS.md. ", "Until the skills")):
+                    self.assertRegex(text, re.escape(before) + r"rk-guard did not see .*PreCompact.* for everything "
+                                                               r"again\. " + then)
                 self.assertEqual([e["session_id"] for e in self.audit("RECOVERY_REOPENED")][-1:], [name])
                 self.load(self.SKILL, **kw)
                 self.read(**kw)
                 self.assertOver(**kw)
-                self.compact(**kw)
-                self.assertNotIn("PreCompact", self.assertOpen(**kw))  # this one was seen
+                told = self.told(self.compact(**kw))   # this one was seen
+                self.assertIn("unbound). Outstanding: ", told)
+                self.assertIn("records/REGRESSIONS.md. Until then only", self.assertOpen(**kw))
+                self.assertIn("records/REGRESSIONS.md. Until the skills", self.post("Done.", **kw)[1])
 
     def test_reg071_an_event_that_comes_twice_counts_once(self):
         """Two copies of the plugin, or a host that sends an event again."""
@@ -7110,6 +7122,8 @@ class TestReg068EveryFinding(RecoveryCase):
                 self.assertEqual(self.post(text, sid=name, env={"RK_GUARD_MODE": "observe"}), (0, ""))
                 self.assertEqual([e["code"] for e in self.audit("OBSERVE_WOULD_BLOCK") if e["session_id"] == name],
                                  codes)
+                counted = json.loads(self.state(sid=name).read_text(encoding="utf-8"))["soft_blocks"]
+                self.assertEqual(sorted(key.split(":")[0] for key in counted), self.SOFT)
 
     def test_reg068_the_third_try_passes_with_every_finding_on_record(self):
         self.write_done()
@@ -7149,6 +7163,14 @@ class TestReg068EveryFinding(RecoveryCase):
         both = "The context was compacted. The launch is still pending (not checked yet)."
         self.assertEqual(self.post(both, **kw)[0], 0)
         self.assertEqual(self.codes(self.post(text, **kw)[1]), ["UNCHECKED_STATUS_OR_QUESTION"])
+        # a message that was refused did not announce anything, and one that says nothing of it did not either
+        kw = {"sid": "mcp__hearthbot__post_widget"}
+        self.assertEqual(self.codes(self.post("The context was compacted. " + text, **kw)[1]),
+                         ["UNCHECKED_STATUS_OR_QUESTION"])
+        for _ in range(2):
+            self.assertEqual(self.post("The logo is up.", env={"RK_GUARD_MODE": "observe"}, **kw), (0, ""))
+        self.assertEqual([e["code"] for e in self.audit("OBSERVE_WOULD_BLOCK")], ["COMPACTION_ANNOUNCE"] * 2)
+        self.assertEqual(self.codes(self.post("The logo is up.", **kw)[1]), ["COMPACTION_ANNOUNCE"])
 
     def test_reg068_not_checked_yet_excuses_its_own_statement(self):
         for number, (text, left) in enumerate(self.STATEMENTS.items()):
@@ -7201,6 +7223,55 @@ class TestReg068EveryFinding(RecoveryCase):
                 self.assertEqual(self.post(source + text, **kw)[0], 0)
                 self.assertEqual(self.post(source + text, **{**kw, "sid": name + " without a look"})[0], 2)
 
+    def test_reg068_what_a_reply_can_cite(self):
+        """The records count as far as this thread is concerned, and as they were when they were read."""
+        claim, source = "\nThe launch is still pending.", "SOURCE: records@main:"
+        shop = self.repo / "records" / "workstreams" / "example-store" / "STATE.md"
+        shop.parent.mkdir(parents=True)
+        shop.write_text("# State\n", encoding="utf-8")
+        for args in (("init", "-q"), ("add", "-A"), ("-c", "user.email=t@example.invalid", "-c", "user.name=t",
+                                                     "commit", "-q", "-m", "one")):
+            self.assertEqual(_git(self.repo, *args).returncode, 0)
+        head = _git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        other, unread = ("0" if head[0] != "0" else "1") + head[1:], "UNCHECKED_STATUS_OR_QUESTION"
+        for record, scope, cited, found in (
+                (self.RECORDS[0], "", source + head, []), (self.RECORDS[0], "", source + head[:7], []),
+                (self.RECORDS[0], "", source + other, ["SOURCE_REVISION_MISMATCH"]),
+                (self.RECORDS[0], "", source + other[:7], ["SOURCE_REVISION_MISMATCH"]),
+                (self.RECORDS[0], "", "PRE-ASK CHECK RUN: no answer yet.", []), (self.RECORDS[0], "", "", [unread]),
+                ("records/workstreams/example-store/STATE.md", "", source + head, []),
+                ("records/workstreams/example-store/STATE.md", "example-store", source + head, []),
+                ("records/workstreams/example-store/STATE.md", "example-podcast", source + head, [unread]),
+                (self.RECORDS[0], "example-podcast", source + head, [])):
+            with self.subTest(record=record, scope=scope, cited=cited):
+                kw = {"sid": f"{record} {scope} {cited}", "env": {"RK_WORKSTREAM_SCOPE": scope}}
+                self.read(record, **kw)
+                self.assertEqual(self.codes(self.post(cited + claim, **kw)[1]), found)
+
+    def test_reg079_the_line_of_a_records_check_is_no_ci_run(self):
+        """A reply that quoted it, as Gate 2B asks for, had made what stood behind it a claim about CI."""
+        line = "PRE-ASK CHECK RUN 2026-12-12T15:00Z | by Sam | terms(all): 'price' | scope: example-store | rk 1.0.3"
+        self.read()
+        for text, found in ((f"{line}\nThe launch is still pending.", []),
+                            (f"The launch is still pending. ({line})", []),
+                            (f"{line}\nCI is still pending.", ["LIVE_STATE_UNCHECKED"]),
+                            (f"{line}\nThe check run is still pending.", ["LIVE_STATE_UNCHECKED"])):
+            with self.subTest(text=text):
+                self.assertEqual(self.codes(self.post(text, sid=self.sid)[1]), found)
+
+    def test_reg068_what_needs_no_source(self):
+        self.write_done()
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        self.assertEqual(self.post(self.REPLY + " All answers are reconciled.", cwd=elsewhere), (0, ""))
+        self.assertEqual(self.post("Shall I go on with it?"), (0, ""))
+        for text, quoted in (("Shall I go on with it tomorrow?", True),
+                             ("> What is the current status?\n\nHere is the file.", False)):
+            with self.subTest(text):
+                said = self.post(text)[1]
+                self.assertEqual(self.codes(said), ["UNCHECKED_STATUS_OR_QUESTION"])
+                self.assertEqual("Unchecked: " in said, quoted)
+
     def test_reg068_a_long_list_of_findings_is_cut(self):
         items = "".join(f"- SH-{n:02}: Item\n" for n in range(1, 7))
         (self.repo / "records" / "STATE.md").write_text("# State\n\n## DONE\n" + items, encoding="utf-8")
@@ -7210,6 +7281,10 @@ class TestReg068EveryFinding(RecoveryCase):
         said = self.post(" ".join(f"Part {n} is still open." for n in range(1, 7)))[1]
         self.assertIn('(4) "Part 4 is still open" and 2 more', said)
         self.assertNotIn("Part 5", said)
+        for count, more in ((4, []), (5, ["And 1 more."])):
+            said = self.post(" ".join(f"PR 1{n} in example-org/example-kit is merged." for n in range(count)))[1]
+            self.assertIn(f"supports {count} claim(s): ", said)
+            self.assertEqual(re.findall(r"And \d+ more\.", said), more)
 
     def test_reg068_completed_excuses_only_its_own_sentence(self):
         """Words such as "completed" anywhere in a reply switched the check of the DONE items off."""
@@ -7220,6 +7295,8 @@ class TestReg068EveryFinding(RecoveryCase):
                 ("- The invoice is already done\n- Please finish the price list", True),
                 ("SH-01 is completed. The smoke test found nothing. Please upload the logo.", False),
                 ("SH-01 is already done, so please upload the logo.", False),
+                ("SH-01 has the colours of the shop. Please test it tonight.", True),
+                ("SH-01 is in the archive, and so is the price list.", False),
                 ("Please upload the logo. SH-01 is marked done.", False))):
             with self.subTest(text=text):
                 said = self.post(text, sid=f"s{number}")[1]
