@@ -710,6 +710,14 @@ class TestRKGuard(unittest.TestCase):
         rc, _, _ = run_hook("{not valid json", str(self.repo), self.base_env)
         self.assertEqual(rc, 2)
 
+        # The same goes for JSON that is no event. The other modes block nothing
+        for odd in ("[]", '"text"', "7", "{not valid json"):
+            for mode, expected in (("enforce", 2), ("observe", 0), ("off", 0)):
+                with self.subTest(odd=odd, mode=mode):
+                    rc, _, err = run_hook(odd, str(self.repo), {**self.base_env, "RK_GUARD_MODE": mode})
+                    self.assertEqual(rc, expected, err)
+                    self.assertIn("RK_GUARD_ERROR", err)
+
     # 9. Randomized invariant test: a fixed seed and 25 generated workstream pairs (no Hypothesis), plus a latency
     #    regression ceiling. The ceiling (median < 250 ms, p95 < 500 ms per hook process on a CI runner) only
     #    catches gross regressions; measured numbers come from tests/bench_hooks.py (RK-068).
@@ -5214,6 +5222,7 @@ class TestReg073WorkstreamFolders(unittest.TestCase):
                 yield "Glob", {"pattern": "*.md", "path": spelling}
                 yield "Read", {"file_path": spelling}
                 yield "Write", {"file_path": str(self.repo / "x.md"), "content": f"see {spelling} "}
+            yield "NotebookEdit", {"notebook_path": f"{folder}/plan.ipynb", "new_source": "x"}
             yield "Bash", {"command": f"ls {folder} && git status"}
             yield "Bash", {"command": f"cd {folder}; ls"}
             yield "Bash", {"command": f"grep -r x {folder}*"}
@@ -6021,6 +6030,19 @@ class TestReg059RecoveryLock(RecoveryCase):
                 self.read(**kw)
                 self.assertOver(**kw)
 
+    def test_reg059_an_error_is_told_by_its_kind(self):
+        """The text of an error may show a part of a command."""
+        copy = self.tmp / "damaged"
+        shutil.copytree(HOOK_SCRIPT.parent, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        (copy / "rk_reads.py").write_text('raise ValueError("a secret")\n', encoding="utf-8")
+        self.load(self.SKILL)
+        self.compact()
+        with unittest.mock.patch.object(self.module, "__file__", str(copy / "rk_guard.py")):
+            code, said = self.before("Bash", {"command": "cat records/STATE.md"})
+        self.assertEqual(code, 2)
+        self.assertIn(" (ValueError)", said)
+        self.assertNotIn("secret", said)
+
     def test_reg059_the_way_out_comes_with_the_second_refusal(self):
         """The first one names what is to be done. When that did not help, the next one says what else can be done, and
         after a step forward it starts from the beginning."""
@@ -6626,7 +6648,8 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
         self.load(self.SKILL)
         self.fire("PreCompact", trigger="auto")
         self.state().write_text("{", encoding="utf-8")
-        self.fire("SessionStart", source="compact")
+        said = self.told(self.fire("SessionStart", source="compact")[1])
+        self.assertIn("say in one line that the context was compacted", said)
         self.assertOpen("records/STATE.md, records/REGRESSIONS.md")
 
     def test_reg071_the_log_says_what_counted(self):
