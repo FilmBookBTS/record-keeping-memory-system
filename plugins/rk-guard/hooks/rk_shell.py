@@ -128,6 +128,7 @@ class Command:
               checked out now, "" for no branch
     open      more words may follow when it runs (xargs)
     writes    the files its output goes to
+    files     the files it reads or writes by < and >: without one of them it does not run
     stdin     the text it reads, when this text holds it, else None
     loose     the words that the shell still changes, counted from the last one (1): a pattern for file names as it
               stands there, or None for something that may turn out to be several words or none
@@ -138,12 +139,12 @@ class Command:
     pipes     the pipelines it is in: (number, which part of it)
     away      whether it runs on another machine (ssh)"""
 
-    __slots__ = ("args", "env", "folders", "branches", "open", "writes", "stdin", "hushed", "loose", "order", "when",
-                 "gates", "pipes", "away")
+    __slots__ = ("args", "env", "folders", "branches", "open", "writes", "files", "stdin", "hushed", "loose", "order",
+                 "when", "gates", "pipes", "away")
 
     def __init__(self, args, env, folders, branches, io, shared):
         self.args, self.env, self.folders, self.branches = args, env, folders, branches
-        self.open, self.writes, self.stdin = io.open, io.writes, io.stdin
+        self.open, self.writes, self.files, self.stdin = io.open, io.writes, io.files, io.stdin
         self.hushed = io.hushed  # whether its output goes elsewhere than to stdout, None when nobody knows
         self.loose = {k: word for k, word in io.loose.items() if k <= len(args)}
         self.order, self.when, self.pipes, self.away = None, shared.when, shared.pipes, False
@@ -189,8 +190,12 @@ class _IO:
     def __init__(self, stdin=None, loose=()):
         self.stdin, self.writes, self.hushed, self.open, self.docs = stdin, [], False, False, []
         self.loose = dict(loose)  # see Command.loose
-        self.files = False  # whether it opens a file: without that file the command does not run at all
+        self.files = []  # the files that have to open: without one of them the command does not run at all
         self.file = None  # what the <(...) in its words prints
+
+    def needs(self, name):
+        if not re.fullmatch(r"/dev/(?:null|std(?:in|out|err)|fd/\d+)", name):
+            self.files.append(name)
 
     def text(self, name):
         """What the file NAME holds, when the text shows it."""
@@ -1074,6 +1079,8 @@ class _Reader:
         ok, fail = self.own_shell(st, lambda s: reader.list(s, close), st.but(errexit=False))
         if close:
             reader.expect(close)
+            if reader.docs:
+                self.shared.sure = False  # bash 5.2 takes the lines behind the ) for their bodies
         reader.docs = docs
         reader.deeper(-1)
         reader.flags.pop()
@@ -1212,6 +1219,10 @@ class _Reader:
     def behind(self):
         """Reads the here-documents of a function that stand behind it in the text."""
         docs, self.docs, self.n = self.docs, [], len(self.text)
+        self.read_again(docs)
+
+    def read_again(self, docs):
+        """Reads the bodies of these here-documents where they stand."""
         for d in docs:
             self.i = self.shared.places.get((self.text, d.at))
             if self.i is not None:  # else the next reading of the whole text knows it
@@ -1233,10 +1244,10 @@ class _Reader:
             io.stdin = value
         elif op == "<":
             io.stdin = w.prints
-            io.files = True
+            io.needs(value)
         elif op != "<&" and not (op == ">&" and re.fullmatch(r"\d+-?|-", value)):
             io.writes.append(value)
-            io.files = io.files or not value.startswith("/dev/")
+            io.needs(value)
             io.hushed = io.hushed or fd in ("", "1")
         elif op == ">&" and fd in ("", "1") and value != "1":
             io.hushed = io.hushed or None
@@ -1478,9 +1489,10 @@ class _Reader:
 
     def write(self, mark, io, st):
         """The commands read since MARK write to the files of IO too. Without a command here the shell itself does."""
-        for c in self.shared.out[mark:] if io.writes or io.hushed is None else ():
+        for c in self.shared.out[mark:] if io.writes or io.files or io.hushed is None else ():
             if c.writes is not io.writes:
                 c.writes, c.hushed = c.writes if c.away else c.writes + io.writes, c.hushed or io.hushed
+                c.files = c.files + io.files
         if io.writes and all(c.away for c in self.shared.out[mark:]):
             self.emit([":"], st, dict(st.exported), io)
 
@@ -1706,7 +1718,10 @@ class _Reader:
         self.command(st)
         self.shared.frames.pop()
         self.shared.back_to(mark)
-        for d in self.docs:
+        end, later = self.i, self.docs
+        self.read_again([d for d in docs if d not in later])  # they stand in it, but belong to the line before it
+        self.i, self.docs = end, later
+        for d in later:
             if d not in docs:
                 d.flags = None  # a call can send it anywhere
         return (self.shared.define(st, name, (self.text, start, self.i)),) * 2
@@ -1826,6 +1841,8 @@ class _Reader:
         mark = len(self.shared.out)
         done = tuple(map(_join, done, (self.perhaps if any(done) else self.once)(self.run, args, st, env, io, glob)))
         self.write(mark, io, st)
+        if io.files:
+            done = done[0], _join(done[1], st)  # a file that does not open: the command does not run
         if self.shared.last:  # $_
             done = [s and s.set(_=args[-1] if args[0] not in st.meanings else UNKNOWN) for s in done]
         return done

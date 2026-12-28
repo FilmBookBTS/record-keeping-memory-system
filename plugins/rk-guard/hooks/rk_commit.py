@@ -741,6 +741,9 @@ class Commits:
         what it adds, or whether it runs."""
         if not self.sh.ran_before(c, commit) or c.open or len(c.folders) != 1:
             raise not_checked("nobody can say yet whether the git add before it has run by then", ADD_ALONE)
+        if set(c.files) - set(commit.files):
+            raise not_checked("the git add before it reads or writes a file, and does not run when that does not open",
+                              ADD_ALONE)
         for number, part in c.pipes:
             for other in self.script.commands:
                 if dict(other.pipes).get(number, 0) > part and not (

@@ -86,7 +86,10 @@ RECORD_CMD_RE = re.compile(
     r"(checkpoint\.py|ask_once_check\.sh|ask_once\.py|route_answer\.py|check_records\.sh|rk_validate\.py|owner_message_index\.py|recover\.py|records/STATE\.md|records/WORK_LEDGER\.csv|records/DECISION_LOG\.md|records/QUESTION_ROUTING\.csv|records/REGISTRY\.md|records/REGRESSIONS\.md|records/workstreams/)",
     re.I,
 )
-WORKSTREAM_PATH_RE = re.compile(r"records[/\\]workstreams[/\\]([a-z0-9][a-z0-9_-]{1,63})(?:[/\\]|$)", re.I)
+# A workstream's folder in a path or a text, with a slash behind it or without one (REG-073). A file beside the folders,
+# such as records/workstreams/README.md, is none.
+WORKSTREAM_PATH_RE = re.compile(
+    r"records[/\\]+workstreams[/\\]+([a-z0-9][a-z0-9_-]{1,63})(?![a-z0-9_-]|\.[a-z0-9])", re.I)
 
 # Reply heuristics (Gate 2). RECONCILED_CLAIM_RE stays a short, conservative list on purpose: the durable answer to
 # "was it reconciled?" is the receipt lifecycle in QUESTION_ROUTING.csv (route_answer.py), not a growing phrase list.
@@ -3143,10 +3146,14 @@ def questions_by_owner(ti: dict, cwd: str) -> dict:
     return owners
 
 
+def workstreams_named(ti: dict) -> set:
+    """The workstreams whose folders a tool input names (REG-073)."""
+    return {m.group(1).lower() for text in texts_in(ti) for m in WORKSTREAM_PATH_RE.finditer(text)}
+
+
 def check_dispatch_payload(ti: dict, cwd: str, mode: str, ev_meta: dict) -> int:
     """Gate 4: Block sending a combined multi-workstream payload into one worker thread."""
-    payload = json.dumps(ti, ensure_ascii=False)
-    slugs = {m.group(1).lower() for m in WORKSTREAM_PATH_RE.finditer(payload)}
+    slugs = workstreams_named(ti)
     if len(slugs) >= 2:
         return block_or_observe(
             mode, "COMBINED_WORKSTREAM_DISPATCH",
@@ -3171,9 +3178,7 @@ def check_workstream_scope(tool: str, ti: dict, cwd: str, st: dict, mode: str, e
     scope = resolve_workstream_scope(cwd, st)
     if not scope:
         return 0
-    blob = json.dumps(ti, ensure_ascii=False)
-    found = {m.group(1).lower() for m in WORKSTREAM_PATH_RE.finditer(blob)}
-    foreign = sorted(s for s in found if s != scope)
+    foreign = sorted(workstreams_named(ti) - {scope})
     if foreign:
         return block_or_observe(
             mode, "WORKSTREAM_SCOPE_VIOLATION",

@@ -5025,7 +5025,8 @@ class TestReg073WorkstreamFolders(unittest.TestCase):
 
     def test_reg073_a_dispatch_for_one_workstream_passes(self):
         for text in ("Read {0} and {0}/STATE.md", "Read {0}. The list of all is records/workstreams/README.md",
-                     "Read {0}, not the rest of records/workstreams", "Read {0} (one of records/workstreams/*)"):
+                     "Read {0}, not the rest of records/workstreams", "Read {0} (one of records/workstreams/*)",
+                     "Yours of records/workstreams\nis {0}", "Look in records/workstreams\texample-podcast/ {0}"):
             with self.subTest(text=text):
                 code, said = self.hook("mcp__hearthbot__message_thread",
                                        {"thread_id": "t", "text": text.format(self.STORE)})

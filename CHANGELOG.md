@@ -54,6 +54,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   it. A message with questions of a workstream and of the root records is blocked too. `rk_validate.py grammar` prints the
   rule ([what counts](docs/LIMITATIONS.md#question-ids-reg-066)). `route_answer.py` needs the `rk_validate.py` of the same
   version beside it.
+- **A workstream's folder counts without a slash behind it** (`REG-073`): the gate on messages to worker threads and
+  the lock of a thread that is bound to one workstream looked for `records/workstreams/<slug>/` in the JSON text of the
+  call. A message that named two folders without the slash passed, and so did a search in the folder of another
+  workstream and a path with backslashes.
 
 ### Changed
 - **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
