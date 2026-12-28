@@ -1393,6 +1393,26 @@ class TestReg062ScheduledCheck(Base):
             self.assertEqual(set(self.found(repo, now)), {"LEDGER_STATUS"})
             self.assertEqual(len(re.findall("ERROR LEDGER_STATUS", self.said.stdout)), 6)
 
+    def test_reg062_the_error_names_the_report_that_does_not_count(self):
+        """The hook shows only the error. After an update it has to say what the reports of 1.0.3 lack."""
+        first, old = self.report(1, "2027-01-01 10:00"), self.report(2, "2027-01-04 10:00", LINT="check_records PASS")
+        lint = "LINT must begin 'rk_validate <version> PASS at <commit>'"
+        repo = self.in_use()
+        for reports, code, words in (
+                ([first, old], "CHECK_LOG_OVERDUE", f"Run #2 does not count: {lint}. "),
+                ([first, old, self.report(3, "2027-01-05 10:00", "INCOMPLETE")], "CHECK_LOG_OVERDUE",
+                 f"Run #2 does not count: {lint}. "),
+                ([self.report(1, "2027-01-04 10:00", LINT=None, NEXT="2027-02-04")], "CHECK_LOG_NONE",
+                 f"Run #1 does not count: NEXT must be 2027-01-07, 3 days after the check; {lint}. "),
+                ([first, self.report(2, "2027-01-04 10:00", "INCOMPLETE")], "CHECK_LOG_OVERDUE", ""),
+                ([], "CHECK_LOG_NONE", "")):
+            with self.subTest(code=code, words=words):
+                self.write(repo, *reports)
+                self.assertIn(code, self.found(repo, "2027-01-06T10:00Z"))
+                line = "".join(re.findall(f"(?m)^ERROR {code}: .*", self.said.stdout))
+                self.assertIn(f"{words}Do the check now", line)
+                self.assertEqual("does not count" in line, bool(words), line)
+
     def test_reg062_a_log_that_is_gone_is_an_error(self):
         """A missing check log was a warning, and then nothing said that a check was overdue."""
         for name, code in (("CHECK_LOG.md", "CHECK_LOG_MISSING"), ("THREE_DAY_CHECK.md", "SCHEDULE_LINE")):

@@ -1672,7 +1672,9 @@ class Checker:
         pending = [v for v in waiting if v["done"] and (self.today - v["date"].date()).days <= CADENCE_DAYS]
         waits = pending and f"run #{pending[-1]['n']} (NEXT {pending[-1]['next']}) is on {pending[-1]['ref']}, " \
                             f"waiting for merge. That counts until {pending[-1]['next']}"
-        do_it = "Do the check now, or have it done: records/ops/THREE_DAY_CHECK.md says how"
+        refused = "".join(f"Run #{v['n']} does not count: {'; '.join(what for _, _, what in v['lacks'])}. "
+                          for v in [v for v in later if v["lacks"]][-1:])
+        do_it = refused + "Do the check now, or have it done: records/ops/THREE_DAY_CHECK.md says how"
         if best is None:
             if start is not None and (self.now - start).days > 3:
                 if pending:
