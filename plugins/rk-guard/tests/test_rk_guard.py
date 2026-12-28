@@ -2916,7 +2916,14 @@ SHELL_TEXTS = [
     "f() { bash <<A; }\ngit x $1\nA\nf b; f c", "f() { bash <<A; bash <<B; }; f; f\ngit x\nA\ngit y\nB",
     "f() { cat <<A; }; f | bash\ngit x\nA", "f() { bash; } <<A\ngit x\nA\nf; git y",
     "for V in a b; do f() { bash <<A; }; f; done\ngit x $V\nA", "cat <<A; f() {\none\nA\nbash <<B; }; f\ngit x\nB",
-    "eval 'f() { bash <<A; }\ngit x $V\nA\n'; V=b; f",
+    "eval 'f() { bash <<A; }\ngit x $V\nA\n'; V=b; f", "cat <<A; f() {\n$(git x)\nA\ntrue; }; git y",
+    "cat <<A; f() { echo a\n`git x`\nA\n}; f; git y", "cat <<A <<B; f() {\n$(git x)\nA\n$(git y)\nB\ntrue; }",
+    "cat <<A; f() { cat <<B; g() {\n$(git x)\nA\n$(git y)\nB\ntrue; }; }; f",
+    "cat <<A; f() { cat <<B; }; f\n$(git x)\nA\n$(git y)\nB", "cd a < no; git x", "pushd a > no/f; git x",
+    ". <(echo 'cd a') < no; git x", "eval 'cd a' < no; git x", "f() { cd a; }; f < no; git x",
+    "export X=a < no; git $X", "X=a; read X < no; git $X", "! cd a < no; git x", "! cd a < no && git x",
+    "true < no || git x", "exit < no; git x", "set -e < no; false; git x", "alias git='git y' > no/f; git x",
+    "echo `bash <<E`\ngit x\nE",
 ]
 
 
@@ -3399,6 +3406,13 @@ class TestShellReader(unittest.TestCase):
         ]:
             with self.subTest(text=text):
                 self.assertEqual([w for c in self.read(text).commands for w in c.writes], want)
+        for text, want in [  # without one of these files the command does not run
+                ("x > a 2>&1 < b", ["a", "b"]), ("x < /dev/null 2> /dev/stderr > /dev/fd/3", []), ("x <<< a 2>&1", []),
+                ("x > /dev/tty", ["/dev/tty"]), ("{ x; } < a > b", ["a", "b"]), ("sudo sh -c 'x < a' < b", ["a", "b"]),
+                ("f() { x; }; f > a", ["a"]), ("eval x < a", ["a"]), ("x <<E\nE", []), ("x > $F", ["\0"]),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual([w for c in self.read(text).commands for w in c.files], want)
 
     def test_shell_reader_hides_only_text_that_is_never_run(self):
         push = "git push origin main"
@@ -3438,7 +3452,8 @@ class TestShellReader(unittest.TestCase):
     def test_shell_reader_says_when_it_is_not_sure(self):
         for text in ["git push 'x", "git push \"x", "echo $(git push", "cat <<EOF\nx", "coproc git push",
                      "git push )", "( ((cd a && cat <<'E'\nx\nE\n) & ) )",
-                     "select x in a b; do git push; done", "echo `git push", "if x; then git push", "echo ${x"]:
+                     "select x in a b; do git push; done", "echo `git push", "if x; then git push", "echo ${x",
+                     "echo $(cat <<E)\ngit push\nE", "cat <(bash <<E)\ngit push\nE", "echo $(bash <<E; ls)\ngit push\nE"]:
             with self.subTest(text=text):
                 r = self.read(text)
                 self.assertFalse(r.sure)
@@ -4144,6 +4159,7 @@ class TestReg067OneWayDoors(unittest.TestCase):
                 self.assertEqual(marker.exists(), asks)
 
 
+
 # ------------------------------------------------------------------------------- the commit gate (hooks/rk_commit.py)
 
 SMALL_SCAN = '''"""A small stand-in for the starter's privacy scan, with the same rules for folders, names and links."""
@@ -4379,6 +4395,8 @@ class TestReg058CommitGate(unittest.TestCase):
             "X=\"$(git rev-parse --short HEAD)\"; echo \"$X\"; command -v git >/dev/null && git commit -qam \"$X\"",
             "mkdir -p docs/fresh && cd docs/fresh && git commit -qam x",
             "cd docs && git add a.md\ngit commit -qm x", "unset X GITHUB_TOKEN; git commit -qam x",
+            "git add -A > /dev/null 2>&1; git commit -qm x < /dev/null",
+            f"{{ git add -A; git commit -qm x; }} > {away} 2>&1; rm {away}",
             "git -c core.sshCommand='ssh -i k' fetch -q 2>/dev/null; git -c diff.renames=false diff --stat; "
             "git commit -qam x",
         ], *self.DIRTY)
@@ -4523,6 +4541,9 @@ class TestReg058CommitGate(unittest.TestCase):
             "git add docs/**/*.md; git commit -m x", "a=(notes.md docs/a.md); git add ${a[1]}; git commit -m x",
             "set -f; git add docs/*; git commit -m x",
             "shopt -s dotglob; git add docs/*; git commit -m x",
+            f"git add -A > {self.tmp}/no/log; git commit -m x", "git add -A < nothing; git commit -m x",
+            f"{{ git add -A; }} 2> {self.tmp}/no/log; git commit -m x", "eval 'git add -A' < nothing; git commit -m x",
+            f"git commit -am x > {self.tmp}/no/log; git add docs/new.md; git commit -m y",
         ], *self.DIRTY)
 
     def test_reg058_a_commit_that_does_not_say_what_it_holds_is_blocked(self):
@@ -4799,6 +4820,7 @@ class TestReg058CommitGate(unittest.TestCase):
                 self.assertEqual(reader.read(text, folder="/w").differs, differs)
 
 
+
 # --------------------------------------------------------------------------- REG-066: one rule for question ids
 
 class TestReg066QuestionIds(unittest.TestCase):
@@ -4955,6 +4977,82 @@ class TestReg066QuestionIds(unittest.TestCase):
             self.assertEqual(bool(re.fullmatch(rule["workstream_question"], text)), valid, text)
         self.assertTrue(re.fullmatch(rule["root_question"], "Q-01"))
         self.assertFalse(re.fullmatch(rule["root_question"], "ST-Q1"))
+
+
+# ------------------------------------------------------------- REG-073: a workstream's folder in any usual spelling
+
+class TestReg073WorkstreamFolders(unittest.TestCase):
+    """REG-073: a workstream's folder counts however a text or a path writes it: without a slash at the end, with
+    backslashes, with doubled ones."""
+
+    STORE, PODCAST = "records/workstreams/example-store", "records/workstreams/example-podcast"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.repo = Path(tempfile.mkdtemp(prefix="rk_ws_"))
+        (cls.repo / "records").mkdir()
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith(("RK_", "CLAUDE"))}
+        cls.env.update(RK_STATE_DIR=str(cls.repo / "state"), RK_MARKER_PATH=str(cls.repo / "none"),
+                       CLAUDE_CODE_REMOTE="true")
+        cls.module = _load_hook_module()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.repo, ignore_errors=True)
+
+    def hook(self, tool, tool_input, scope=""):
+        """(exit code, message) of the hook before a tool call of a thread that is bound to SCOPE."""
+        said, env = io.StringIO(), {**self.env, **({"RK_WORKSTREAM_SCOPE": scope} if scope else {})}
+        with unittest.mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(said):
+            code = self.module.handle_pretool({"tool_name": tool, "tool_input": tool_input}, {}, "s", "main",
+                                              str(self.repo), "enforce")
+        return code, said.getvalue()
+
+    def spellings(self, folder):
+        """FOLDER as people and tools write it."""
+        windows = "C:\\repo\\" + folder.replace("/", "\\")
+        return (folder + "/", folder, "`" + folder + "`", f"({folder})", folder + ".", folder + ",", folder + ":\n",
+                f'"{folder}"', f"/home/user/repo/{folder}", folder.replace("/", "//"), windows, windows + "\\STATE.md")
+
+    def test_reg073_a_dispatch_that_names_two_folders_is_blocked(self):
+        for mine, other in zip(self.spellings(self.STORE), self.spellings(self.PODCAST)):
+            for text in (f"Read {mine} and {other}", f"Your folders:\n{mine}\n{other}\n"):
+                with self.subTest(text=text):
+                    code, said = self.hook("mcp__hearthbot__message_thread", {"thread_id": "t", "text": text})
+                    self.assertEqual(code, 2, "not blocked")
+                    self.assertIn("COMBINED_WORKSTREAM_DISPATCH", said)
+                    self.assertIn("example-podcast, example-store", said)
+
+    def test_reg073_a_dispatch_for_one_workstream_passes(self):
+        for text in ("Read {0} and {0}/STATE.md", "Read {0}. The list of all is records/workstreams/README.md",
+                     "Read {0}, not the rest of records/workstreams", "Read {0} (one of records/workstreams/*)"):
+            with self.subTest(text=text):
+                code, said = self.hook("mcp__hearthbot__message_thread",
+                                       {"thread_id": "t", "text": text.format(self.STORE)})
+                self.assertEqual(code, 0, said)
+
+    def test_reg073_a_bound_thread_stays_out_of_the_other_folder(self):
+        def calls(folder):
+            for spelling in self.spellings(folder):
+                yield "Grep", {"pattern": "x", "path": spelling}
+                yield "Glob", {"pattern": "*.md", "path": spelling}
+                yield "Read", {"file_path": spelling}
+                yield "Write", {"file_path": str(self.repo / "x.md"), "content": f"see {spelling} "}
+            yield "Bash", {"command": f"ls {folder} && git status"}
+            yield "Bash", {"command": f"cd {folder}; ls"}
+            yield "Bash", {"command": f"grep -r x {folder}*"}
+
+        for tool, given in calls(self.PODCAST):
+            with self.subTest(tool=tool, given=given):
+                code, said = self.hook(tool, given, "example-store")
+                self.assertEqual(code, 2, "not blocked")
+                self.assertIn("WORKSTREAM_SCOPE_VIOLATION", said)
+                self.assertIn("['example-podcast']", said)
+        for tool, given in [*calls(self.STORE), ("Glob", {"pattern": "records/workstreams/*"}),
+                            ("Read", {"file_path": str(self.repo / "records/workstreams/README.md")})]:
+            with self.subTest(tool=tool, given=given):
+                code, said = self.hook(tool, given, "example-store")
+                self.assertEqual(code, 0, said)
 
 
 if __name__ == "__main__":
