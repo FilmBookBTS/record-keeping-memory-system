@@ -3014,6 +3014,7 @@ class TestReg072WholeSentences(unittest.TestCase):
     _hook = TestReg055LiveStateNeedsALiveCheck._hook
     _read = TestReg055LiveStateNeedsALiveCheck._read
     _one_pr = TestReg055LiveStateNeedsALiveCheck._one_pr
+    _facts = TestReg055LiveStateNeedsALiveCheck._facts
     _table = TestReg055LiveStateNeedsALiveCheck._table
     _checkout = TestReg055LiveStateNeedsALiveCheck._checkout
     _two_repos = TestReg055LiveStateNeedsALiveCheck._two_repos
@@ -3420,6 +3421,32 @@ class TestReg072WholeSentences(unittest.TestCase):
         self._says("  ", "Failed: the test for PR 1, which I wrote today, and the one for PR 2.")
         self._says("MM", "FAIL: test_x (text='PR 1 and PR 2 look good. Both are merged.')",
                    "FAIL: test_x (text='I looked at PR 1 and PR 2. Both of them are merged.')")
+
+    def test_reg072_what_a_read_returned_can_be_quoted(self):
+        self._says("O ", "PR 1 is open (merged: false).", "PR 1 is open (`state: open`, `merged: false`).",
+                   "PR 1 is open (merged=false, draft=false).", "PR 1 is open (merged false, draft false).",
+                   'PR 1 is open (`{"state": "open", "merged": false}`).', "PR 1 is open: merged = False, state = open.",
+                   "PR 1 is open, `merged` is `false`.", "PR 1 is still open, merged: no.",
+                   "PR 1 is open (merged_at: null).", "PR 1 is open (mergeable_state: clean, review_comments: 0).",
+                   "PR 1 is open (non-draft).")
+        self._says("M ", "PR 1 is merged (merged: true).", "PR 1 is merged (state: closed, merged: true).",
+                   "PR 1 is merged (`merged: true`, `merged_at: 2026-12-27T19:45:12Z`).", "PR 1: **merged:** yes")
+        self._says("N ", "PR 1: merged: no.", "PR 1 (merged: false) waits for you.",
+                   "PR 1 is not merged (merged: false).")
+        for state in "MOC":
+            self._table(self._read(self._one_pr(state == "M", state == "O")), state != "C",
+                        ("PR 1 is closed (merged: false).", "PR 1: `merged: false`, `state: closed`."))
+        self._says("OM", "PR 1 is open (merged: false), and PR 2 is merged (merged: true).",
+                   "- PR 1: open (merged: false)\n- PR 2: merged (merged: true)")
+        self._says("  ", "PR 1 returned these fields:\n- merged: false\n- draft: false")
+
+    def test_reg072_the_numbers_of_check_runs_can_be_quoted(self):
+        texts = ("CI is green on PR 1 (failed: 0, pending: 0).", "CI is green on PR 1 (total 3, passed 3, failed 0).",
+                 "3 of 3 checks passed on PR 1 (`failed=0`).", "CI on PR 1 is green, failed: 0.")
+        for passed, failed, pending in ((3, 0, 0), (2, 1, 0), (2, 0, 1)):
+            facts = self._facts(passed=passed, failed=failed, pending=pending)
+            self._table(facts, passed < 3, texts)
+            self._table(facts, failed != 1, ("2 of 3 checks passed on PR 1 (failed: 1).",))
 
     def test_reg072_long_lists_are_read_in_time(self):
         hook, facts = self._hook(), self._two_repos("MMMM")
