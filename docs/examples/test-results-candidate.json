@@ -171,7 +171,15 @@
      "pass"
     ],
     [
+     "test_reg055_a_denial_of_a_denial_must_be_said_plainly",
+     "pass"
+    ],
+    [
      "test_reg055_a_filter_cannot_move_a_value_to_another_field",
+     "pass"
+    ],
+    [
+     "test_reg055_a_habit_is_not_an_instruction",
      "pass"
     ],
     [
@@ -179,7 +187,23 @@
      "pass"
     ],
     [
+     "test_reg055_a_list_shorter_than_its_number_is_not_all",
+     "pass"
+    ],
+    [
      "test_reg055_a_long_reply_is_checked_in_time",
+     "pass"
+    ],
+    [
+     "test_reg055_a_long_reply_of_one_kind_is_read_in_time",
+     "pass"
+    ],
+    [
+     "test_reg055_a_long_reply_with_notes_is_checked_in_time",
+     "pass"
+    ],
+    [
+     "test_reg055_a_name_beside_all_is_not_a_list_of_all",
      "pass"
     ],
     [
@@ -195,7 +219,27 @@
      "pass"
     ],
     [
+     "test_reg055_a_note_about_a_time_or_another_number",
+     "pass"
+    ],
+    [
+     "test_reg055_a_note_never_takes_a_block_away",
+     "pass"
+    ],
+    [
+     "test_reg055_a_number_named_twice_counts_once",
+     "pass"
+    ],
+    [
+     "test_reg055_a_person_or_an_idiom_is_not_a_repository",
+     "pass"
+    ],
+    [
      "test_reg055_a_question_list_or_condition_can_hold_a_claim",
+     "pass"
+    ],
+    [
+     "test_reg055_a_release_named_after_a_tool_is_still_ours",
      "pass"
     ],
     [
@@ -203,11 +247,23 @@
      "pass"
     ],
     [
+     "test_reg055_a_version_of_another_tool_is_not_our_release",
+     "pass"
+    ],
+    [
      "test_reg055_a_write_to_github_makes_earlier_reads_stale",
      "pass"
     ],
     [
+     "test_reg055_all_issues_or_branches_named_on_the_way_are_not_the_subject",
+     "pass"
+    ],
+    [
      "test_reg055_an_instruction_excuses_only_its_own_state",
+     "pass"
+    ],
+    [
+     "test_reg055_an_instruction_goes_on_over_an_and",
      "pass"
     ],
     [
@@ -216,6 +272,10 @@
     ],
     [
      "test_reg055_boot_context_says_records_are_history",
+     "pass"
+    ],
+    [
+     "test_reg055_both_or_they_stand_for_every_pull_request_named_before",
      "pass"
     ],
     [
@@ -283,6 +343,18 @@
      "pass"
     ],
     [
+     "test_reg055_closed_unmerged_before_a_question",
+     "pass"
+    ],
+    [
+     "test_reg055_closed_without_being_merged_is_one_state",
+     "pass"
+    ],
+    [
+     "test_reg055_closing_several_without_merging_is_about_each",
+     "pass"
+    ],
+    [
      "test_reg055_connector_reads_name_the_resource",
      "pass"
     ],
@@ -296,6 +368,22 @@
     ],
     [
      "test_reg055_deployment_states_are_told_apart",
+     "pass"
+    ],
+    [
+     "test_reg055_did_not_merge_is_a_claim",
+     "pass"
+    ],
+    [
+     "test_reg055_did_not_merge_the_docs_pull_request",
+     "pass"
+    ],
+    [
+     "test_reg055_did_not_publish_a_version",
+     "pass"
+    ],
+    [
+     "test_reg055_each_number_has_the_repository_of_its_note",
      "pass"
     ],
     [
@@ -323,7 +411,23 @@
      "pass"
     ],
     [
+     "test_reg055_no_note_lets_a_false_sentence_pass",
+     "pass"
+    ],
+    [
+     "test_reg055_no_pattern_slows_down_on_a_repeated_word",
+     "pass"
+    ],
+    [
+     "test_reg055_no_reason_not_to_go_public_is_a_plan",
+     "pass"
+    ],
+    [
      "test_reg055_one_read_does_not_speak_for_all",
+     "pass"
+    ],
+    [
+     "test_reg055_one_read_does_not_speak_for_every_branch_issue_or_deployment",
      "pass"
     ],
     [
@@ -364,6 +468,10 @@
     ],
     [
      "test_reg055_unnamed_ci_is_about_a_branch_or_pull_request",
+     "pass"
+    ],
+    [
+     "test_reg055_we_make_sure_is_a_report",
      "pass"
     ],
     [
