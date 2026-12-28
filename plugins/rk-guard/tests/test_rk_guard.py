@@ -3426,16 +3426,21 @@ class TestReg072WholeSentences(unittest.TestCase):
         self._says("O ", "PR 1 is open (merged: false).", "PR 1 is open (`state: open`, `merged: false`).",
                    "PR 1 is open (merged=false, draft=false).", "PR 1 is open (merged false, draft false).",
                    'PR 1 is open (`{"state": "open", "merged": false}`).', "PR 1 is open: merged = False, state = open.",
-                   "PR 1 is open, `merged` is `false`.", "PR 1 is still open, merged: no.",
+                   "PR 1 is open, `merged` is `false`.", "PR 1 is open and merged is false.",
+                   "PR 1 is still open, merged: no.",
                    "PR 1 is open (merged_at: null).", "PR 1 is open (mergeable_state: clean, review_comments: 0).",
-                   "PR 1 is open (non-draft).")
+                   "PR 1 is open (non-draft).", "PR 1 is not merged (state: open).", "PR 1: state open, merged false.")
         self._says("M ", "PR 1 is merged (merged: true).", "PR 1 is merged (state: closed, merged: true).",
                    "PR 1 is merged (`merged: true`, `merged_at: 2026-12-27T19:45:12Z`).", "PR 1: **merged:** yes")
         self._says("N ", "PR 1: merged: no.", "PR 1 (merged: false) waits for you.",
                    "PR 1 is not merged (merged: false).")
         for state in "MOC":
             self._table(self._read(self._one_pr(state == "M", state == "O")), state != "C",
-                        ("PR 1 is closed (merged: false).", "PR 1: `merged: false`, `state: closed`."))
+                        ("PR 1 is closed (merged: false).", "PR 1: `merged: false`, `state: closed`.",
+                         "PR 1 is not merged (state: closed)."))
+            self._table(self._read(self._one_pr(state == "M", state == "O")), True,
+                        ("PR 1 is merged (state: open).", "That PR 1 was merged is false.",
+                         "The claim that PR 1 is merged is false."))
         self._says("OM", "PR 1 is open (merged: false), and PR 2 is merged (merged: true).",
                    "- PR 1: open (merged: false)\n- PR 2: merged (merged: true)")
         self._says("  ", "PR 1 returned these fields:\n- merged: false\n- draft: false")

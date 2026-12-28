@@ -90,6 +90,13 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   question that it stands in or right behind, and the refusal quotes the ones that are left
   ([what it covers](docs/LIMITATIONS.md#several-findings-in-one-reply-reg-068)). The refusal of a final reply asks for
   the whole reply again, because the owner reads the last one.
+- **Whole sentences and whole lists are checked** (`REG-072`): the live-state check stopped at the first whole statement
+  of a sentence. In "I merged PR 1 and PR 2 today" it checked PR 1 only. "PR 1 is merged, and so is PR 2", a linked
+  number in a table and a list below "Merged today:" were not checked, and "Not merged: PR 1" was read as merged. True
+  sentences were refused, such as "PR 1 needs your review, and PR 2 is merged" or "PR 1 is open (`merged: false`)". Now
+  every number of a sentence, a list and a table row is checked, each one in the repository that the sentence names for
+  it ("PR 1 here and PR 2 in backend"). "(not checked yet)" behind a number excuses that number and no other one
+  ([what it reads](docs/LIMITATIONS.md#live-state-claims-reg-055)).
 - **Quoting rk-guard's own line is no claim about CI** (`REG-079`): the records gate asks for the `PRE-ASK CHECK RUN` line
   as a source, and the live-state gate then took "still pending" in the next sentence for a check run on GitHub.
 - **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing

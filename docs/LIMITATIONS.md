@@ -99,13 +99,18 @@ the owner, repository and number. A very long answer that the host cuts off is n
   too: write "2 of 3 checks passed". A "not" that could belong to something else, a loose one ("far from merged") or a
   denial of a denial ("it is not true that PR 1 is not merged") blocks until the state is said plainly.
 - A repository's name is recognised when it has a hyphen, underscore, dot or slash, or stands in "PR 1 in NAME", "the
-  NAME repo" or "the repo called NAME". A one-word name in another place ("Backend's PR 1") is not seen as a name.
-  A capitalised word after "from" is read as a person ("PR 1 from Alice"), unless a repository of that name was read.
+  NAME repo" or "the repo called NAME". A one-word name in another place ("backend's PR 1", "- backend: PR 1") is seen
+  only when that repository was read. Otherwise it passes for a topic, as in "- docs: PR 1", and the number is checked in
+  the folder's own repository. A capitalised word after "from" is read as a person ("PR 1 from Alice"), unless a
+  repository of that name was read.
+- Each number is checked in the repository that the sentence names for it: "PR 1 here and PR 2 in backend". A name behind
+  the last number counts for the whole list ("PR 1 and PR 2 in backend"), unless a number has a line or a remark of its
+  own. A name in front of a number counts from there on ("PR 1 and backend's PR 2"). Not seen is a name that stands only
+  in a heading ("backend:" above a list), and "I merged PR 1 into backend" is taken for the folder's own repository.
 - A note in brackets behind a number can name the repository, if that repository was read: "PR 1 (backend)", "PR 1
   (from the backend repo)". A name in other words is not seen ("PR 1 (the backend one)", "PR 1 (repo: backend)"). A
-  reply with such notes is checked twice, with the notes and without them, and has to pass both times. So a true
-  sentence can be blocked when it holds two states ("PR 1 is merged and PR 2 (docs) is open") or two repositories
-  ("PR 1 (docs) and PR 2 (backend) are merged"). Write one sentence for each number.
+  reply with notes or remarks is checked twice, with them and without them, and has to pass both times, so a true
+  sentence in an unusual form can be blocked. Write one sentence for each number.
 - A version after the name of a widely used tool ("Python 3.12.16 is available") is not taken for a release of this
   project, unless a repository of that name was read. `_TOOL_RE` in the hook lists the names. It is taken for one, and
   blocks, after any other name ("Blender 4.3.0 is out"), beside the word "release" ("the Python release 3.12.16"), below
@@ -114,10 +119,20 @@ the owner, repository and number. A very long answer that the host cuts off is n
 - One read shows one resource. "All PRs are merged", "PR 1 and the rest are merged", "there are no open issues" and
   "everything is merged except PR 2" cannot be supported: name each one. A list that says which ones is checked name by
   name ("both PRs are merged (PR 1 and PR 2)"), and it blocks when it names fewer than the words before it say ("all
-  three PRs are merged (PR 1 and PR 2)"). Not caught: a state that is only pointed to ("PR 1 is merged, and so is PR 2",
-  "PR 1 is merged, but PR 2 is not", "we merged PR 1 and the rest"), every number but the first when a list of what you
-  did goes on ("I merged PR 1 and PR 2 today", while "PR 1 and PR 2 were merged today" is checked in full), and "every
-  PR that PR 1 needs is merged", which counts as said of PR 1.
+  three PRs are merged (PR 1 and PR 2)").
+- Every number of a sentence is checked (`REG-072`): in a list that goes on ("I merged PR 1 and PR 2 today"), below a
+  heading that tells the state ("Merged today:"), in the row of a table, and where the state is only pointed to ("and so
+  is PR 2", "but PR 2 is not"). Not read: a number without "PR" or "#" ("Merged: 1, 2", "PR 1 merged, 2 open"), other
+  words for it ("PR 1 is merged, and the other one too"), a state in other words ("PR 2 left open", "PR 2 ✅"), a
+  short answer to a question of the owner ("Did you merge PR 1? Yes."), items that are whole sentences ("Merged: PR 1
+  fixes the hook, PR 2 updates the docs"), and all but the first of several items with a colon on one line ("Merged
+  today: PR 1: the hook, PR 2: the docs"). "Every PR that PR 1 needs is merged" counts as said of PR 1.
+- Some true sentences about several numbers are blocked: "PR 1 is merged. Everything else is open.", "unlike PR 1, PR 2
+  is merged", "PRs 1-2 are merged", "open PRs: 0", "I merged PR 1 and PR 2, which were both open", a plan such as "I
+  open the next one after PR 1 and PR 2 have merged", and a table with a state as the name of a column ("| PR | Merged
+  |").
+- The fields of a read count as the words they stand for when they follow the number: "PR 1 is open (`merged: false`)",
+  "CI is green on PR 1 (`failed: 0`)". Fields on lines of their own are not read.
 - A short repository name means the folder's own repository when the names match. Without a checkout, any repository
   with that name that was read counts, so name the owner when a fork exists.
 - Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com` and connector tools. A
