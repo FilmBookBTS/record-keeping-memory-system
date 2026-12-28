@@ -3276,6 +3276,23 @@ class TestReg072WholeSentences(unittest.TestCase):
         self._only_when_true("M..M",
                              ("I merged PR 1 (docs) and PR 2 in backend.", "Merged: PR 1 (docs), PR 2 of backend."))
 
+    def test_reg072_a_repository_behind_several_numbers_counts_for_each(self):
+        self._checkout()
+        for frame in ("Merged: {0}.", "Merged today:\n- {0}", "**Merged**\n1. **{0}**", "I merged {0}."):
+            self._only_when_true("..MM", [frame.format(told) for told in (
+                "PR 1 and PR 2 in backend - the docs", "PR 1, PR 2 of backend (docs)", "#1 and #2 in backend today",
+                "PR 1 and PR 2 in the backend repo, tests for the starter")], [frame.format(told) for told in (
+                    "PR 1 and PR 2 (backend)", "PR 1, PR 2 (backend) today")])  # the note may be about one of them only
+            self._only_when_true("M..M", [frame.format(told) for told in (
+                "PR 1 (the site) and PR 2 in backend - the docs", "the site (PR 1), PR 2 in backend - the docs")])
+        self._only_when_true("M.MM", ("Merged: PR 1 and PR 2 in backend (docs), PR 1 in example-kit.",
+                                      "Merged today:\n- PR 1 and PR 2 in backend (docs), PR 1 here",
+                                      "I merged PR 1 ('backend') and PR 2 (backend)."))
+        self._only_when_true("M..M", ("I merged the site (PR 1) and the docs (PR 2) in backend.",
+                                      "I merged the site (**PR 1**), PR 2 in backend."))
+        self._only_when_true("..MM", ("The site (PR 1) and the docs (PR 2) in backend are merged.",
+                                      "I merged backend's site (PR 1), PR 2 in backend."))
+
     def test_reg072_a_name_in_front_of_a_number_counts_from_there_on(self):
         self._checkout()
         self._only_when_true("M..M", (
@@ -3288,6 +3305,42 @@ class TestReg072WholeSentences(unittest.TestCase):
         self._only_when_true(".MM.", (
             "I merged backend#1 and example-kit#2.", "backend#1 and example-kit's PR 2 are merged.",
             "Merged: backend#1, example-kit#2"))
+
+    def test_reg072_a_name_in_front_of_a_number_says_nothing_of_the_ones_before(self):
+        self._checkout()
+        self._only_when_true("M..M", (
+            "I merged PR 1; backend's PR 2.", "I merged PR 1: the site, and backend#2.", "Merged: PR 1, backend: PR 2.",
+            "I merged PR 1 (the site), backend's PR 2 today.", "Merged: PR 1; backend#2 (small)."))
+        self._only_when_true("..MM", (
+            "In backend, I merged PR 1 and backend's PR 2.", "In backend, PR 1 and backend#2 are merged.",
+            "In backend, I merged PR 1 (docs) and backend's PR 2."))
+        self._only_when_true(".MM.", (
+            "In backend, I merged PR 1 and example-kit's PR 2.", "In backend, I merged the site (PR 1), PR 2 here.",
+            "I merged PR 1 in backend; example-kit#2."))
+
+    def test_reg072_a_sentence_can_begin_with_the_repository_it_speaks_of(self):
+        self._checkout()
+        self._only_when_true("..M.", (
+            "backend: I merged PR 1.", "**backend**: merged PR 1 today.", "`backend`: the docs (PR 1) are merged.",
+            "- backend - I merged PR 1.", "example-org/backend: I merged PR 1."))
+        self._only_when_true("..MM", ("Backend: both PRs are merged: PR 1 and PR 2.", "backend: merged: PR 1, PR 2.",
+                                      "backend: I merged PR 1 and backend's PR 2."))
+        self._only_when_true(".MM.", ("backend: I merged PR 1. example-kit: I merged PR 2.",
+                                      "- **backend:** I merged PR 1.\n- **example-kit:** I merged PR 2."))
+        self._only_when_true(".OM.", ("backend: the docs (PR 1) are merged and PR 2 is open.",))
+        self._only_when_true("M..M", ("example-kit: I merged PR 1 and backend's PR 2.",))
+        self._only_when_true("never", ("example-org/other: I merged PR 1.",))
+        self._only_when_true("M...", ("docs: I merged PR 1.", "backend: I merged PR 1 in example-kit."))
+
+    def test_reg072_a_repository_in_the_brackets_of_a_number(self):
+        self._checkout()
+        for there in ("the site (backend's PR 1)", "the site (backend's PR 1, small)", "the site (PR 1, backend, small)",
+                      "the site (PR 1 - backend)", "the site (PR 1, small) in backend", "the site (PR 1) in backend"):
+            self._only_when_true("..M.", (f"Merged: {there}.", f"I merged {there}.", f"Merged today:\n- {there}"))
+            for here in ("PR 2 in example-kit", "the docs (PR 2 here)"):
+                self._only_when_true(".MM.", (
+                    f"Merged: {there} and {here}.", f"I merged {there} and {here}.", f"Merged: {there}, {here}, and more.",
+                    f"Merged today:\n- {there}\n- {here}"))
 
     def test_reg072_a_repository_that_was_not_read_is_none_of_those_that_were(self):
         self._checkout()
@@ -3335,6 +3388,209 @@ class TestReg072WholeSentences(unittest.TestCase):
     def test_reg072_a_note_can_say_that_it_names_a_repository(self):
         self._checkout()
         self._only_when_true("..M.", (), careful=("PR 1 (repo: backend) is merged.", "I merged PR 1 (repo: backend)."))
+
+    WAYS = (  # to name a pull request in a list: its number, and what it is about
+        "PR {0}", "PR {0} today", "PR {0} (docs)", "PR {0} (docs) today", "the {1} fix (PR {0})",
+        "the {1} fix (PR {0}) today", "the {1} fix, PR {0}", "PR {0}, the {1} fix", "PR {0} - the {1} fix", "#{0}",
+        "the {1} fix PR {0}", "**PR {0}** ({1})", "PR {0} into main")
+    BETWEEN = (", ", " and ", ", and ", "; ", " & ", " plus ", " as well as ", " and also ", ", the site and ",
+               ", the site, and ")
+
+    def _lists(self, frame, by=0):
+        """FRAME with a list of PR 1 and PR 2: each way to name the first one with each separator."""
+        for i, first in enumerate(self.WAYS):
+            for j, between in enumerate(self.BETWEEN):
+                second = self.WAYS[(i + j + by) % len(self.WAYS)]
+                yield frame.format(first.format(1, "hook") + between + second.format(2, "docs"))
+
+    def test_reg072_no_number_of_an_ordinary_list_is_skipped(self):
+        self._checkout()
+        for by, frame in enumerate(("Merged: {0}.", "Merged today:\n- {0}", "Both PRs are merged: {0}.",
+                                    "I merged {0}.", "We've merged {0} for you.", "{0} are merged.")):
+            for states in ("MMOO", "MOMM", "OMMM"):
+                self._table(self._two_repos(states), states != "MMOO", list(self._lists(frame, by)))
+
+    def test_reg072_a_list_goes_on_behind_a_remark(self):
+        self._checkout()
+        self._only_when_true("MM..", (
+            "I merged PR 1 for the docs and PR 2 for the site.", "I merged PR 1 to fix the hook, PR 2 to fix the docs.",
+            "I merged PR 1 with a merge commit, the docs fix, and PR 2.", "I merged PR 1 by hand and PR 2.",
+            "I merged PR 1 at your request, and PR 2.", "I merged PR 1 and, as you asked, PR 2.",
+            "I merged PR 1 as planned, the docs fix, and PR 2.", "I merged PR 1 first, then PR 2.",
+            "I merged PR 1 into main, the docs, and finally PR 2.", "I merged PR 1 along with PR 2.",
+            "I merged PR 1 together with the docs and PR 2.", "I merged PR 1, followed by PR 2.",
+            "Merged #1 into main and #2.", "Merged so far are PR 1 today, the site, and PR 2.",
+            "Claude merged PR 1, the site, and PR 2.", "The bot merged PR 1 into main and PR 2.",
+            "PR 1 is merged, as well as PR 2.", "PR 1 is merged along with PR 2.", "PR 1 is merged, PR 2, too.",
+            "PR 1 is merged, PR 2, as well.", "Merged: the hook (PR 1) with a new test, the docs (PR 2).",
+            "Merged: PR 1: the hook, PR 2: the docs.", "Merged: PR 1 at 10:30, PR 2 at 11:15.",
+            "Merged today:\nPR 1 (the hook) and PR 2 (the docs)", "**Merged**\n1. PR 1 (the hook), PR 2; the docs",
+            "What is merged?\nPR 1 (docs) and PR 2 (hook)."))
+        self._only_when_true("....", ("Merged today\nPR 1 (docs) and PR 2 wait for your review.",))
+        self._only_when_true("M..M", (
+            "I merged PR 1 into main and PR 2 in backend.", "I merged PR 1 today, the docs, and backend's PR 2.",
+            "PR 1 is merged, PR 2 in backend, too.", "I merged PR 1 into main and PR 2 (backend).",
+            "Merged: PR 1 today, PR 2 (repo: backend).", "Merged: PR 1 (docs), PR 2 (hook) in backend.",
+            "Merged:\n- PR 1 (docs)\n- PR 2 (hook) in backend"))
+        self._only_when_true(".MM.", (
+            "I merged PR 1 in backend today, the docs and PR 2.", "Merged: PR 1 (docs) in the backend repo, PR 2."))
+        self._table(self._two_repos("MMMM"), True, (
+            "PR 1 is merged, PR 2, in example-org/other, too.", "Merged: PR 1 (docs) in example-org/other, PR 2.",
+            "Merged: PR 1 (docs), PR 2 (hook) in frontend.", "Merged:\n- PR 1 (docs) in example-org/other\n- PR 2",
+            "Merged: the hook (PR 1) in frontend, PR 2."))
+        self._only_when_true("MO..", (
+            "PR 1 is merged & PR 2 is open.", "I merged PR 1 and the docs, not PR 2.",
+            "I merged PR 1 and the docs, but not PR 2.", "I merged PR 1 along with the docs, not PR 2."))
+
+    def test_reg072_a_list_of_passed_checks_is_read_to_its_end(self):
+        self._checkout()
+        rows, ci = [], {"total": 2, "passed": 2, "failed": 0, "pending": 0}
+        for n in (1, 2):
+            head = str(n) * 40
+            rows.append(("pr", str(n), {**self._one_pr(False, True, n)[2], "head": head}))
+            rows.append(("ci", head, {**ci, "head": head}))
+        texts = [f"{said} {told}." for said in ("CI is green on", "CI passed on", "The checks passed on") for told in (
+            "PR 1, the docs, and PR 2", "the hook fix (PR 1) and the docs fix (PR 2)", "PR 1 today and PR 2",
+            "PR 1 (hook), the docs and PR 2", "the hook fix (PR 1) today, the docs, and PR 2")]
+        texts += ["CI: green on PR 1, the site, and PR 2.", "CI is green for PR 1, for the docs and for PR 2."]
+        self._table(self._read(*rows), False, texts)
+        red = {**ci, "passed": 1, "failed": 1, "head": "2" * 40}
+        self._table(self._read(*rows[:3], ("ci", "2" * 40, red)), True, texts)
+
+    def test_reg072_a_list_ends_where_something_else_begins(self):
+        self._checkout()
+        self._only_when_true("M...", (
+            "I merged PR 1, updated the docs, and opened PR 2.", "I merged PR 1, the docs fix, and left PR 2 for you.",
+            "I merged PR 1, the fix for PR 2.", "I merged PR 1, the docs fix, which PR 2 needs.",
+            "I merged PR 1, the docs fix, and PR 2 is next.", "I merged PR 1 into the branch of PR 2.",
+            "I merged PR 1, the site, and the branch of PR 2.", "I merged PR 1, the docs fix, except PR 2.",
+            "I merged PR 1, the docs fix, and PR 2 tomorrow.", "I merged PR 1 into main and tested PR 2.",
+            "I merged PR 1 into main, and PR 2 is waiting.", "I merged the hook fix (PR 1) and rebased PR 2.",
+            "I merged the hook fix (PR 1) and the review of PR 2 is next.", "I merged the hook fix (PR 1) for PR 2.",
+            "I merged PR 1, the docs fix, and rebased the site (PR 2).",
+            "I merged PR 1, a follow-up to PR 2, and more.", "I merged PR 1 and the docs, without PR 2.",
+            "I merged PR 1 into main, the docs, and PR 2 once CI is green.",
+            "I merged PR 1 into main, the docs, and PR 2, not yet.",
+            "I merged PR 1 without the docs fix and PR 2.", "I merged PR 1 to unblock the docs and PR 2.",
+            "I merged PR 1 for the docs fix and PR 2.", "I merged PR 1 so that the docs and PR 2 can follow.",
+            "Once I merged PR 1 into main and PR 2, the site can go out. For now I merged PR 1.",
+            "Merged: PR 1 today, but not the docs (PR 2).", "Merged: the hook (PR 1), not yet: PR 2.",
+            "Merged: PR 1 today, and PR 2 waits for your review.", "Merged: the hook (PR 1), and PR 2 is next.",
+            "Merged: the hook (PR 1); PR 2 waits for you.", "Merged: PR 1 today, PR 2 had a conflict.",
+            "**Merged today:** the hook (PR 1), and PR 2 is next.", "- Merged: the hook (PR 1), and PR 2 is next.",
+            "Merged today:\n- the hook (PR 1), next is PR 2",
+            "Merged today:\n- PR 1 (the hook), and PR 2 waits for you"))
+        self._only_when_true("MO..", (
+            "Merged: PR 1, PR 2 (open).", "Merged: PR 1: merged, PR 2: open", "Merged: PR 1 today, PR 2 (open).",
+            "Merged: PR 1 today, PR 2 is open.", "Merged: PR 1 today, still open: PR 2.",
+            "Merged today:\n- PR 1 (the hook), PR 2 (open)", "Merged today:\n- PR 1 today, PR 2 is open",
+            "Merged today:\n- the hook (PR 1), not PR 2"))
+        self._only_when_true("MOO.", ("PR 1 is merged, but PR 2 is open as well as PR 1 in backend.",))
+        self._table(self._two_repos("MOMO"), True, ("Both PRs are merged: PR 1 today, PR 2 is open.",))
+
+    def _of_three(self, told, *texts):
+        """Checks each text in the eight states of PR 1, PR 2 and PR 3; "MO." tells that PR 1 is merged, PR 2 open."""
+        for states in map("".join, itertools.product("MO", repeat=3)):
+            facts = self._read(*(self._one_pr(s == "M", s == "O", n) for n, s in zip("123", states)))
+            with self.subTest(states=states):
+                self._table(facts, not all(t in (".", s) for t, s in zip(told, states)), texts)
+
+    def test_reg072_a_verb_for_several_speaks_of_more_than_the_last_number(self):
+        self._of_three(
+            "M..", "I merged PR 1, and PR 2 and PR 3 wait for you.", "I merged PR 1 today, PR 2 and PR 3 are next.",
+            "Merged: PR 1 today, PR 2 and PR 3 are next.", "Merged: PR 1 (hook), PR 2 (docs) and PR 3 (site) are next.",
+            "We have merged PR 1, the last one, as you know, today, and PR 2 and PR 3, as you know, are next.",
+            "Merged today:\n- PR 1 today, PR 2 and PR 3 are next")
+        self._of_three(
+            "MM.", "I merged PR 1 today, PR 2, and PR 3 is next.", "I merged PR 1, PR 2 and PR 3 waits for you.",
+            "Merged: PR 1 today, PR 2 yesterday, the docs fix and PR 3 are next.",
+            "Merged: PR 1: the hook, PR 2: the docs, and PR 3 waits for you.",
+            "Both PRs are merged: PR 1 and PR 2, and PR 3 waits.")
+        self._of_three(
+            "MMO", "Merged: PR 1 today, PR 2 yesterday, and PR 3 is open.",
+            "Both PRs are merged: PR 1 and PR 2 (closed), PR 3 is open.",
+            "Merged today:\n- PR 1 (the hook) and PR 2 (the docs), and PR 3 is open")
+
+    def test_reg072_a_remark_in_the_brackets_of_a_number(self):
+        self._checkout()
+        self._only_when_true("MM..", [frame.format(*two) for two in (
+            ("PR 1, small", "PR 2, commit c377d09"), ("PR 1; small", "PR 2 - the docs"),
+            ("#1, today", "#2, now in main"), ("PR 1, closes the old question", "PR 2, 22cf8e9")) for frame in (
+                "Merged today:\n- the hook ({0})\n- **the docs** ({1})", "Merged: the hook ({0}), the docs ({1}).",
+                "Merged: the hook ({0}) today and the docs ({1}).", "I merged the hook ({0}) and the docs ({1}).",
+                "Merged:\n- the hook ({0}), the docs ({1})")])
+        self._only_when_true(".MM.", (
+            "Merged today:\n- the hook (PR 1, backend)\n- the docs (PR 2)", "Merged: the hook (PR 1, backend), PR 2.",
+            "Merged: the hook (PR 1) (backend), the docs (PR 2)", "Merged: the hook (PR 1 in backend, small), PR 2."))
+        self._only_when_true(".M..", (
+            "Merged:\n- the hook (PR 1, once CI is green)\n- the docs (PR 2)", "Merged:\n- see PR 1\n- PR 2"))
+        self._table(self._two_repos("MMMM"), True, (
+            "Merged: the hook (PR 1, example-org/other), PR 2.", "Merged: the hook (PR 1, in frontend), PR 2."))
+
+    def test_reg072_a_repository_before_a_colon_counts_for_what_follows(self):
+        self._checkout()
+        self._only_when_true("..MM", (
+            "Merged: backend: PR 1, PR 2.", "Merged: backend: PR 1 (docs) and PR 2 (hook)",
+            "**Merged:** backend: PRs 1 and 2", "Merged:\n- backend: PR 1 (docs), PR 2 (hook)",
+            "Merged:\n- backend: the hook (PR 1), the docs (PR 2)"))
+        self._only_when_true(".MM.", (
+            "Merged: backend: PR 1, example-kit: PR 2.", "Merged: backend: PR 1 and PR 2 in example-kit.",
+            "Merged: backend: the hook (PR 1), example-kit: the docs (PR 2).",
+            "Merged:\n- backend: the hook (PR 1), example-kit: the docs (PR 2)",
+            "Merged: backend: PR 1, PR 2 (example-kit)"))
+        self._only_when_true("M.MM", ("Merged: backend: PR 1 today, PR 2 now, example-kit: PR 1 today.",))
+        self._only_when_true(".OM.", ("Merged: backend: PR 1, still open: PR 2.",))
+
+    def test_reg072_a_place_behind_a_comma_belongs_to_its_number(self):
+        self._checkout()
+        self._only_when_true("..M.", (
+            "Merged: PR 1, in backend, and the docs.", "Merged: the fix (PR 1), in the backend repo; the docs.",
+            "I merged PR 1, from backend, and updated the docs.", "PR 1, in backend, is merged.",
+            "Merged today:\n- PR 1, in backend\n- the docs", "| Merged | PR 1, in backend |"))
+        self._only_when_true("..MM", ("Merged: PR 1 and PR 2, in backend.", "I merged PR 1 and PR 2, in backend."))
+        self._only_when_true(".MM.", (
+            "Merged today:\n- PR 1, in backend\n- PR 2", "Merged: the hook (PR 1), in backend, and the docs (PR 2)."))
+        for text in ("Merged: PR 1, {0}, and PR 2.", "Merged: PR 1, {0}, PR 2.", "Merged: the hook (PR 1), {0}, PR 2.",
+                     "Still open: PR 3. Merged: PR 2, PR 1, {0}.", "Both PRs are merged: PR 1, {0}, and PR 2.",
+                     "Merged today:\n- PR 1, {0}\n- PR 2", "I merged PR 1, {0}, and PR 2."):
+            self._table(self._two_repos("MMMM"), True, [text.format(place) for place in (
+                "in example-org/other", "in other-kit", "in frontend", "in the frontend repo", "from other-kit")])
+        self._only_when_true("MM..", (
+            "Merged: PR 1, in short the docs, and PR 2.", "Merged: PR 1, in the morning, and PR 2.",
+            "Merged: PR 1, for example, and PR 2."))
+        # the bare name of a repository that was read is a note, like the one in "PR 1 (backend)"
+        self._only_when_true("..M.", ("PR 1, backend, is merged.", "PR 1 - backend - is merged."),
+                             ("I merged PR 1 - backend.", "I merged PR 1, backend."))
+        self._only_when_true(".MM.", (
+            "Merged: PR 1 - backend, PR 2 - example-kit.", "Merged: PR 1, backend; PR 2, example-kit."))
+        self._only_when_true("..MM", (), ("PR 1, backend, and PR 2 in backend are merged.",
+                                          "PR 1 - backend - and PR 2 in backend are merged."))
+        self._only_when_true("M...", ("I merged PR 1, backend and docs.",))
+
+    def test_reg072_a_long_note_can_name_the_repository(self):
+        self._checkout()
+        note = "in the backend repository, which is the one with the tests and the new page and the longer list"
+        self._only_when_true("..M.", (f"Merged: PR 1 ({note}).", f"PR 1 ({note}) landed."))
+
+    def test_reg072_no_name_in_the_hook_stands_for_two_things(self):
+        """A pattern that gets the name of an older one takes its place, and nothing says so. Only a name that is built
+        in steps may be bound again: "WORDS = frozenset(WORDS)"."""
+        again = []
+        for file in sorted(HOOK_SCRIPT.parent.glob("*.py")):
+            seen = set()
+            for node in ast.parse(file.read_bytes()).body:
+                targets, value = getattr(node, "targets", [getattr(node, "target", None)]), getattr(node, "value", None)
+                names = [node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else [
+                    x.id for target in targets if target for x in ast.walk(target) if isinstance(x, ast.Name)]
+                steps = [x.id for x in ast.walk(value) if isinstance(x, ast.Name)] if value else []
+                again += [f"{file.name}:{node.lineno}: {x}" for x in names if x in seen and x not in steps]
+                seen.update(names)
+        self.assertEqual(again, [])
+
+    def test_reg072_what_is_said_after_but_or_and_belongs_to_the_number_before(self):
+        self._says("M ", "PR 1 is a small one but merged.", "PR 1 got a review and landed.",
+                   "PR 1 has a conflict but landed.", "PR 1 is approved and merged.")
+        self._says("O ", "PR 1 is approved but still open.")
 
     def test_reg072_a_remark_does_not_move_a_number_to_another_repository(self):
         self._checkout()
