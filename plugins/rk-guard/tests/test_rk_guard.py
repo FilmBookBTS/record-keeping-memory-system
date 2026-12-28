@@ -5208,6 +5208,8 @@ class RecoveryCase(unittest.TestCase):
 
     SKILL = "rk-guard:record-keeping"
     RECORDS = ("records/STATE.md", "records/REGRESSIONS.md")
+    TEXTS = {"records/STATE.md": "# State\nKept by the team.\n- The cover is drafted\n",
+             "records/REGRESSIONS.md": "# Regressions\nKept by the team.\n- REG-001: a typing error\n"}
     CLOUD = {"CLAUDE_CODE_REMOTE": "true", "CLAUDE_CODE_PROJECTS_SESSION": "1",
              "CLAUDE_CODE_ENTRYPOINT": "remote_projects"}
     LOCAL = {"CLAUDE_CODE_REMOTE": "", "CLAUDE_CODE_PROJECTS_SESSION": "", "CLAUDE_CODE_ENTRYPOINT": "cli"}
@@ -5223,7 +5225,7 @@ class RecoveryCase(unittest.TestCase):
         self.repo, self.state_dir = self.tmp / "repo", self.tmp / "state"
         (self.repo / "records").mkdir(parents=True)
         for rel in self.RECORDS:
-            (self.repo / rel).write_text("# Example\n", encoding="utf-8")
+            (self.repo / rel).write_text(self.TEXTS[rel], encoding="utf-8")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("RK_", "CLAUDE", "GIT_"))}
         self.env.update(self.CLOUD, HOME=str(self.tmp), RK_STATE_DIR=str(self.state_dir),
                         RK_MARKER_PATH=str(self.tmp / "none"))
@@ -5263,9 +5265,14 @@ class RecoveryCase(unittest.TestCase):
             self.after("Read", {"file_path": path}, {"type": "text", "file": {"filePath": path, "content": "x"}},
                        agent, **kw)
 
-    def show(self, command, agent="main", **kw):
-        """A Bash call that ran, with something on the screen."""
-        self.after("Bash", {"command": command}, {"stdout": "x", "stderr": "", "interrupted": False}, agent, **kw)
+    def show(self, command, agent="main", cwd=None, more=None, **kw):
+        """A Bash call that really runs. Its event brings what it said and the folder that the shell is in then."""
+        there = self.tmp / "there"
+        done = subprocess.run(["bash", "-c", f"{command}\npwd -P > '{there}'"], cwd=str(cwd or self.repo), text=True,
+                              capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
+        return self.after("Bash", {"command": command}, {"stdout": done.stdout, "stderr": done.stderr,
+                                                         "interrupted": False, **(more or {})}, agent,
+                          cwd=there.read_text(encoding="utf-8").strip(), **kw)
 
     def compact(self, agent="main", **kw):
         """The two events of a compaction. What the hook hands to Claude at its end."""
@@ -5389,6 +5396,9 @@ class TestReg059RecoveryLock(RecoveryCase):
                            ("mcp__threads__list_projects", 2)):
             with self.subTest(tool=tool):
                 self.assertEqual(self.before(tool, {"thread_id": "x"})[0], code)
+        code, said = self.before("mcp__threads__read_thread", {"thread_id": "x", "archive": True})
+        self.assertEqual(code, 2, "a field that nobody knows passes")
+        self.assertIn("archive", said)
         for name in ("RK_THREAD_READ_TOOLS", "RK_RECOVERY_READ_TOOLS"):  # what the owner named
             self.assertEqual(self.before("mcp__threads__open", {"any": 1}, env={name: "mcp__threads__open"}), (0, ""))
         # help for a person in need waits for nothing
@@ -5427,8 +5437,12 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.fire("PreCompact", "sub-1", trigger="auto")
         self.assertOver()
         self.assertOver("sub-2")
-        self.assertOpen("other:skill", agent="sub-1")
-        self.assertEqual(self.before("Agent", {"prompt": "x"}, "sub-1")[0], 2)
+        self.assertNotIn("report", self.assertOpen("other:skill", agent="sub-1"))
+        # it cannot ask the owner, so it says in its report what it could not load
+        code, said = self.before("Agent", {"prompt": "x"}, "sub-1")
+        self.assertEqual(code, 2)
+        self.assertIn("report", said)
+        self.assertNotIn("release recovery", said)
 
     def test_reg059_every_tool_starts_the_hook_exactly_once(self):
         hooks = json.loads((HOOK_SCRIPT.parent / "hooks.json").read_text(encoding="utf-8"))["hooks"]
@@ -5491,6 +5505,9 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.assertOpen(agent="sub-1", code="MAIN_AGENT_RECOVERY_LOCK")
 
     def test_reg059_only_the_content_of_the_record_counts_as_reading_it(self):
+        (self.repo / "records/OTHER.md").write_text("# Other\nKept by the team.\n", encoding="utf-8")
+        (self.repo / "records/STATE.md.bak").write_text("# State\nKept by the team.\n- Nothing yet\n", encoding="utf-8")
+        (self.repo / "src").mkdir()
         other = self.tmp / "other"
         shutil.copytree(self.repo, other)
         state, rest = "records/STATE.md", "records/REGRESSIONS.md"
@@ -5500,7 +5517,11 @@ class TestReg059RecoveryLock(RecoveryCase):
                 "cat records/STATE.md > /dev/null", "x=$(cat records/STATE.md)", "cat records/STATE.md.bak",
                 f"cat {other}/records/STATE.md", f"cd {other} && cat records/STATE.md", "cat other/records/STATE.md",
                 "true || cat records/STATE.md", "[ -f records/STATE.md ] && echo yes", "# cat records/STATE.md",
-                "sed -n '$=' records/STATE.md", "false && cat records/STATE.md; true")):
+                "sed -n '$=' records/STATE.md", "false && cat records/STATE.md; true",
+                "cat records/OTHER.md || cat records/STATE.md", "cat records/STATE.md.bak || cat records/STATE.md",
+                "head -1 records/STATE.md | tr a-z A-Z", "cat records/STATE.md | head -5 > /dev/null",
+                "for f in records/OTHER.md; do cat $f; done", "cat records/[A-R]*.md", "grep -n State records/STATE.md",
+                "cat records/STATE.md >&2", "git show HEAD:records/STATE.md")):
             with self.subTest(command=command):
                 kw = {"sid": f"no-{k}"}
                 self.compact(**kw)
@@ -5513,21 +5534,65 @@ class TestReg059RecoveryLock(RecoveryCase):
                 "cat records/*.md", "cat ./records//STATE.md 2>/dev/null", f"cat {self.repo}/records/STATE.md",
                 "cd records && cat STATE.md", "for f in STATE OTHER; do cat records/$f.md; done",
                 "echo ==; cat records/STATE.md records/OTHER.md", "head -n 40 -- records/STATE.md | cat -n",
-                "f=records/STATE.md; cat \"$f\"")):
+                "f=records/STATE.md; cat \"$f\"", "ls && cat records/STATE.md", "cat < records/STATE.md",
+                "cat records/{STATE,OTHER}.md", "[ -f records/STATE.md ] && cat records/STATE.md || true",
+                "if [ -f records/STATE.md ]; then cat -n records/STATE.md; fi", "tail -n +1 records/S*.md | cat",
+                "cd src; cat ../records/STATE.md", "cat records/OTHER.md && cat records/STATE.md",
+                "cd src && cd .. && cat records/STATE.md", "{ echo; cat records/STATE.md; } | head -50")):
             with self.subTest(command=command):
                 kw = {"sid": f"yes-{k}"}
                 self.compact(**kw)
                 self.read(rest, **kw)
                 self.before("Bash", {"command": command}, **kw)
-                # after a cd the event brings the new folder
-                self.show(command, cwd=self.repo / "records" if command.startswith("cd ") else None, **kw)
+                self.show(command, **kw)
                 self.assertOver(**kw)
+        with self.subTest(start="src"):  # the folder that the command starts in comes with the event before it
+            kw = {"sid": "start", "cwd": self.repo / "src"}
+            self.compact(**kw)
+            self.read(rest, **kw)
+            self.before("Bash", {"command": "cd .. && cat records/STATE.md"}, **kw)
+            self.show("cd .. && cat records/STATE.md", **kw)
+            self.assertOver(**kw)
         with self.subTest(tool="Read"):  # a file with the same name in another repository is another file
             self.compact()
             self.read(rest)
             path = str(other / state)
             self.after("Read", {"file_path": path}, {"type": "text", "file": {"filePath": path, "content": "x"}})
             self.assertOpen("re-read " + state)
+
+    def test_reg059_text_that_claude_did_not_get_does_not_count(self):
+        def told(out):
+            return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+        command = "cat records/STATE.md"
+        self.compact()
+        self.read("records/REGRESSIONS.md")
+        for more, why in (({"persistedOutputPath": "/x/y.txt", "persistedOutputSize": 40000}, "too long"),
+                          ({"backgroundTaskId": "b1"}, "background")):
+            with self.subTest(more=more):
+                out = told(self.show(command, more=more)[1])
+                for part in ("records/STATE.md", why, "Read"):
+                    self.assertIn(part, out)
+                self.assertEqual(self.show("ls", more=more)[1], "")
+                self.assertNotIn("REGRESSIONS", self.assertOpen("re-read records/STATE.md"))
+        with self.subTest(tool="Read"):  # some versions say only that the file is still the same
+            for rel, named in (("records/STATE.md", True), ("a.txt", False)):
+                path = str(self.repo / rel)
+                out = told(self.after("Read", {"file_path": path}, {"type": "file_unchanged", "file": {
+                    "filePath": path}})[1])
+                self.assertEqual("cat records/STATE.md" in out, named, out)
+            self.assertOpen("re-read records/STATE.md")
+        self.show(command)
+        self.assertOver()
+
+    def test_reg059_a_record_read_again_counts_as_a_check(self):
+        """The owner gets the state of things right after the recovery, also when the records came with a cd."""
+        (self.repo / "records/REGRESSIONS.md").unlink()
+        self.compact()
+        self.before("Bash", {"command": "cd records && cat STATE.md"})
+        self.show("cd records && cat STATE.md")
+        self.sent(self.NOTICE)
+        text = "The next step is the banner. SOURCE: records@main:0123abc"
+        self.assertEqual(self.post(text), (0, ""))
 
     def test_reg059_a_skill_counts_under_its_full_name(self):
         """A short name can load another skill, such as one of the user's own with the same name."""
@@ -5616,10 +5681,12 @@ class TestReg059RecoveryLock(RecoveryCase):
         projects = [
             (dict(text=t), True) for t in (phrase, "Release recovery.", ' "release recovery" ', "RELEASE RECOVERY!",
                                            "\u201crelease recovery\u201d", "please release recovery",
-                                           "yes, release the recovery")]
+                                           "yes, release the recovery", "Release recovery, thank you.",
+                                           "ok, please release the recovery now")]
         projects += [(dict(text=t), False) for t in (
             "Do not release recovery", "release recovery?", "What does release recovery do?", "release", "ok",
-            "release recovery and publish", "release recovery\nand publish", "")]
+            "release recovery and publish", "release recovery\nand publish", "", "no, release recovery",
+            "release recovery now or later", "release recovery thanks to nobody", "release recovery (not yet)")]
         projects += [(dict(text=phrase, **other), False) for other in (
             dict(who="agent"), dict(trust="peer"), dict(trust="relay"), dict(trigger="false"),
             dict(reason="decision-chosen"), dict(reason="thread-computer-status"), dict(reason="scheduled"))]
@@ -5695,6 +5762,33 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.assertIn("already", said)
         self.fire("UserPromptSubmit", prompt="release recovery", **kw)
         self.assertEqual(stop("The page is drafted."), (0, ""))
+
+    def test_reg059_a_missing_part_of_the_hook_opens_nothing(self):
+        """Without one of its files the hook still lets Claude load the skills and read the records with Read."""
+        for name, still_read in (("rk_recovery.py", False), ("rk_reads.py", True)):
+            copy = self.tmp / name.split(".")[0]
+            shutil.copytree(HOOK_SCRIPT.parent, copy, ignore=shutil.ignore_patterns(name, "__pycache__"))
+            with self.subTest(missing=name), unittest.mock.patch.object(self.module, "__file__",
+                                                                        str(copy / "rk_guard.py")):
+                self.module.recovery_rules.cache_clear()
+                self.addCleanup(self.module.recovery_rules.cache_clear)
+                kw = {"sid": name}
+                self.assertEqual(self.fire("UserPromptSubmit", prompt="Good morning", **kw), (0, "", ""))
+                self.load(self.SKILL, **kw)
+                self.compact(**kw)
+                for tool, given in (("Bash", {"command": "cat records/STATE.md"}), ("Agent", {"prompt": "x"}),
+                                    ("mcp__any__tool", {}), ("Write", {"file_path": "/x"})):
+                    code, said = self.before(tool, given, **kw)
+                    self.assertEqual(code, 2, tool)
+                    self.assertIn("COMPACTION_RELOAD_LOCK", said)
+                self.assertIn(name, self.before("Bash", {"command": "cat records/STATE.md"}, **kw)[1])
+                self.assertEqual(self.before("WebSearch", {"query": "x"}, **kw)[0], 0 if still_read else 2)
+                self.assertEqual(self.wake("Go on.", **kw)[0], 0)  # exit code 2 would take the owner's words away
+                for tool in ("Read", "Skill"):
+                    self.assertEqual(self.before(tool, {"file_path": "/x", "skill": "a:b"}, **kw), (0, ""))
+                self.load(self.SKILL, **kw)
+                self.read(**kw)
+                self.assertOver(**kw)
 
     def test_reg059_observe_and_off_hold_nothing_back(self):
         self.load(self.SKILL)
@@ -6272,11 +6366,12 @@ class TestReg074RecordsFolder(RecoveryCase):
         self.assertEqual(_git(self.repo, "init", "-q").returncode, 0)
 
     def check(self, on, **kw):
-        """Whether the gates know the records of the session."""
+        """Whether the gates know the records of the session. None: the reply gates are on, but nothing is there to be
+        read again."""
         code, said = self.post(self.CLAIM, **kw)
-        self.assertEqual("UNCHECKED_STATUS_OR_QUESTION" in said, on, said)
+        self.assertEqual("UNCHECKED_STATUS_OR_QUESTION" in said, on is not False, said)
         out = self.compact(**kw)
-        self.assertEqual("re-read records/STATE.md, records/REGRESSIONS.md" in out, on, out)
+        self.assertEqual("re-read records/STATE.md, records/REGRESSIONS.md" in out, bool(on), out)
         self.assertEqual(self.before("Write", {"file_path": "/x"}, **kw)[0], 2 if on else 0)
 
     def test_reg074_a_folder_inside_the_repository_belongs_to_it(self):
@@ -6304,6 +6399,40 @@ class TestReg074RecordsFolder(RecoveryCase):
         plain = self.tmp / "plain" / "src"  # no repository at all
         plain.mkdir(parents=True)
         self.check(False, sid="plain", cwd=plain)
+
+    def test_reg074_a_folder_that_only_has_the_name_asks_for_nothing(self):
+        """Nothing in it could ever be read again as a record, so waiting for it would never end."""
+        code = self.repo / "src" / "records"
+        code.mkdir()
+        (code / "table.py").write_text("x = 1\n", encoding="utf-8")
+        self.check(True, sid="code", cwd=code)  # the records of the repository count, not this folder
+        self.check(True, sid="above-code", cwd=self.repo / "src")
+        shutil.rmtree(self.repo / "records")
+        self.check(None, sid="only-code", cwd=self.repo / "src")
+        for name, files in (("a-record", ["DECISION_LOG.md"]), ("a-workstream", ["workstreams/one/STATE.md"]),
+                            ("none", ["workstreams/README.md", "notes.md"])):
+            with self.subTest(name):
+                kw = {"sid": name, "cwd": self.tmp / name}
+                for rel in files:
+                    (self.tmp / name / "records" / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (self.tmp / name / "records" / rel).write_text("# Notes\n", encoding="utf-8")
+                out = self.compact(**kw)
+                self.assertEqual("re-read records/" in out, name != "none", out)
+                if name != "none":
+                    self.assertOpen("re-read records/", **kw)
+                    self.read(str(self.tmp / name / "records" / files[0]), **kw)
+                self.assertOver(**kw)
+
+    def test_reg074_a_scope_file_counts_in_both_places(self):
+        """.rk_scope beside the records, or in the folder that the shell is in, which comes first."""
+        (self.repo / ".rk_scope").write_text("one\n", encoding="utf-8")
+        for folder, scope in ((self.repo, "one"), (self.repo / "src", "one"), (self.repo / "src" / "deep", "two")):
+            if scope == "two":
+                (folder / ".rk_scope").write_text("two\n", encoding="utf-8")
+            for name in ("one", "two"):
+                with self.subTest(folder=folder.name, name=name):
+                    code, said = self.before("Bash", {"command": f"ls records/workstreams/{name}"}, cwd=folder)
+                    self.assertEqual(code, 0 if name == scope else 2, said)
 
     def test_reg074_a_path_is_read_from_the_folder_of_the_shell(self):
         kw = {"cwd": self.repo / "src"}
