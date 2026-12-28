@@ -143,6 +143,41 @@ class TestVersionsAndCompatibility(unittest.TestCase):
                             r"(?i)local codex cli \(`v0\.173\+`\)")
 
 
+class TestReg065Capabilities(unittest.TestCase):
+    """REG-065: LIMITATIONS.md says of every check how strict it is. What it says of the hook is compared with it."""
+
+    LEVELS = {"enforced", "soft", "advisory", "guidance", "experimental", "unverified"}
+
+    def setUp(self):
+        doc = (ROOT / "docs/LIMITATIONS.md").read_text(encoding="utf-8")
+        part = re.search(r"^## What is enforced, at a glance[^\n]*\n(.*?)^## ", doc, re.M | re.S)
+        self.assertIsNotNone(part, "LIMITATIONS.md has no table of what is enforced")
+        table = part.group(1).split("| What | Status | Where | Code |\n|---|---|---|---|\n")
+        self.assertEqual(len(table), 2)
+        self.rows = [[cell.strip() for cell in line.strip("|").split(" | ")]
+                     for line in table[1].split("\n\n")[0].strip().splitlines()]
+
+    def test_reg065_every_capability_has_a_status(self):
+        self.assertGreaterEqual(len(self.rows), 20)
+        for row in self.rows:
+            self.assertEqual(len(row), 4, row)
+            self.assertIn(row[1].strip("*"), self.LEVELS, row)
+            self.assertTrue(row[0] and row[2], row)
+        self.assertEqual({row[1].strip("*") for row in self.rows}, self.LEVELS)
+
+    def test_reg065_soft_gates_match_limitations(self):
+        p = run(sys.executable, "-I", "plugins/rk-guard/hooks/rk_guard.py", "--compat",
+                env={k: v for k, v in os.environ.items() if not k.startswith("RK_")})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        gates, start = json.loads(p.stdout)["gates"], ROOT / "plugins/rk-guard/hooks/rk_start.sh"
+        gates["enforced"] = gates.pop("hard") + re.findall(r"RK_GUARD\[(\w+)\]", start.read_text(encoding="utf-8"))
+        named = {}
+        for _, status, _, codes in self.rows:
+            named.setdefault(status.strip("*"), []).extend(re.findall(r"`([A-Z_]+)`", codes))
+        self.assertEqual({level: sorted(codes) for level, codes in named.items() if codes},
+                         {level: sorted(codes) for level, codes in gates.items()})
+
+
 class TestPromptTemplates(unittest.TestCase):
     def test_template_a_is_1200_to_1500_characters_and_states_its_size(self):
         doc = (ROOT / "docs/PROMPT_TEMPLATES.md").read_text(encoding="utf-8")

@@ -8,6 +8,8 @@ measured speed: measure with tests/bench_hooks.py (Codex RK-068).
 Self-contained: it needs only this plugin folder, so it passes from the standalone rk-guard ZIP (Codex RK-066).
 """
 from __future__ import annotations
+import ast
+import collections
 import contextlib
 import hashlib
 import io
@@ -7721,6 +7723,45 @@ class TestReg065Launcher(unittest.TestCase):
                 path.write_bytes(damaged(data))
             with self.subTest(kind=kind):
                 self.assertEqual(answers(kind), whole)
+
+
+class TestReg065Gates(unittest.TestCase):
+    """REG-065: GATES in the hook says how strict each gate is, by the code in its message. docs/LIMITATIONS.md says the
+    same, and a test of the repository compares the two."""
+
+    NO_GATE = {  # words of the same form: diagnostics, lines of the audit log and a setting of bash
+        "AUDIT_UNAVAILABLE", "GIT_UNAVAILABLE", "HOST_EXPERIMENTAL", "HOST_UNSUPPORTED", "PROMPT_NOT_READ",
+        "STATE_CORRUPT", "STATE_DIR_UNSAFE", "STATE_LOCK_TIMEOUT", "STATE_UNAVAILABLE", "ESCAPE_HATCH_BYPASS",
+        "OBSERVE_WOULD_BLOCK", "RECORD_REREAD", "RECOVERY_COMPLETE", "RECOVERY_RELEASED", "RECOVERY_REOPENED",
+        "SKILL_RELOADED", "UNVERIFIED_OBSERVATION", "PROMPT_COMMAND"}
+
+    def setUp(self):
+        self.gates = _load_hook_module().GATES
+
+    def test_reg065_every_code_of_the_hook_is_in_its_list(self):
+        """A code that is not in the list is as strict as a hard one, but no document would say what it means."""
+        words = collections.Counter(
+            node.value for file in HOOK_SCRIPT.parent.glob("*.py") for node in ast.walk(ast.parse(file.read_bytes()))
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and re.fullmatch(r"(?!(?:RK|CLAUDE|GIT|XDG)_(?!UNAVAILABLE))[A-Z]+(?:_[A-Z]+)+", node.value))
+        listed = [code for level in ("hard", "soft", "advisory") for code in self.gates[level]]
+        self.assertEqual(set(words) - self.NO_GATE, set(listed))
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual([code for code in listed if words[code] < 2],
+                         ["ONE_WAY_DOOR_SETTINGS"])  # the hook puts this one together from two parts
+
+    def test_reg065_only_a_soft_gate_gives_way(self):
+        """The same text is refused twice by a soft gate and every time by a hard one or by one that is not listed."""
+        module, st = _load_hook_module(), {}
+        meta = {"session_id": "s", "agent_id": "main", "tool": "mcp__x__post_message"}
+        for level, codes, answers in (("hard", (*self.gates["hard"], "NOT_LISTED"), [2, 2, 2, 2]),
+                                      ("soft", self.gates["soft"], [2, 2, 0, 2])):
+            for code in codes:
+                with self.subTest(level=level, code=code), contextlib.redirect_stderr(io.StringIO()) as said, \
+                        unittest.mock.patch.object(module, "log_audit"):
+                    self.assertEqual([module.refuse([(code, "why")], "enforce", meta, st, code) for _ in range(4)],
+                                     answers)
+                    self.assertEqual(said.getvalue().count(f"RK_GUARD[{code}]"), 4)
 
 
 if __name__ == "__main__":

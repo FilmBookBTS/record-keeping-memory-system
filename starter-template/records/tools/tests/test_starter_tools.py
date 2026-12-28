@@ -1016,6 +1016,24 @@ class TestReg077MissingFiles(Base):
                 self.clock("", **{name: value})
                 self.assertEqual(self.fails()[:1], ["BAD_CONFIG"])
 
+    def test_reg077_the_tools_say_where_to_run_them(self):
+        """Outside the root of the repository two of them ended with a Python error, one said that a check is due, and
+        the privacy check passed without a word on what it had looked at."""
+        tools = self.repo / "records" / "tools"
+        validate = [sys.executable, "-I", tools / "rk_validate.py"]
+        privacy = [sys.executable, "-I", tools / "privacy_check.py"]
+        for folder in (self.repo / "records", self.repo.parent):
+            for cmd in (["bash", tools / "refresh_sums.sh"], ["bash", tools / "build_index.sh"], [*validate, "init"],
+                        [*validate, "due"], ["bash", tools / "mark_superseded.sh", "x.md", "D-01", "why"],
+                        [*validate, "review", "--ledger", "ST-01", "--ref", "x"]):
+                with self.subTest(folder=folder.name, cmd=str(cmd[1 if cmd[0] == "bash" else 3])):
+                    r = run(cmd, folder)
+                    self.assertEqual((r.returncode, r.stdout, r.stderr.count("\n")), (3, "", 1), r.stderr)
+                    self.assertIn("no records/ folder here", r.stderr)
+                    self.assertIn("root of the records repository", r.stderr)
+            self.assertIn("COVERAGE NO_RECORDS", self.ok(run(privacy, folder)).stdout)
+        self.assertEqual(self.ok(run(privacy, self.repo)).stdout, "PRIVACY CHECK: PASS\n")
+
     def test_reg077_a_log_cannot_go_with_its_rows(self):
         log = self.repo / "records" / "ops" / "VARIANCE_LOG.md"
         self.append(log, "| V-01 | 2026-12-12 | A | B | C | D | E | Open |\n")
