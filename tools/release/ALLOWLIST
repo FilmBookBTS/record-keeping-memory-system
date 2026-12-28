@@ -45,6 +45,7 @@
 + plugins/rk-guard/README.md
 + plugins/rk-guard/REGRESSIONS.md
 + plugins/rk-guard/hooks/hooks.json
++ plugins/rk-guard/hooks/rk_build.py
 + plugins/rk-guard/hooks/rk_commit.py
 + plugins/rk-guard/hooks/rk_git.py
 + plugins/rk-guard/hooks/rk_guard.py

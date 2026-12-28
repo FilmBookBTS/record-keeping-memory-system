@@ -324,6 +324,17 @@ def what_failed(error: Exception) -> str:
     return f"({type(error).__name__}{': ' + os.path.basename(str(where)) if where else ''})"
 
 
+def this_build(say: bool = False):
+    """Which build of the plugin this is (REG-064), for `--compat` or as a sentence for the note at the start of a
+    session. When that cannot be told, the note says so and nothing else changes."""
+    plugin = Path(__file__).resolve().parent.parent
+    try:
+        part = load_part("rk_build")
+        return part.spoken(HOOK_VERSION, plugin) if say else part.build(plugin)
+    except Exception as error:  # a missing or damaged part included
+        return f"rk-guard {HOOK_VERSION}, build unknown {what_failed(error)}." if say else {"error": what_failed(error)}
+
+
 def flush_diagnostics() -> None:
     for code, msg in DIAGNOSTICS:
         print(f"RK_GUARD_DIAG[{code}]: {msg}", file=sys.stderr)
@@ -3130,7 +3141,7 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
     if note:
         diag("HOST_UNSUPPORTED" if host.startswith("unknown:") else "HOST_EXPERIMENTAL", note)
     if not rk_enabled(home):
-        msg = f"[rk-guard] {reply_gate_status(home)} {note}".strip()
+        msg = f"[rk-guard] {this_build(say=True)} {reply_gate_status(home)} {note}".strip()
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg[:1000]}}))
         return 0
     if rk_enabled(home):
@@ -3141,7 +3152,7 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
         else:
             boot_target = "the Standing Records Thread / owning workstream threads (no local repo in Coordinator)"
         msg = (
-            f"[rk-guard boot] Chat-memory & workstream records layer. {reply_gate_status(home)} "
+            f"[rk-guard boot] Chat-memory & workstream records layer. {this_build(say=True)} {reply_gate_status(home)} "
             f"Before status claims, questions, or edits, check {boot_target} and cite SOURCE: records@<branch>:<sha>. "
             f"Records and chat posts are history: before stating the state of a repo, PR, release, deploy or CI, "
             f"read that system live in this session (REG-055)."
@@ -3788,7 +3799,7 @@ EVENTS = ("PreCompact", "SessionStart", "UserPromptSubmit", "PreToolUse", "PostT
 
 def main() -> int:
     if sys.argv[1:] == ["--compat"]:
-        print(json.dumps({"matrix_version": COMPAT_MATRIX_VERSION, "hook_version": HOOK_VERSION,
+        print(json.dumps({"matrix_version": COMPAT_MATRIX_VERSION, "hook_version": HOOK_VERSION, "build": this_build(),
                           "detected_host": detect_host(), "hosts": HOSTS}, indent=2))
         return 0
     if sys.argv[1:] == ["--seen"]:
