@@ -2951,6 +2951,10 @@ SHELL_TEXTS = [
     "export V=a; declare -n r=V; r=b; bash -c 'git x $V'",
     "declare -a V=(a b); git x ${V[1]} $V", "f() { local V=(a b) W=c; git x \"${V[@]}\" $W; }; f",
     "declare -A V=([a]=b [c]=d); git x ${V[c]}", "declare -a V=(a); declare V+=(b); git x \"${V[@]}\"",
+    "V=a; printf 'ab%n' V; git x $V", "V=a; printf 'ab%-5.3ln' V; git x $V",
+    "V=a; read -raV <<< 'b c'; git x $V", "V=a; wait -npV; git x $V",
+    # a here-document of a function whose line holds another one
+    "cat <<A; f() { cat <<B\nB\nA\n: '\nB\ngit x #'\n}; f", "<<A & f() (<<B\nB\nA\ncd a\nB\ngit x); f",
 ]
 
 # In each of these the shell runs "git x" that stands in a value, as a word of a sum or by itself. No list of commands
@@ -2968,6 +2972,7 @@ SHELL_VALUES = [
     "declare -n v=w; w='a[$(git x)]'; ((v))", "trap '((v))' EXIT; v='a[$(git x)]'",
     "read -r v <<< 'a[$(git x)]'; ((v))", "echo 'a[$(git x)]' | while read -r v; do ((v)); done",
     "mapfile -t v <<< 'a[$(git x)]'; ((v[0]))", "set -- 'a[$(git x)]'; (($1))",
+    "read -rav <<< 'a[$(git${IFS}x)]'; ((v))",
     "[ -v 'a[$(git x)]' ]", "test -v 'a[$(git x)]'", "[[ -v 'a[$(git x)]' ]]", "v='a[$(git x)]'; [ -v \"$v\" ]",
     "[[ 'a[$(git x)]' -eq 1 ]]", "v='a[$(git x)]'; [[ 1 -eq 1 && v -ne 2 ]]", "v='a[$(git x)]'; [[ 1 -lt $v ]]",
     "read 'a[$(git x)]' <<< 1", "printf -v 'a[$(git x)]' 1", "declare 'a[$(git x)]=1'",
@@ -3147,6 +3152,10 @@ class TestShellReader(unittest.TestCase):
             ("f() { local -r B=$1; x \"$B\"; }; f a; f b", ["local -r B=a", "x a", "local -r B=b", "x b"]),
             ("readonly B=topic; [ -v B ] && x $B", ["readonly B=topic", "[ -v B ]", "x topic"]),
             ("i=1; a[i]=2; i=3; x $i ${a:0:i}", ["x 3 ?"]),
+            ("V=a; printf 'ab%n' V; x $V; printf '%%n' V", ["printf ab%n V", "x ?", "printf %%n V"]),
+            ("V=a; printf '%%n %s' V; x $V; printf \"$f\" V; x $V", ["printf %%n %s V", "x a", "printf ? V", "x ?"]),
+            ("V=a; compgen -V V -W 'b c'; x $V", ["compgen -V V -W b c", "x ?"]),  # bash 5.3
+            ("V=a; compgen -aVV b; x $V", ["compgen -aVV b", "x ?"]),
         ])
 
     def test_shell_reader_unwraps_commands_that_run_a_command(self):
@@ -3539,7 +3548,12 @@ class TestShellReader(unittest.TestCase):
         for text in ["git push 'x", "git push \"x", "echo $(git push", "cat <<EOF\nx", "coproc git push",
                      "git push )", "( ((cd a && cat <<'E'\nx\nE\n) & ) )",
                      "select x in a b; do git push; done", "echo `git push", "if x; then git push", "echo ${x",
-                     "echo $(cat <<E)\ngit push\nE", "cat <(bash <<E)\ngit push\nE", "echo $(bash <<E; ls)\ngit push\nE"]:
+                     "echo $(cat <<E)\ngit push\nE", "cat <(bash <<E)\ngit push\nE",
+                     "echo $(bash <<E; ls)\ngit push\nE",
+                     # bash 5.3 and zsh 5.10 run the commands in ${ ...; }, ${| ...; } and ${{name} ...; }
+                     "echo \"${ git push; }\"", "x=${| git push; }", "echo ${\ngit push\n}", "a[${ git push; }]=1",
+                     "cat <<E\n${ git push; }\nE", "echo $((${ git push; } + 1)) ${x:-${\tgit push; }}",
+                     "echo ${{x} git push; }"]:
             with self.subTest(text=text):
                 r = self.read(text)
                 self.assertFalse(r.sure)
@@ -3739,7 +3753,8 @@ class TestReg067OneWayDoors(unittest.TestCase):
         self.check(["unknown"], [
             "x='a[$(git push origin main)]'; ((x))", "x='$(git push origin main)'; echo \"${x@P}\"",
             "[ -v 'a[$(git push origin main)]' ]", "PS4='$(git push origin main)'; set -x; ls",
-            "command_not_found_handle() { git push origin main; }; no_such_command"])
+            "command_not_found_handle() { git push origin main; }; no_such_command",
+            "echo \"${ git push origin main; }\"", "x=${| git push origin main; }"])
         self.check([], ["x='why `git push origin main` is blocked'; n=0; ((n++)); echo \"$x ${#x}\"",
                         "echo \"${a[$(git log -1)]}\"; git push origin topic"])
 
