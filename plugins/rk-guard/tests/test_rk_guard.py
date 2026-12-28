@@ -13,9 +13,11 @@ import hashlib
 import io
 import itertools
 import json
+import marshal
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import string
@@ -6742,6 +6744,23 @@ class TestReg070Hosts(RecoveryCase):
                 self.compact(**kw)
                 self.assertEqual(self.fire("Stop", last_assistant_message="Done.", **kw)[0], code)
 
+    def test_reg070_a_refused_reply_stays_refused_whatever_it_quotes(self):
+        """Claude Code takes exit code 2 of a Stop hook for a missing script, and lets the reply pass, when stdout is
+        blank and stderr holds "No such file" or "can't open". A refusal can quote such words from the reply, so it is
+        said on stdout too, as the decision that Claude Code reads there."""
+        for quoted in ("the log says No such file or directory", "it can't open the port", "the disk was full"):
+            with self.subTest(quoted=quoted):
+                claim = f"Current status: the deployment is still open because {quoted}."
+                code, out, err = self.fire("Stop", env=self.LOCAL, sid=quoted, last_assistant_message=claim)
+                self.assertEqual(code, 2)
+                self.assertIn(quoted, err)
+                self.assertEqual(json.loads(out or "null"), {"decision": "block", "reason": err.strip()})
+                # on every other event the text on stderr is the reason, and stdout stays empty
+                code, out, err = self.fire("PreToolUse", sid=quoted, tool_name="SendUserMessage",
+                                           tool_input={"message": claim})
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn(quoted, err)
+
     def test_reg070_a_card_needs_the_notice_first_only_where_a_message_tool_exists(self):
         for name, env, code in (("ordinary", self.ORDINARY_CLOUD, 0), ("projects", self.CLOUD, 2)):
             with self.subTest(name):
@@ -7523,6 +7542,175 @@ class TestReg068EveryFinding(RecoveryCase):
         out = self.fire("PreToolUse", tool_name="mcp__hearthbot__post_message", tool_input={
             "text": "The invoice is completed. Please finish the old logo (not checked yet)."})[1]
         self.assertIn("DONE_ITEM_POSSIBLE", out)
+
+
+class TestReg065Launcher(unittest.TestCase):
+    """REG-065: hooks.json starts the hook through hooks/rk_start.sh, with the first Python 3.8 or later that the
+    computer has. Without one every tool call still waits, and now Claude hears why and what the owner can do. These
+    tests run the commands of hooks.json as Claude Code does: with sh -c and CLAUDE_PLUGIN_ROOT."""
+
+    PUSH = {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}}
+    LOOK = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
+    OLD = ("import sys\nsys.version_info = (3, 7, 17, 'final', 0)\nsys.argv = sys.argv[1:]\n"
+           "name = sys.argv[0]\ncode = sys.argv[1] if name == '-c' else open(name).read()\n"
+           "exec(compile(code, name, 'exec'), {'__name__': '__main__', '__file__': name})\n")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rk_guard_start_"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.plugin = self.tmp / "with a space" / "rk-guard"
+        for name in (".claude-plugin", "hooks", "skills", "validator"):
+            shutil.copytree(HOOK_SCRIPT.parent.parent / name, self.plugin / name,
+                            ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+        self.hooks = json.loads((self.plugin / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.work = self.tmp / "work"
+        (self.work / "records").mkdir(parents=True)
+        (self.work / "records" / "STATE.md").write_text("# State\n", encoding="utf-8")
+        self.bin = self.tmp / "bin"  # all that the hook finds on its PATH
+        self.bin.mkdir()
+        self.sh = shutil.which("sh")
+        (self.bin / "sh").symlink_to(self.sh)
+        (self.tmp / "old.py").write_text(self.OLD, encoding="utf-8")
+        self.real, self.old = (f"exec {shlex.quote(sys.executable)} {more}\"$@\""
+                               for more in ("", shlex.quote(str(self.tmp / "old.py")) + " "))
+
+    def program(self, name, text):
+        (self.bin / name).write_text(f"#!/bin/sh\n{text}\n", encoding="utf-8")
+        (self.bin / name).chmod(0o755)
+
+    def run_it(self, argv, event, state, env, fields):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("RK_", "CLAUDE", "PYTHON"))}
+        clean.update({"PATH": str(self.bin), "CLAUDE_PLUGIN_ROOT": str(self.plugin), "RK_STATE_DIR": str(self.tmp / state),
+                      "RK_MARKER_PATH": str(self.tmp / "no-marker"), **(env or {})})
+        given = {"hook_event_name": event, "session_id": "s65", "cwd": str(self.work), **fields}
+        p = subprocess.run(argv, input=json.dumps(given), capture_output=True, text=True, cwd=str(self.work), env=clean,
+                           timeout=60)
+        return p.returncode, p.stdout, p.stderr
+
+    def start(self, event, env=None, state="state", **fields):
+        command = self.hooks[event][0]["hooks"][0]["command"]
+        return self.run_it([self.sh, "-c", command], event, state, env, fields)
+
+    def direct(self, event, env=None, state="direct", **fields):
+        return self.run_it([sys.executable, str(self.plugin / "hooks" / "rk_guard.py")], event, state, env, fields)
+
+    def test_reg065_every_event_starts_the_launcher_with_its_name(self):
+        for event, groups in self.hooks.items():
+            for entry in (entry for group in groups for entry in group["hooks"]):
+                with self.subTest(event=event):
+                    self.assertEqual(entry["command"], f'sh "${{CLAUDE_PLUGIN_ROOT}}/hooks/rk_start.sh" {event}')
+                    self.assertNotIn("args", entry)  # with args no shell starts, and Windows looks for sh.exe on the PATH
+                    self.assertEqual(entry.get("onFailure"), "block" if event == "PreToolUse" else None)
+
+    def test_reg065_the_answer_is_the_one_of_the_hook(self):
+        self.program("python3", self.real)
+        for event, fields, code, word in (
+                ("SessionStart", {"source": "startup"}, 0, "[rk-guard] rk-guard "),
+                ("PreToolUse", self.LOOK, 0, ""), ("PreToolUse", self.PUSH, 2, "RK_GUARD[ONE_WAY_DOOR_PUSH]"),
+                ("PostToolUse", {**self.LOOK, "tool_response": {"stdout": ""}}, 0, ""),
+                ("PreCompact", {"trigger": "manual"}, 0, "State saved"),
+                ("PreToolUse", {"tool_name": "Agent", "tool_input": {"prompt": "x"}}, 2, "RK_GUARD["),
+                ("UserPromptSubmit", {"prompt": "release recovery"}, 0, "recovery"),
+                ("Stop", {"last_assistant_message": "The next step is still open: should I publish?"}, 2, "RK_GUARD[")):
+            with self.subTest(event=event, fields=fields):
+                answer = self.start(event, **fields)
+                self.assertEqual(answer, self.direct(event, **fields))
+                self.assertEqual(answer[0], code)
+                self.assertIn(word, answer[1] + answer[2])
+
+    def test_reg065_without_a_python_every_call_waits_and_claude_hears_why(self):
+        def told(text):
+            for part in ("Python 3.8", "python3, python and py -3", "https://www.python.org/downloads/",
+                         "claude plugin disable rk-guard@record-keeping-memory-system", "Tell the owner"):
+                self.assertIn(part, text)
+
+        for kind, text in (("none", ""), ("too old", self.old), ("the placeholder of Windows", "exit 49"),
+                           ("the placeholder of macOS", "exit 1"), ("a shim without a version", "exit 127")):
+            for name in ("python3", "python", "py"):
+                if text:
+                    self.program(name, text)
+            for event in self.hooks:
+                with self.subTest(kind=kind, event=event):
+                    code, out, err = self.start(event)
+                    if event == "PreToolUse":
+                        self.assertEqual((code, out), (2, ""))
+                        self.assertIn("RK_GUARD[NO_PYTHON]", err)
+                        told(err)
+                    elif event == "SessionStart":  # only its output reaches Claude, and only with exit code 0
+                        self.assertEqual((code, err), (0, ""))
+                        told(out)
+                    else:  # exit code 2 would erase the prompt, stop the compaction or send Claude back to work
+                        self.assertEqual((code, out), (1, ""))
+                        self.assertIn("Python 3.8", err)
+                        self.assertEqual(err.count("\n"), 1)
+
+    def test_reg065_a_switched_off_guard_blocks_nothing_without_a_python_either(self):
+        for mode in ("off", "observe", "OFF"):
+            for event in self.hooks:
+                with self.subTest(mode=mode, event=event):
+                    code, out, err = self.start(event, {"RK_GUARD_MODE": mode}, **self.PUSH)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertEqual("Python 3.8" in out, event == "SessionStart")
+                    self.assertNotIn("refuses", out)
+        self.assertEqual(self.start("PreToolUse", {"RK_GUARD_MODE": "offline"}, **self.PUSH)[0], 2)  # as in the hook
+
+    def test_reg065_the_next_python_answers_when_one_does_not_work(self):
+        want = self.direct("PreToolUse", **self.PUSH)
+        self.assertEqual(want[0], 2)
+        for kind, text, noise in (("too old", self.old, ""), ("placeholder", "echo not here >&2; exit 49", "not here\n"),
+                                  ("broken", "exit 1", ""), ("missing", None, "")):
+            for name, works in (("python", self.real), ("py", f'[ "$1" = -3 ] || exit 2; shift; {self.real}')):
+                for path in self.bin.glob("py*"):
+                    path.unlink()
+                if text:
+                    self.program("python3", text)
+                self.program(name, works)
+                with self.subTest(kind=kind, name=name):
+                    self.assertEqual(self.start("PreToolUse", **self.PUSH), (2, "", noise + want[2]))
+                    self.assertEqual(self.start("PreToolUse", **self.LOOK), (0, "", noise))
+
+    def test_reg065_a_hook_that_breaks_is_no_missing_python(self):
+        (self.plugin / "hooks" / "rk_guard.py").write_text("raise RuntimeError('broken on purpose')\n", encoding="utf-8")
+        self.program("python3", self.real)
+        self.program("python", f"echo used > {shlex.quote(str(self.tmp / 'second'))}")
+        code, out, err = self.start("PreToolUse", **self.PUSH)
+        self.assertEqual((code, out), (1, ""))  # a failure, which blocks the call by "onFailure" in hooks.json
+        self.assertIn("broken on purpose", err)
+        self.assertNotIn("NO_PYTHON", err)
+        self.assertFalse((self.tmp / "second").exists(), "the input was read, so another Python would get none")
+
+    def test_reg065_the_hook_is_compiled_once_and_never_out_of_date(self):
+        self.program("python3", self.real)
+        hook = self.plugin / "hooks" / "rk_guard.py"
+        self.start("PreToolUse", **self.LOOK)
+        compiled, = (self.plugin / "hooks" / "__pycache__").glob("rk_guard.*.pyc")
+        head, info = compiled.read_bytes()[:16], hook.stat()
+        compiled.write_bytes(head + marshal.dumps(compile("print('compiled')", str(hook), "exec")))
+        self.assertEqual(self.start("PreToolUse", **self.LOOK), (0, "compiled\n", ""))
+        hook.write_text("print('changed')\n", encoding="utf-8")
+        os.utime(hook, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.assertEqual(self.start("PreToolUse", **self.LOOK), (0, "changed\n", ""))
+
+    def test_reg065_a_compiled_copy_that_was_cut_off_stops_nothing(self):
+        """Python 3.12 and older can leave one behind when the disk is full. It is there until somebody deletes it."""
+        self.program("python3", self.real)
+
+        def answers(state):
+            given = [("SessionStart", {"source": "startup"}), ("PreToolUse", self.PUSH),
+                     ("PreToolUse", {**self.PUSH, "tool_input": {"command": "git commit -m x"}}),
+                     ("PreToolUse", {"tool_name": "mcp__hearthbot__message_thread",
+                                     "tool_input": {"thread_id": "t", "text": "Use ST-Q3 and POD-Q1."}}),
+                     ("PreCompact", {"trigger": "manual"}), ("PreToolUse", self.LOOK), ("PreToolUse", self.PUSH)]
+            return [self.start(event, state=state, **fields) for event, fields in given]
+
+        whole = answers("first")
+        found = [path for name in ("hooks", "validator") for path in (self.plugin / name / "__pycache__").iterdir()]
+        self.assertEqual(sorted(path.name.partition(".")[0] for path in found),
+                         ["rk_build", "rk_commit", "rk_git", "rk_guard", "rk_reads", "rk_recovery", "rk_shell",
+                          "rk_validate"])
+        for path in found:
+            path.write_bytes(path.read_bytes()[:path.stat().st_size // 2])
+        self.assertEqual(answers("second"), whole)
 
 
 if __name__ == "__main__":
