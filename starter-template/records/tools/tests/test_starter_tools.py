@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -1055,6 +1056,152 @@ class TestReg077MissingFiles(Base):
 
 
 # ------------------------------------------------------------------------------------------- the scheduled check
+
+class TestReg063StrictEvidence(Base):
+    """A finished item whose evidence nobody can look up from here passes the check. `check --strict` names each one."""
+
+    PROOF = "records/ops/proof.md"
+    OTHER = "records/ops/other.md"
+
+    def finished(self, *items, parts=(), status="Done", name="repo", ws="root"):
+        """A repository with one item for each of ITEMS, a list of (reference, kind, result, note) as its evidence. The
+        ids are RK-11, RK-12, ..., in the workstream example-store ST-11, ST-12, ..."""
+        repo = self.make_repo_copy(name)
+        home, prefix = (repo / "records", "RK") if ws == "root" else (repo / "records" / "workstreams" / ws, "ST")
+        text = "# Proof\n\n## Prices\n\nChecked on the page.\n"
+        for rel in (self.PROOF, self.OTHER):
+            (repo / rel).write_text(text, encoding="utf-8")
+        what = " ".join(f"[A{n}] Part {n}" for n in parts) or "One thing"
+        cites = " ".join(f"A{n}" for n in parts)
+        digests = {kind: "sha256:" + hashlib.sha256(part.encode("utf-8")).hexdigest()
+                   for kind, part in (("file", text), ("section", text.split("\n\n", 1)[1]))}
+        for n, evidence in enumerate(items, 11):
+            self.append(home / "WORK_LEDGER.csv",
+                        f"{prefix}-{n},1,{what},{status},Claude,{cites} see the list,2026-12-11\n")
+            for ref, kind, result, note in evidence:
+                self.append(home / "EVIDENCE.csv", f"{prefix}-{n},{ws},{ref},{kind},{digests.get(kind, '')},"
+                                                   f'2026-12-11T10:00Z,{result},"{note}"\n')
+        self.sums(repo)
+        return repo
+
+    def named(self, repo, *extra, **kw):
+        """{id: what --strict says about this finished item}. Without --strict the check passes and says nothing."""
+        plain, strict = self.check(repo, *extra, **kw), self.check(repo, *extra, "--strict", **kw)
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        self.assertNotRegex(plain.stdout.lower(), "strict|proven")
+        found = dict(re.findall(r"(?m)^ERROR DONE_NOT_PROVEN: \S+ ([A-Z]+-\d+): (.*)", strict.stdout))
+        self.assertEqual(strict.returncode, int(bool(found)), strict.stdout + strict.stderr)
+        self.assertEqual(len(re.findall("(?m)^ERROR", strict.stdout)), len(found), strict.stdout)
+        self.said = strict.stdout
+        return found
+
+    def test_reg063_strict_fails_done_rows_without_verifiable_evidence(self):
+        """One file and two pages that could not be reached finished an item with three parts."""
+        site = "https://shop.example.invalid/"
+        repo = self.finished([(self.PROOF, "file", "confirmed", "covers: A1"),
+                              (site + "hero", "external", "unavailable", "covers: A2"),
+                              (site + "docs", "external", "confirmed", "covers: A3")], parts=(1, 2, 3))
+        said = self.named(repo)["RK-11"]
+        for word in (site + "hero", site + "docs", "A2, A3"):
+            self.assertIn(word, said)
+        self.assertNotIn(self.PROOF, said)
+        self.assertEqual(self.said.count("UNKNOWN EXTERNAL_EVIDENCE"), 2)   # a note does not change what is unknown
+
+    def test_reg063_what_can_be_looked_up(self):
+        proof, page = (self.PROOF, "file", "confirmed", ""), ("https://a.example.invalid", "external", "confirmed", "")
+        for status, cases in (
+                ("Done", (
+                    ("a file", [proof], ""), ("a section", [(self.PROOF + "#prices", "section", "confirmed", "")], ""),
+                    ("a file that was reviewed again", [(self.PROOF, "file", "changed", "Read it again")], ""),
+                    ("a file and a page that no longer counts", [proof, (*page[:2], "retired", "Moved")], ""),
+                    ("a commit that is not here", [("0123abc", "commit", "confirmed", "")], "0123abc"),
+                    ("a page", [page], page[0]), ("a file and a page", [proof, page], page[0]),
+                    ("a file that nobody could open", [(self.PROOF, "file", "unavailable", "No access")], self.PROOF),
+                    ("a note", [("call", "manual", "confirmed", "The owner said so")], "call"),
+                    ("words in the ledger only", [], "EVIDENCE.csv"),
+                    ("nothing that still counts", [(*proof[:2], "retired", "Moved")], "EVIDENCE.csv"))),
+                ("Open", (("a page", [page], ""), ("a note", [("call", "manual", "confirmed", "Yes")], ""))),
+                ("Reported", (("a page", [page], ""),)), ("Dropped", (("a page", [page], ""), ("nothing", [], "")))):
+            repo = self.finished(*(rows for _, rows, _ in cases), status=status, name=status)
+            found = self.named(repo)
+            for n, (name, _, word) in enumerate(cases, 11):
+                with self.subTest(status=status, evidence=name):
+                    said = found.get(f"RK-{n}", "")
+                    self.assertEqual(bool(said), bool(word), said)
+                    self.assertIn(word, said)
+        repo = self.finished([], name="commits")
+        self.commit(repo, "one")
+        here = self.ok(run(["git", "rev-parse", "HEAD"], repo)).stdout.strip()
+        self.append(repo / "records" / "EVIDENCE.csv", f"RK-11,root,{here},commit,,2026-12-11T10:00Z,confirmed,\n")
+        self.commit(repo, "two")
+        self.assertEqual(self.named(repo), {})
+        shallow = self.tmp / "shallow"
+        self.ok(run(["git", "clone", "-q", "--depth", "1", "file://" + str(repo), str(shallow)], self.tmp))
+        self.assertIn("git fetch --unshallow", self.named(shallow)["RK-11"])
+
+    def test_reg063_each_part_needs_a_row_that_names_it(self):
+        """The writer says in the note which parts the evidence shows. A form that can be misread does not count."""
+        def shows(*notes):
+            return [(ref, "file", "confirmed", note) for ref, note in zip((self.PROOF, self.OTHER), notes)]
+        good = [["covers: A1,A2"], ["covers: A1, A2"], ["covers:A2,A1"], ["Read both pages; covers: A1,A2"],
+                ["covers: A1,A2; replaces records/ops/old.md"], ["covers: A1", "covers: A2"],
+                ["covers: A1,A2", "covers: A2"], ["covers: A1; covers: A2"], ["Read it.", "covers: A1,A2"]]
+        bad = [[""], ["covers: A1"], ["covers A1,A2"], ["Covers: A1,A2"], ["covers: a1,a2"], ["covers: 1,2"],
+               ["covers: A1-A2"], ["covers: A1 and A2"], ["covers: A1 A2"], ["covers: A1,A2 once the site is up"],
+               ["covers: A1,A2, see the site"], ["This no longer covers: A1,A2"], ["Read it, covers: A1,A2"],
+               ["covers: A1,A1,A2"], ["covers: A1; covers: A1,A2"], ["covers: A1,A2,A3"],
+               ["covers: A1,A2", "covers: A3"], ["covers: A1,A2", "covers:"], ["covers: A1,A2", "covers: all"]]
+        repo = self.finished(*(shows(*notes) for notes in good + bad), parts=(1, 2))
+        found = self.named(repo)
+        for n, notes in enumerate(good + bad, 11):
+            with self.subTest(notes=notes):
+                self.assertEqual(f"RK-{n}" in found, notes in bad, found.get(f"RK-{n}"))
+                if notes in bad:
+                    self.assertIn("covers: A1,A2", found[f"RK-{n}"])   # the form that counts
+        # an item without parts needs no such note, and one with a part that it does not have is a mistake
+        found = self.named(self.finished(shows("Read it"), shows("covers: A1"), name="whole"))
+        self.assertEqual(list(found), ["RK-12"])
+        self.assertIn("A1", found["RK-12"])
+
+    def test_reg063_the_result_says_that_it_was_strict(self):
+        repo = self.finished([(self.PROOF, "file", "confirmed", "")], [], name="one")
+        self.assertEqual(list(self.named(repo)), ["RK-12"])
+        self.assertRegex(self.said, r"\Ark_validate .* \| strict\n")
+        self.assertIn("1 of 2 finished items", self.said)
+        for extra, strict in (((), False), (("--strict",), True)):
+            found = json.loads(self.check(repo, "--json", *extra).stdout)
+            self.assertEqual(found.get("strict", False), strict)
+        # a new repository has no finished item, so nothing is missing
+        self.assertEqual(self.named(self.make_repo_copy("fresh")), {})
+
+    def test_reg063_every_ledger_and_every_repository(self):
+        """The ledger of a workstream, and records from before rk-config.json, whose other errors are warnings."""
+        proof, page = (self.PROOF, "file", "confirmed", ""), ("https://a.example.invalid", "external", "confirmed", "")
+        for ws, prefix in (("root", "RK"), ("example-store", "ST")):
+            for legacy in (False, True):
+                with self.subTest(ledger=ws, legacy=legacy):
+                    repo = self.finished([proof], [page], ws=ws, name=f"{ws}-{legacy}")
+                    if legacy:
+                        (repo / "records" / "rk-config.json").unlink()
+                        self.sums(repo)
+                    self.assertEqual(list(self.named(repo)), [prefix + "-12"])
+
+    def test_reg063_the_scheduled_check_reports_what_is_not_proven(self):
+        repo = self.finished([], name="report")
+        plan, log = ((repo / "records" / "ops" / f).read_text(encoding="utf-8")
+                     for f in ("THREE_DAY_CHECK.md", "CHECK_LOG.md"))
+        for word in ("rk_validate.py check --strict", "git fetch --unshallow", "`UNPROVEN:`"):
+            self.assertIn(word, plan)
+        self.assertIn("`UNPROVEN: ", log)
+        report = "\n```text\nCHECK 2026-12-11 09:00 UTC | run #1 | prev: none\nSOURCE: records@main:1a2b3c4\n" \
+                 "UNPROVEN: RK-11{}\nLINT: rk_validate 1.0.3 PASS at 1a2b3c4\nRESULT: COMPLETE\nNEXT: 2026-12-14\n```\n"
+        for more, code in (("", 0), (", RK-77", 1)):
+            (repo / "records" / "ops" / "CHECK_LOG.md").write_text(log + report.format(more), encoding="utf-8")
+            self.sums(repo)
+            r = self.check(repo)
+            self.assertEqual(r.returncode, code, r.stdout)
+            self.assertEqual("UNPROVEN names RK-77" in r.stdout, bool(code))
+
 
 class TestReg062ScheduledCheck(Base):
     """What counts as a scheduled check of the records, and until when. The clocks start on January 1, 2027, 09:00."""
