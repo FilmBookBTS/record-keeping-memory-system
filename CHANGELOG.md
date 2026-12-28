@@ -29,7 +29,7 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   repository they were in, so `verify-records` failed as soon as the clocks were started or an example workstream was
   replaced, as its setup steps say to do. They now run on example records of their own (`EXAMPLE_RECORDS`, identical
   to the starter's), with the tools of the repository they are in. A repository made from the 1.0.3 starter gets the fix
-  by replacing `records/tools/tests/test_starter_tools.py` and running `bash records/tools/refresh_sums.sh`.
+  with the new tools ([how to update](docs/INSTALL.md#update-a-records-repository)).
 - **No spelling gets around the push and merge blocks** (`REG-067`): the hook looked for `git push ... main` and
   `gh pr merge` in the text, so `sh -c "..."`, a full path, `git push` with `main` checked out, `git push -uf`, a push
   setting or alias, `gh api .../merge` and `curl` passed, and an `echo` or a commit message that only mentioned a push was
@@ -73,7 +73,8 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **A cloud session that is not one of a project gets its replies checked** (`REG-070`): every cloud session counted as a
   thread of a project, so its final reply was never checked. What Claude sends to the owner by `SendUserMessage`, a push
   notification, an edited message or a card went around the reply checks too, and so did a message to the coordinator.
-  `rk_guard.py --seen` prints which hook events have run on a machine.
+  A refused final reply that quotes "No such file" or "can't open" was let through, because Claude Code takes these words
+  for a hook that did not start. `rk_guard.py --seen` prints which hook events have run on a machine.
 - **The records are found from every folder of the repository** (`REG-074`): the gates looked for `records/` in the folder
   that the shell was in, so they were off after `cd src`. A folder that is only named `records` no longer asks for a
   re-read that nothing can finish.
@@ -105,7 +106,8 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   ([what it does and what it cannot do](docs/LIMITATIONS.md#the-records-check-on-github-reg-061)).
 - **The settings of the records cannot be taken away** (`REG-077`): without `rk-config.json` most errors were only advice,
   and an empty or later `initialized_utc` started every deadline again. Compared with `main`, both are errors now. A
-  settings file that holds something else than settings is named; it ended the check with a Python error.
+  settings file that holds something else than settings is named; it ended the check with a Python error. A tool that is
+  started outside the root of the repository says where to run it.
 - **The privacy check reads every file that Git keeps** (`REG-078`), also in `node_modules`, `.venv` and `__pycache__`.
 - **A scheduled check counts only when it passed** (`REG-062`): any words but `NONE` were taken for a scheduled task, "TBD"
   and "paused" too, and any report that said COMPLETE for a complete check. A `NEXT:` date a month ahead, a report on a
@@ -115,8 +117,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   three days after the check. A report that waits in a pull request counts for three days, the log is append-only, and a
   report is written within a day of its check. The result shows what is scheduled, the last accepted check, later attempts
   and the delay. `rk_validate.py due` says whether a check has to run, so a daily task does not come a day late, and a
-  check that failed is repeated the next day. A repository in use logs one check in the new form before it takes the new
-  tools ([what counts](docs/LIMITATIONS.md#the-scheduled-check-of-the-records-reg-062)).
+  check that failed is repeated the next day. The reports of 1.0.3 do not say what passed, so after the update rk-guard
+  refuses the commits of a repository in use until it has one check in the new form
+  ([how to update](docs/INSTALL.md#update-a-records-repository),
+  [what counts](docs/LIMITATIONS.md#the-scheduled-check-of-the-records-reg-062)).
 - **A strict check names finished items without proof** (`REG-063`): an item with three parts passed as `Done` with one
   reviewed file and two pages that could not be reached, because evidence that cannot be looked up offline is only
   reported as `UNKNOWN`. `check_records.sh --strict` now fails for each finished item with such evidence. For an item with
@@ -125,8 +129,20 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   Without `--strict` the result stays as it was ([what counts](docs/LIMITATIONS.md#proof-of-finished-items-reg-063)).
 - **The same files on Windows** (`REG-075`, `REG-076`): Git for Windows writes other line ends into text files by default.
   An installed copy was not the released one there, and a clone of a records repository failed its own checks. This
-  repository and the starter now have a `.gitattributes` that prevents it. Copy the starter's into a records repository
-  that was made earlier, and clone that again on Windows ([how](docs/INSTALL.md#2-claude-code-cli-local-repositories)).
+  repository and the starter now have a `.gitattributes` that prevents it. A records repository that was made earlier gets
+  it with [the update](docs/INSTALL.md#update-a-records-repository), and is then cloned again on Windows.
+- **Any Python will do, and without one the refusal says so** (`REG-065`): the hooks started a program called `python3`. On
+  a computer that has Python under another name, or none, every tool call was refused with the raw error
+  `Executable not found in $PATH: "python3"`. A small script now looks for Python 3.8 or later under the names `python3`,
+  `python` and `py -3`. When it finds none, the refusal says so and names both ways out: install Python, or switch the
+  plugin off. The hook runs from a compiled copy, so a call takes about half the processor time. On Windows, Claude Code
+  needs Git for Windows to start the hooks ([how they start](docs/LIMITATIONS.md#how-the-hooks-start-reg-065)).
+- **The guides say what the plugin does in your other projects, and tests keep them true** (`REG-065`):
+  `docs/INSTALL.md` now says what is refused in every repository, how to switch the plugin off for one project, what it
+  needs, which settings it has and how to update a records repository. One list in the code says how strict each check is.
+  Tests compare that list with `docs/LIMITATIONS.md`, and the settings and commands in the guides with the plugin. The
+  prompt templates have a worker thread bind itself to its workstream first, and `docs/COMPATIBILITY.md` says that no
+  check reads Codex's `apply_patch`.
 
 ### Changed
 - **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
