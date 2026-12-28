@@ -106,10 +106,10 @@ TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Record-Keeping Memory System, for Claude · walk the record</title>
+<title>Record-Keeping Memory System · walk the record</title>
 <meta name="description" content="A record-keeping system for AI coding agents: decisions and the owner's own words kept in plain files, checked before a chat asks again, with Claude Code hooks that refuse the mistakes a prompt alone does not stop. Walk through one recorded session.">
 <meta name="theme-color" content="#0B1B3F">
-<meta property="og:title" content="Record-Keeping Memory System, for Claude · walk the record">
+<meta property="og:title" content="Record-Keeping Memory System · walk the record">
 <meta property="og:description" content="Ask once. Recover from the record. Walk through one recorded session of rk-guard 1.0.3, station by station.">
 <link rel="icon" href="images/readme/mark.svg" type="image/svg+xml">
 <style>
@@ -210,7 +210,7 @@ footer a{color:#fff}
 <header class="hero" id="start">
  <div class="wrap">
   <div>
-   <div class="brand"><img src="images/readme/mark.svg" alt="">RECORD-KEEPING MEMORY SYSTEM, FOR CLAUDE</div>
+   <div class="brand"><img src="images/readme/mark.svg" alt="">RECORD-KEEPING MEMORY SYSTEM</div>
    <h1>Ask once.<br><em>Recover from the record.</em></h1>
    <p class="lede">A record-keeping system for AI coding agents. Decisions, status and the owner's own words go into plain files in a private repository. A new chat checks the record before it asks again, and Claude Code hooks refuse the mistakes a prompt alone does not stop.</p>
    <div class="cta"><a class="btn primary" href="#s1">Walk the record &darr;</a><a class="btn ghost" href="{{GITHUB}}">View on GitHub</a></div>
