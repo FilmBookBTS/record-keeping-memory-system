@@ -8485,8 +8485,8 @@ class TestReg068EveryFinding(RecoveryCase):
         items = "".join(f"- SH-{n:02}: Item\n" for n in range(1, 7))
         (self.repo / "records" / "STATE.md").write_text("# State\n\n## DONE\n" + items, encoding="utf-8")
         said = self.post("Please finish " + ", ".join(f"SH-{n:02}" for n in range(1, 7)) + ".")[1]
-        self.assertIn("SH-04 (shared) and 2 more", said)
-        self.assertNotIn("DONE item SH-05", said)
+        self.assertIn("marks as DONE: SH-01 (shared); SH-02 (shared); SH-03 (shared); SH-04 (shared) and 2 more.", said)
+        self.assertNotIn("SH-05", said.split("\n")[0])
         said = self.post(" ".join(f"Part {n} is still open." for n in range(1, 7)))[1]
         self.assertIn('(4) "Part 4 is still open" and 2 more', said)
         self.assertNotIn("Part 5", said)
