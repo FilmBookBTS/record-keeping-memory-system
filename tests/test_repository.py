@@ -15,7 +15,8 @@ other, or the documentation with the code, lives here:
     published record, docs/examples/test-results-1.0.3.json, never changes (REG-056);
   - a records repository made from the starter passes the starter's own checks once it is in use (REG-060);
   - the plugin's hook runs those checks before each git commit in such a repository (REG-058);
-  - every tool reads question ids by the one rule in rk_validate.py (REG-066).
+  - every tool reads question ids by the one rule in rk_validate.py (REG-066);
+  - a release says which build its plugin is, and an installed copy can be compared with it (REG-064).
 
 Standard library only. Run from anywhere: python3 -I tests/test_repository.py
 """
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -276,6 +278,204 @@ class TestPublishedResultsAreFrozen(unittest.TestCase):
         p = self.check("--inventory-only")
         self.assertEqual((p.returncode, p.stderr), (1, ""), p.stdout)
         self.assertIn("missing", p.stdout)
+
+
+class TestReg064Release(unittest.TestCase):
+    """REG-064: a release says which build its plugin is, and an installed copy can be compared with it from outside."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="rk_build_"))
+        cls.addClassCleanup(shutil.rmtree, str(cls.tmp), ignore_errors=True)
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("RK_") and k != "CLAUDE_CONFIG_DIR"}
+        cls.dist = cls.tmp / "dist"
+        cls.zip = cls.dist / f"rk-guard-{VERSION}.zip"
+        p = run(sys.executable, "-I", "tools/build_release.py", "--out", str(cls.dist), env=cls.env)
+        if p.returncode:
+            raise AssertionError(p.stdout + p.stderr)
+        cls.said = p.stdout
+        with zipfile.ZipFile(cls.zip) as z:
+            cls.content = {n: z.read(n) for n in z.namelist()}
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="home_", dir=self.tmp))
+        self.release = ("--release", self.zip, "--sums", self.dist / "SHA256SUMS")
+
+    def make_zip(self, name, content):
+        path = self.home / name
+        with zipfile.ZipFile(path, "w") as z:
+            for file, data in content.items():
+                z.writestr(file, data)
+        return path
+
+    def install(self, where, content=None):
+        folder = self.home / where
+        for file, data in (content or self.content).items():
+            (folder / file).parent.mkdir(parents=True, exist_ok=True)
+            (folder / file).write_bytes(data)
+        return folder
+
+    def check(self, *args, code=0, **env):
+        p = run(sys.executable, "-I", "tools/check_installed.py", *map(str, args),
+                env=dict(self.env, HOME=str(self.home), **env))
+        self.assertEqual((p.returncode, p.stderr), (code, ""), p.stdout)
+        return p.stdout
+
+    def test_reg064_the_zip_carries_the_list_of_its_files(self):
+        runs = sorted(n for n in self.content if n.split("/")[0] in (".claude-plugin", "hooks", "skills", "validator"))
+        listing = "".join(f"{hashlib.sha256(self.content[n]).hexdigest()}  {n}\n" for n in runs)
+        self.assertEqual(self.content.get("FILES.sha256", b"").decode("utf-8"), listing)
+        build = hashlib.sha256(listing.encode("utf-8")).hexdigest()
+        self.assertIn(build, self.said)
+        for plugin, listed in ((ROOT / "plugins/rk-guard", False), (self.install("new"), True)):
+            p = run(sys.executable, "-I", str(plugin / "hooks/rk_guard.py"), "--compat", env=self.env)
+            self.assertEqual(json.loads(p.stdout)["build"], {"digest": build, "files": len(runs),
+                                                             "release_list": listed, "differs": []})
+        with zipfile.ZipFile(self.dist / "public-release.zip") as z:
+            self.assertEqual([n for n in z.namelist() if n.endswith("FILES.sha256")], [])
+
+    def test_reg064_a_zip_without_a_true_list_is_refused(self):
+        fault = runpy.run_path(str(ROOT / "tools/verify_release.py"))["list_fault"]
+        self.assertIsNone(fault(str(self.zip)))
+        without = {n: d for n, d in self.content.items() if n != "FILES.sha256"}
+        for name, content in {
+                "no list": without,
+                "an empty list": {**self.content, "FILES.sha256": b""},
+                "a list that ends too early": {**self.content, "FILES.sha256": self.content["FILES.sha256"][:-1]},
+                "a changed file": {**self.content, "hooks/rk_git.py": b"x"},
+                "a missing file": {n: d for n, d in self.content.items() if n != "hooks/rk_git.py"},
+                "one more file": {**self.content, ".mcp.json": b"{}"}}.items():
+            with self.subTest(name):
+                self.assertIn("FILES.sha256", fault(str(self.make_zip("x.zip", content))))
+
+    def test_reg064_an_installed_copy_is_compared_with_the_release(self):
+        copy = self.install("copy")
+        self.install("copy", {".in_use/7": b"", ".orphaned_at": b"", "skills/.DS_Store": b"", "README.md": b"mine"})
+        said = self.check(*self.release, copy)
+        build = hashlib.sha256(self.content["FILES.sha256"]).hexdigest()
+        self.assertEqual(said.count(build), 2)
+        self.assertIn("the same files as the release", said)
+        self.assertNotIn("compiled", said)
+        self.install("copy", {"hooks/__pycache__/rk_git.cpython-38.pyc": b"x"})
+        self.assertIn("not compared: 1 compiled file in __pycache__", self.check(*self.release, copy))
+        # nothing of the copy runs while it is compared
+        mark = self.home / "mark"
+        self.install("copy", {"hooks/rk_build.py": f"open({str(mark)!r}, 'w')\n".encode(), "hooks/rk_git.py": b"x",
+                              ".mcp.json": b"{}", "bin/a": b"", "bin/b": b""})
+        (copy / "hooks/rk_shell.py").unlink()
+        said = self.check(*self.release, copy, code=1)
+        for line in ("DIFFERENT", "changed: hooks/rk_build.py, hooks/rk_git.py\n", "missing: hooks/rk_shell.py\n",
+                     "not in the release: .mcp.json, bin/a, bin/b\n"):
+            self.assertIn(line, said)
+        self.assertFalse(mark.exists())
+
+    def test_reg064_a_release_that_cannot_be_trusted_is_not_compared_with(self):
+        copy = self.install("copy")
+        without = {n: d for n, d in self.content.items() if n != "FILES.sha256"}
+        said = self.check("--release", self.make_zip("old.zip", without), copy)  # as 1.0.3 is
+        self.assertIn("has no FILES.sha256 of its own", said)
+        self.assertIn("the same files as the release", said)
+        (self.home / "text.zip").write_text("x", encoding="utf-8")
+        (self.home / "sums").write_text("x\n", encoding="utf-8")
+        changed = {**self.content, "hooks/rk_git.py": b"x"}
+        for name, args in {
+                "another ZIP than SHA256SUMS says": ("--release", self.make_zip(self.zip.name, self.content),
+                                                     "--sums", self.dist / "SHA256SUMS"),
+                "a ZIP that SHA256SUMS does not name": ("--release", self.zip, "--sums", self.home / "sums"),
+                "a false list": ("--release", self.make_zip("false.zip", changed)),
+                "no ZIP": ("--release", self.home / "text.zip"),
+                "no file": ("--release", self.home / "none.zip"),
+                "another ZIP of the release": ("--release", self.dist / f"chat-edition-{VERSION}.zip")}.items():
+            with self.subTest(name):
+                said = self.check(*args, copy, code=1)
+                self.assertTrue(said.startswith("check_installed: "), said)
+                self.assertNotIn("the same files", said)
+
+    def test_reg064_without_a_release_the_copy_is_compared_with_its_own_list(self):
+        copy = self.install("copy")
+        said = self.check(copy)
+        self.assertIn("the same files as its own list FILES.sha256", said)
+        self.assertIn("no proof", said)
+        (copy / "hooks/rk_git.py").write_bytes(b"x")
+        said = self.check(copy, code=1)
+        self.assertIn("changed: hooks/rk_git.py\n", said)
+        for text in (b"", b"x"):
+            (copy / "FILES.sha256").write_bytes(text)
+            self.assertIn("DIFFERENT", self.check(copy, code=1))
+        (copy / "FILES.sha256").unlink()
+        self.assertIn("no FILES.sha256", self.check(copy, code=1))
+        for path in (self.home / "none", self.home):  # not there, and no plugin
+            self.assertIn("is no copy of the plugin", self.check(*self.release, path, code=1))
+
+    def test_reg064_installed_copies_are_found(self):
+        self.assertIn("no installed copy of rk-guard found", self.check(code=1))
+        synced = self.install(".claude/plugins/synced/some_account/rk-guard")
+        cached = self.install(".claude/plugins/cache/record-keeping-memory-system/rk-guard/1.0.3")
+        self.install(".claude/plugins/synced/some_account/another")
+        said = self.check(*self.release)
+        self.assertEqual((said.count(str(synced)), said.count(str(cached)), said.count("the same files as")), (1, 1, 2))
+        self.assertNotIn("another", said)
+        (cached / "hooks/rk_git.py").write_bytes(b"x")
+        (cached / ".orphaned_at").write_bytes(b"")
+        said = self.check(*self.release, code=1)
+        self.assertEqual((said.count("the same files as"), said.count("DIFFERENT")), (1, 1))
+        self.assertIn("Claude Code no longer uses this copy", said)
+        elsewhere = self.home / ".claude"
+        self.assertEqual(self.check(*self.release, code=1, CLAUDE_CONFIG_DIR=str(elsewhere), USERPROFILE="/x"), said)
+        self.assertIn("no installed copy", self.check(*self.release, code=1, CLAUDE_CONFIG_DIR=str(self.tmp)))
+
+    def test_reg064_an_old_release_is_checked_against_its_tag(self):
+        repo = self.home / "repo"
+        for rel in repo_files():
+            if (ROOT / rel).is_file():
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, repo / rel)
+
+        def git(*args):
+            p = run("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args, cwd=repo, env=self.env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+
+        def verify(*args):
+            p = run(sys.executable, "-I", "tools/verify_release.py", "--historical", VERSION, "--dist", str(dist), *args,
+                    cwd=repo, env=self.env)
+            return p.returncode, p.stdout + p.stderr
+
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-q", "-m", "release")
+        dist = self.home / "dist"
+        shutil.copytree(self.dist, dist)
+        code, said = verify()
+        self.assertEqual(code, 1, said)
+        self.assertIn(f"tag v{VERSION}", said)
+        git("tag", f"v{VERSION}")
+        (repo / "plugins/rk-guard/hooks/rk_git.py").write_text("later\n", encoding="utf-8")
+        (repo / "tools/build_release.py").write_text("later\n", encoding="utf-8")
+        git("commit", "-q", "-a", "-m", "later")
+        code, said = verify()
+        self.assertEqual(code, 0, said)
+        assets = [{"name": p.name, "digest": "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()}
+                  for p in sorted(dist.iterdir())]
+        github = self.home / "release.json"
+        github.write_text(json.dumps({"assets": assets}), encoding="utf-8")
+        code, said = verify("--github-json", str(github))
+        self.assertEqual(code, 0, said)
+        for name, wrong in {"another digest": [dict(assets[0], digest="sha256:" + "0" * 64)] + assets[1:],
+                            "no digest": [{"name": assets[0]["name"]}] + assets[1:], "one less": assets[1:],
+                            "one more": assets + [dict(assets[0], name="more.zip")], "none": []}.items():
+            with self.subTest(name):
+                github.write_text(json.dumps({"assets": wrong}), encoding="utf-8")
+                self.assertEqual(verify("--github-json", str(github))[0], 1)
+        for path in sorted(dist.iterdir()):
+            with self.subTest(changed=path.name):
+                before = path.read_bytes()
+                path.write_bytes(before + b"x")
+                code, said = verify()
+                self.assertEqual(code, 1, said)
+                self.assertIn(f"FAIL  {path.name}", said)
+                path.write_bytes(before)
+        self.assertEqual(verify()[0], 0)
+        self.assertEqual(run("git", "status", "--porcelain", cwd=repo, env=self.env).stdout, "")
 
 
 class TestStarterRepositoryInUse(unittest.TestCase):
