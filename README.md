@@ -189,10 +189,9 @@ PENDING: setup steps and test results for Claude Code Projects, from the 1.0.4 r
 
 ### Use it in Claude Code
 
-1. Add this repository as a plugin marketplace and install the plugin:
+1. Install the plugin with one command:
    ```bash
-   claude plugin marketplace add FilmBookBTS/record-keeping-memory-system
-   claude plugin install rk-guard@record-keeping-memory-system
+   claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system
    ```
    Or, in Claude Code Projects Beta, add `rk-guard-1.0.3.zip` (or a ZIP of [`plugins/rk-guard/`](plugins/rk-guard/)) as a plugin.
 2. Create a **private** repository for your records from the whole starter (`records-starter-1.0.3.zip`, or [`starter-template/`](starter-template/): `records/`, its CI workflow, `REVIEW.md` and the pull request template), and protect `main` (pull request required, status check `verify-records` required).
@@ -208,7 +207,7 @@ PENDING: setup steps and test results for Claude Code Projects, from the 1.0.4 r
 > [!TIP]
 > Set `RK_GUARD_MODE=observe` to log hook checks without blocking while you try it out.
 
-The two marketplace commands above were run on Claude Code 2.1.358 on Linux on 2026-12-27 and installed the plugin. They install the current `main` branch, not the 1.0.3 release files. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+The install command above was run on Claude Code 2.1.358 on Linux on 2026-12-28 and installed rk-guard 1.0.3 from the current `main` branch (not the release files). It adds this repository as a marketplace first, so it needs a Claude Code version with the `--marketplace` option. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ### Use it in Claude chats (no coding)
 
