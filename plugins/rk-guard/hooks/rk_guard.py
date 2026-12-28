@@ -146,7 +146,6 @@ NOTICE_MAX_CHARS = 160
 NOTICE_EXAMPLE = "Context was compacted; reloading skills and re-reading records before continuing."
 
 # One-way-door Bash patterns (Gate 6)
-GIT_COMMIT_RE = re.compile(r"(?:^|[;&|\n`(\s])git\s+(?:-[^\s]+\s+)*commit\b")
 # A push command, also after `-C DIR` or `-c KEY=VALUE`. The pushed branches are whole tokens (REG-047).
 GIT_PUSH_RE = re.compile(r"(?:^|[;&|\n`(\s])git\s+(?:(?:-C|-c)\s+\S+\s+|--?[^\s]+\s+)*push\b")
 GIT_PUSH_FORCE_RE = re.compile(
@@ -157,8 +156,7 @@ PROTECTED_BRANCHES = ("main", "master")
 GH_PR_MERGE_RE = re.compile(r"(?:^|[;&|\n`(\s])gh\s+pr\s+merge\b")
 DANGEROUS_RM_RE = re.compile(r"(?:^|[;&|\n`(\s])rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$)")
 # REG-067: a Bash call with one of these words, quotes left out, is read by rk_git.py (see check_one_way_doors).
-DOOR_WORDS_RE = re.compile(r"git|\bgh\b|\bhub\b|curl|wget|\bhttps?\b|\bxhs?\b|\bapi\b|\brepo\b|push|merge", re.I)
-COMMIT_ALL_RE = re.compile(r"\bcommit\b[^;&|\n]*\s(?:-a\b|--all\b|-[a-zA-Z]*a[a-zA-Z]*\b)")
+DOOR_WORDS_RE = re.compile(r"git|\bgh\b|\bhub\b|curl|wget|\bhttps?\b|\bxhs?\b|\bapi\b|\brepo\b|push|merge|commit", re.I)
 
 
 # ------------------------------------------------------------------------------------ host adapters (RK-040)
@@ -3143,13 +3141,14 @@ def git_reader():
     return module
 
 
-def block_unread(error: Exception, mode: str, ev_meta: dict) -> int:
+def block_unread(error: Exception, mode: str, ev_meta: dict, code: str = "ONE_WAY_DOOR_UNREAD",
+                 what: str = "This call may push, merge or change a repository; rk-guard could not read it.") -> int:
     """REG-067: a command that cannot be read is not let through. The message shows nothing of the command."""
     where = getattr(error, "filename", None)
     return block_or_observe(
-        mode, "ONE_WAY_DOOR_UNREAD",
-        "This call may push, merge or change a repository, and rk-guard could not read it. The files rk_git.py and "
-        f"rk_shell.py must be in the folder of rk_guard.py; install the plugin again when one is missing or damaged. "
+        mode, code,
+        f"{what} The files rk_git.py, rk_shell.py and rk_commit.py must be in the folder of rk_guard.py; install the "
+        f"plugin again when one is missing or damaged. "
         f"({type(error).__name__}{': ' + os.path.basename(str(where)) if where else ''})", ev_meta, hard=True)
 
 
@@ -3172,22 +3171,23 @@ def door_message(door) -> str:
             "Write the whole address, or the whole query, in the command.")
 
 
-def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict) -> int:
+def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict) -> tuple:
     """Gate 6, first half: one-way doors. No escape hatch. RK_OWNER_GO=1 in the hook's own environment opens pushes and
     merges, never a change of the settings. rk_git.py finds the commands in every spelling and leaves out text that
     nothing runs (REG-067). The patterns from before stay as a second check. CWD is None when the command runs on
-    another machine."""
+    another machine. Returns (the exit code, what rk_git.py made of the command or None)."""
     if not (DANGEROUS_RM_RE.search(cmd) or DOOR_WORDS_RE.search(re.sub(r"[\\'\"]", "", cmd))):
-        return 0
+        return 0, None
     try:
         call = git_reader().Call(cmd, cwd, os.environ)
         text, sure = call.script.masked, call.script.sure
         doors = call.doors()
     except Exception as e:  # noqa: BLE001 - whatever went wrong, the command was not checked
-        return block_unread(e, mode, ev_meta)
+        return block_unread(e, mode, ev_meta), None
     if DANGEROUS_RM_RE.search(text):
-        return block_or_observe(mode, "ONE_WAY_DOOR_RM", "Blocked destructive 'rm -rf /' command.", ev_meta, hard=True)
-    return check_doors(doors, sure, mode, ev_meta, text)
+        return block_or_observe(mode, "ONE_WAY_DOOR_RM", "Blocked destructive 'rm -rf /' command.", ev_meta,
+                                hard=True), call
+    return check_doors(doors, sure, mode, ev_meta, text), call
 
 
 def check_doors(doors: list, sure: bool, mode: str, ev_meta: dict, text: str = "") -> int:
@@ -3211,7 +3211,7 @@ def check_connector_doors(tool: str, ti: dict, mode: str, ev_meta: dict) -> int:
     for given in (ti.get("command"), ti.get("cmd")):
         if isinstance(given, list) and all(isinstance(word, str) for word in given):
             given = shlex.join(given)
-        rc = check_one_way_doors(given, None, mode, ev_meta) if isinstance(given, str) else 0
+        rc = check_one_way_doors(given, None, mode, ev_meta)[0] if isinstance(given, str) else 0
         if rc:
             return rc
     if not ("github" in tool.lower() or "merge" in tool.lower() or "owner" in ti and "repo" in ti):
@@ -3224,65 +3224,26 @@ def check_connector_doors(tool: str, ti: dict, mode: str, ev_meta: dict) -> int:
 
 
 def check_bash_command(cmd: str, cwd: str, st: dict, mode: str, ev_meta: dict) -> int:
-    """Gate 6: One-way doors (no escape hatch) + commit integrity via the validator and privacy_check.py."""
-    rc = check_one_way_doors(cmd, cwd, mode, ev_meta)
-    if rc:
-        return rc
-
-    if not (GIT_COMMIT_RE.search(cmd) and cwd):
-        return 0
-    checker = Path(cwd) / "records" / "tools" / "check_records.sh"
-    privacy = Path(cwd) / "records" / "tools" / "privacy_check.py"
-    bundled = bundled_validator()
-    use_bundled = bundled is not None and (Path(cwd) / "records" / "rk-config.json").is_file()
-    if not (use_bundled or checker.is_file()):
-        return 0
+    """Gate 6: One-way doors (no escape hatch) + commit integrity: rk_commit.py runs the records checks on what each
+    git commit of the command will hold, however it is written (REG-058)."""
     # RK-043: one deadline for every step, inside the 25 s PreToolUse timeout with a processing margin.
     deadline = time.monotonic() + COMMIT_CHECK_BUDGET_S
-    # The bundled validator checks the exact candidate snapshot: the staged index, or the working tree for
-    # `git commit -a` (which stages tracked changes at commit time). REG-045 (Codex B4): no earlier result is
-    # reused. A staged tree hash does not cover the working tree (`git commit -a`, the privacy scan), the clock
+    rc, call = check_one_way_doors(cmd, cwd, mode, ev_meta)
+    if rc or call is None:
+        return rc
+    # REG-045 (Codex B4): no earlier result is reused. A staged tree hash does not cover the working tree, the clock
     # (deadlines) or branch state, so every commit attempt runs every check.
     st.pop("last_records_check_tree", None)  # left by the old cache in existing state files; never read
-    snap = "worktree" if COMMIT_ALL_RE.search(cmd) else "index"
-    if use_bundled:
-        argv = [sys.executable, "-I", str(bundled[0]), "check", "--snapshot", snap]
-        label = f"rk_validate.py ({snap} snapshot)"
-    else:
-        argv = ["bash", str(checker)]
-        label = "records/tools/check_records.sh"
-    steps = [(argv, label, "RECORDS_CHECK_FAILED")]
-    if privacy.is_file():
-        steps.append(([sys.executable, "-I", str(privacy)], "records/tools/privacy_check.py", "PRIVACY_CHECK_FAILED"))
-    for i, (args, lab, fail_code) in enumerate(steps):
-        left = _remaining(deadline)
-        # keep a share of the budget for the steps after this one
-        budget = left / (len(steps) - i) if i < len(steps) - 1 else left
-        if budget < MIN_STEP_S:
-            return block_or_observe(
-                mode, "RECORDS_CHECK_INCOMPLETE",
-                f"git commit blocked: no time left to run {lab} inside the hook deadline "
-                f"({COMMIT_CHECK_BUDGET_S:g}s); run it by hand, then commit.", ev_meta, hard=True)
-        try:
-            r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=budget)
-        except subprocess.TimeoutExpired:
-            return block_or_observe(
-                mode, "RECORDS_CHECK_INCOMPLETE",
-                f"git commit blocked: {lab} did not finish within {budget:.1f}s of the hook deadline; the validation "
-                "is incomplete, not passed.", ev_meta, hard=True)
-        except OSError as e:
-            return block_or_observe(mode, "RECORDS_CHECK_ERROR",
-                                    f"git commit blocked: could not run records checks ({e}).", ev_meta, hard=True)
-        if r.returncode != 0:
-            lines = (r.stderr or r.stdout or f"{lab} failed").strip().splitlines() or [f"{lab} failed"]
-            errs = [ln for ln in lines if ln.startswith("ERROR")]
-            tail = (errs[0] if errs else lines[-1])[:200]
-            if fail_code == "RECORDS_CHECK_FAILED":
-                msg = f"git commit blocked because {lab} failed (exit {r.returncode}): {tail}"
-            else:
-                msg = f"git commit blocked because {lab} failed: {tail}"
-            return block_or_observe(mode, fail_code, msg, ev_meta, hard=True)
-    return 0
+    try:
+        if not call.may_commit():
+            return 0
+        validator, commits = bundled_validator(), call.commits()
+        found = commits.check(validator and str(validator[0]), _remaining(deadline), MIN_STEP_S, rk_enabled(cwd))
+    except Exception as e:  # noqa: BLE001 - whatever went wrong, the commit was not checked
+        return block_unread(e, mode, ev_meta, "COMMIT_NOT_CHECKED", "git commit blocked: rk-guard could not check it.")
+    if commits.note:
+        advise("COMMIT_CHECK", commits.note, ev_meta)
+    return block_or_observe(mode, *found, ev_meta, hard=True) if found else 0
 
 
 def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, mode: str) -> int:

@@ -13,7 +13,8 @@ other, or the documentation with the code, lives here:
   - the README graphics, the walkthrough page and the demo session build with no docs/archive/ (RK-060);
   - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), and the
     published record, docs/examples/test-results-1.0.3.json, never changes (REG-056);
-  - a records repository made from the starter passes the starter's own checks once it is in use (REG-060).
+  - a records repository made from the starter passes the starter's own checks once it is in use (REG-060);
+  - the plugin's hook runs those checks before each git commit in such a repository (REG-058).
 
 Standard library only. Run from anywhere: python3 -I tests/test_repository.py
 """
@@ -383,6 +384,46 @@ class TestStarterRepositoryInUse(unittest.TestCase):
                 self.assertEqual(failed, [], f"{len(failed)} of the starter's {count} tests fail in a repository {state}")
                 self.assertRegex(p.stderr[-200:], rf"\nRan {count} tests in [\d.]+s\n\nOK\n$")   # and none is skipped
                 self.assertEqual(p.returncode, 0)
+
+    def test_reg058_the_hook_checks_the_commits_of_an_adopted_copy(self):
+        """The commit gate of the plugin with the tools that the starter ships, on what each commit will hold."""
+        repo = self.new_repository("in-use")
+        self.put_to_use(repo)
+        ledger, token = "records/WORK_LEDGER.csv", "ghp" + "_" + "1234567890abcdefghijklmnopqrstuvwxyz1234"
+        broken = f"echo 'RK-05,1,Print the menu,Done partial,Owner,x,2027-02-09' >> {ledger}; "
+        sums = "bash records/tools/refresh_sums.sh > /dev/null; "
+        for change, commit, code, words in [
+                ("echo '# Menu' > docs/menu.md", "git add -A && git commit -qm 'the menu'", "", ""),
+                ("echo '- Open at nine.' >> records/workstreams/tea-shop/STATE.md; " + sums,
+                 "git commit -qam \"$(cat <<'EOF'\nOpening hours\n\nIt's from msg-9; git push later.\nEOF\n)\"",
+                 "", ""),
+                (broken, "git commit -am x", "RECORDS_CHECK_FAILED", "worktree"),
+                (broken + sums, f"git -C docs commit -m x ../{ledger} ../records/SHA256SUMS",
+                 "RECORDS_CHECK_FAILED", "RK-05"),
+                (broken + sums + f"git add .; git show HEAD:{ledger} > {ledger}; " + sums, "git commit -m x",
+                 "RECORDS_CHECK_FAILED", "RK-05"),
+                (f"echo {token} > docs/key.md; git add docs; rm docs/key.md", "git commit -m x", "PRIVACY_CHECK_FAILED",
+                 "docs/key.md:1"),
+                (f"mkdir old; echo '# {token}' > old/rk_validate.py; git add old", "git commit -m x",
+                 "PRIVACY_CHECK_FAILED", "old/rk_validate.py:1"),
+                ("git rm -q records/tools/privacy_check.py; " + sums + "git add records", "git commit -m x",
+                 "RECORDS_CHECK_MISSING", "privacy_check.py"),
+                ("echo '# Prices' > docs/prices.md", sums + "git add -A; git commit -m x", "COMMIT_NOT_CHECKED",
+                 "refresh_sums.sh")]:
+            with self.subTest(change=change, commit=commit):
+                self.do(repo, "bash", "-c", change)
+                p = subprocess.run(
+                    [sys.executable, str(ROOT / "plugins/rk-guard/hooks/rk_guard.py")], cwd=str(repo), text=True,
+                    capture_output=True, timeout=60, env={**self.env, "RK_STATE_DIR": str(self.tmp / "state")},
+                    input=json.dumps({"hook_event_name": "PreToolUse", "session_id": "commit", "cwd": str(repo),
+                                      "tool_name": "Bash", "tool_input": {"command": commit}}))
+                self.assertEqual(p.returncode, 2 if code else 0, p.stderr)
+                self.assertIn(f"RK_GUARD[{code}]" if code else "", p.stderr)
+                self.assertIn(words, p.stderr)
+                self.assertNotIn(token, p.stderr)
+                if not code:
+                    self.do(repo, "bash", "-c", commit)
+                self.do(repo, "bash", "-c", "git reset -q --hard && git clean -qfd")
 
     def test_reg060_fixture_matches_the_template_examples(self):
         """The tool tests bring their own example records: the ones the starter ships, byte for byte."""

@@ -19,7 +19,7 @@ ran.
 | `SessionStart` (fresh) | A boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
 | `SessionStart` (after compaction) | The recovery obligations still open | never | never | — | opens recovery if `PreCompact` did not run |
 | `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
-| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; a push to `main`, a force push or a merge without the owner's go, and any change of a repository's settings or protection ([one-way doors](#one-way-doors-reg-067)); a commit whose records, validator or privacy check fails or does not finish in time | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
+| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; a push to `main`, a force push or a merge without the owner's go, and any change of a repository's settings or protection ([one-way doors](#one-way-doors-reg-067)); a commit whose records or privacy check fails, is missing or does not finish in time, or whose files the text leaves open ([commits](#commits-reg-058)) | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
 | `PostToolUse` | — | never | never | — | a successful read of a required records file, a records check, a skill load, what a live read returned (a plain `gh api` GET, a GitHub connector read); a failed or unrecognised result never counts |
 | `Stop` (local CLI only) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
 
@@ -122,6 +122,48 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 
 **What it blocks although nothing would happen**: a push that git itself would refuse, `--dry-run`, and text that the
 reader cannot follow (an open quote, `select`, `coproc`) when its words name a push or a merge.
+
+---
+
+## Commits (`REG-058`)
+
+In a repository with records, every `git commit` of a Bash call is checked before the call runs, however it is written
+(`git -C`, `sh -c`, an alias, a full path) and from whatever folder. Git builds the files that the commit will hold in a
+temporary folder: what is staged, the `git add` commands in front of it in the same call, and what `-a`, `-i`, `--amend` or
+file names bring in. The plugin's own validator and the repository's `privacy_check.py` run on exactly that. The privacy
+check also still runs on every file in the folder, as before. The repository itself stays as it is. Records of a kit from
+before 1.0.3, without `rk-config.json`, are still checked by their own `check_records.sh` on the files in the folder.
+
+| The commit | What the hook does |
+|---|---|
+| The records or the privacy check fails, or does not finish within 20 seconds | blocks |
+| `rk-config.json`, `privacy_check.py` or the validator is missing, or the commit would take one of the first two out of the repository | blocks |
+| Another command runs before it in the same call and may change a file: a test run, a script, `sed -i`, `git pull`, a redirect into the repository | blocks: run the commit in a call of its own |
+| The text does not say which files it holds (`git commit $FILES`, `-p`), or which repository it goes to while records are near (`git -C "$DIR" commit`) | blocks, and the message says how to write it |
+| Commands that change no file run before it: reading and searching, `git add`, `git status`, `git diff`, `git fetch`, `git push`, a new branch, the records checks themselves | checks the commit |
+| It goes to a repository without records | leaves it alone |
+
+So `bash records/tools/refresh_sums.sh && git add -A && git commit -m "..."` takes two calls: first the script, then
+`git add` and the commit.
+
+**What it does not see.**
+
+- Commits that other git commands make: `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`.
+- Commits by a script file, by another program, through the GitHub API or a connector, and in a shell on another machine.
+- What the git hooks of the repository change in a commit.
+- Records in a folder beside the one that the commit starts in. It looks in that folder, in the folder of the shell and of
+  the session, and in every folder above them.
+- Records that the same call only just creates, such as the first commit after `cp -r .../records .`.
+- Records that git ignores: `git commit -a` checks the files in the folder and says so; other commits are blocked.
+- A records folder without `records/tools/` has no privacy check. The validator still runs, and the hook says what is
+  missing.
+
+The records check on GitHub (`verify-records`) runs on every pull request, whatever made its commits. It stays the
+authoritative control.
+
+**What it blocks although nothing would be wrong**: `npm test && git commit`, a commit behind a program that it does not
+know (`poetry run git commit`), a second commit in the same call that amends the first one or names files, and text that
+the reader cannot follow.
 
 ---
 

@@ -845,6 +845,23 @@ class TestStage5Schemas(Base):
         (repo / "records" / "evidence" / "ok.md").write_text("reviewed text\n", encoding="utf-8")
         self.ok(run([sys.executable, "-I", "records/tools/privacy_check.py"], repo))
 
+    def test_reg058_privacy_check_reads_the_tools_too(self):
+        """No name of a file keeps a secret out of the scan, and no tool needs an exception."""
+        repo = self.make_repo_copy()
+        fake_token = "ghp" + "_" + "1234567890abcdefghijklmnopqrstuvwxyz1234"
+        for name in ("records/tools/privacy_check.py", "records/tools/rk_validate.py", "records/tools/check_records.sh",
+                     "records/tools/tests/test_starter_tools.py", "docs/rk_validate.py", "check_records.sh"):
+            with self.subTest(name=name):
+                p = repo / name
+                before = p.read_bytes() if p.exists() else b""
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(before + f"\n# {fake_token}\n".encode())
+                r = run([sys.executable, "-I", "records/tools/privacy_check.py"], repo)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(f"SECRET_DETECTED: {name}:", r.stderr)
+                p.write_bytes(before)
+        self.ok(run([sys.executable, "-I", "records/tools/privacy_check.py"], repo))
+
 
 # ------------------------------------------------------------------------------------------- kept from 1.0.2
 

@@ -2936,7 +2936,7 @@ class TestShellReader(unittest.TestCase):
         self.sh = _load_shell_reader()
 
     def read(self, text, folder="/w", **disk):
-        return self.sh.read(text, folder=folder, env={"HOME": "/home/u"}, **disk)
+        return self.sh.read(text, folder=folder, env={"HOME": "/home/user"}, **disk)
 
     def words(self, text):
         return [" ".join(c.args).replace("\0", "?").replace("\1", "@") for c in self.read(text).commands]
@@ -2958,7 +2958,7 @@ class TestShellReader(unittest.TestCase):
             ("echo a#b c", ["echo a#b c"]),
             ("git push>/dev/null 2>&1 origin main </dev/null", ["git push origin main"]),
             ("git push origin main&>log&& x", ["git push origin main", "x"]),
-            ("git push $A$B x; eval \"git push $A$B\"", ["git push ? x", "git push ?"]),
+            ("git push $A$B x; eval \"git push $A$B\"", ["git push ? x", "eval ?", "git push ?"]),
             ("2>&1 git push 3>x", ["git push"]),
             ("", []),
             ("   \n # only a comment\n", []),
@@ -3032,7 +3032,7 @@ class TestShellReader(unittest.TestCase):
              ["git push origin main", "git push origin main", "git push x"]),
             ("A=(origin main); git push \"${A[@]}\"; A+=(x); git push ${A[*]} $A",
              ["git push origin main", "git push origin main x origin"]),
-            ("cd \"$HOME\" && ls ~/x", ["cd /home/u", "ls /home/u/x"]),
+            ("cd \"$HOME\" && ls ~/x", ["cd /home/user", "ls /home/user/x"]),
             ("f() { local r=$1; shift; git push \"$r\" \"$@\"; }; f origin main",
              ["local r=origin", "shift", "git push origin main"]),
             ("B=main; f() { local B=dev; }; f; git push origin $B", ["local B=dev", "git push origin main"]),
@@ -3190,7 +3190,7 @@ class TestShellReader(unittest.TestCase):
                 ("cd /x || exit; git x; cd .. ; git y", ["/x", "/"]),
                 ("cd $D && git x; cd /y; git y", ["None", "/y"]),
                 ("cd a && cd - && git x", ["/w"]),
-                ("cd && git x; cd ~/r && git y", ["/home/u", "/home/u/r"]),
+                ("cd && git x; cd ~/r && git y", ["/home/user", "/home/user/r"]),
                 ("pushd a; git x; popd; git y", ["/w/a", "/w"]),
                 ("cd a | cat; git x", ["/w"]),
                 ("cd a & git x", ["/w"]),
@@ -3386,6 +3386,14 @@ class TestShellReader(unittest.TestCase):
                 ("echo x > a 2>&1", ["a"]), ("echo x >> \"b c\" 2>e", ["b c", "e"]), ("x &> l", ["l"]),
                 ("x >| f <in", ["f"]), ("x 2>/dev/null", ["/dev/null"]), ("x > $F", ["\0"]), ("x <> f", ["f"]),
                 ("{ x; } > g", ["g"]), ("for i in 1; do x; done > h", ["h"]),
+                # What a shell, a function or a wrapper prints comes from the commands that it runs.
+                ("bash -c 'x; y' > a", ["a", "a"]), ("f() { x; y > b; }; f > a", ["a", "b", "a"]),
+                ("eval x > a", ["a"]), ("sudo sh -c x > a", ["a"]), ("su -c x me > a", ["a"]),
+                ("bash <<< x > a", ["a"]), ("git -c alias.k='!x' k > a", ["a"]), ("find . -exec x {} + > a", ["a", "a"]),
+                ("flock l x > a", ["a", "l"]), ("timeout 5 x > a", ["a"]), ("bash -c 'x > a'", ["a"]),
+                ("ssh h x > a", ["a"]), ("{ ssh h x; } > a", ["a"]), ("trap x EXIT > a", ["a"]),
+                ("bash -c '' > a", ["a"]), ("eval '' > a", ["a"]), ("env time -o a x", ["a"]),
+                ("env time -o a x > b", ["b", "a"]),
         ]:
             with self.subTest(text=text):
                 self.assertEqual([w for c in self.read(text).commands for w in c.writes], want)
@@ -3648,7 +3656,8 @@ class TestReg067OneWayDoors(unittest.TestCase):
                         "git checkout -b t2 && git push -u origin t2", "git -c push.default=simple push origin topic",
                         "git worktree add ../w -b w && cd ../w && git push -u origin w"], "upstream")
         self.check(["unknown"], ["git -c branch.autoSetupMerge=always checkout -b t2 && git push -u origin t2",
-                                 "git config branch.autoSetupMerge always; git checkout -b t2; git push -u origin t2"], "upstream")
+                                 "git config branch.autoSetupMerge always; git checkout -b t2; git push -u origin t2"],
+                                 "upstream")
         self.check([], ["git checkout -b t2 origin/main && git push -u origin t2"], "topic")
         self.check(["push"], ["git push origin main"], "nothing")
         self.check(["push"], ["git -c remote.origin.push=refs/heads/other:refs/heads/main push",
@@ -4274,8 +4283,12 @@ class TestReg058CommitGate(unittest.TestCase):
             "git ci -qm x docs/a*", "git -c alias.k='commit -qm x' k docs/?.md docs/deep/*",
         ], *self.DIRTY)
         self.same(["git commit -qm x a.md", "git commit -qm x .", "git commit -qam x", "git commit -qi b.md -m x",
-                   "git commit -qm x :/notes.md", "git -C .. commit -qm x docs/a.md", "git commit -qm x ':!a.md'"],
+                   "git commit -qm x :/notes.md", "git -C .. commit -qm x docs/a.md", "git commit -qm x ':!a.md'",
+                   "git commit -qm x ':/!docs/a.md'", "git commit -qm x ':(top,exclude)docs/a.md' ':^../nothing'"],
                   *self.DIRTY, folder="kit/docs")
+        self.same(["git commit -qm x -- docs/deep/c.md ':!notes.md'", "git commit -qm x docs/ ':!abcd/a.md'",
+                   "GIT_LITERAL_PATHSPECS=0 git commit -qm x docs/deep/c.md ':!notes.md'"],
+                  *self.DIRTY, "git rm -q docs/deep/c.md")
         self.same(["git commit -qm x --pathspec-from-file=../list",
                    "git commit -qm x --pathspec-from-file=../list0 --pathspec-file-nul"], *self.DIRTY,
                   "printf 'docs/a.md\\r\\nnotes.md' > ../list; printf 'notes.md\\0docs/a.md\\0' > ../list0")
@@ -4316,6 +4329,11 @@ class TestReg058CommitGate(unittest.TestCase):
                   "echo y > \"$f\"; done")
         self.same(["git commit -qam x", "git commit -qm x docs"],  # files that git leaves out of the folder
                   "git update-index --skip-worktree docs/b.md; rm docs/b.md; echo new > docs/a.md")
+        self.same(["git commit -qam x", "git commit -qm x docs/a.md", "git commit -qi docs/a.md -m x"], *self.DIRTY,
+                  "git update-index --assume-unchanged docs/a.md")  # git commit FILE looks at such a file all the same
+        self.same(["git commit -q --allow-empty -m x docs", "git add docs; git commit -q --allow-empty -m x"],
+                  "git update-index -q --refresh; git config filter.up.clean 'tr a-z A-Z'; "
+                  "echo '*.md filter=up' > .gitattributes")  # git keeps what it has as long as a file looks the same
 
     def test_reg058_first_commits_worktrees_and_other_git_folders(self):
         fresh = "rm -rf .git && git init -q --template= -b main . && git add docs && echo new > docs/a.md"
@@ -4355,7 +4373,12 @@ class TestReg058CommitGate(unittest.TestCase):
             "find . -name '*.md' | sort | head; git commit -qam x", "git tag v0 && git commit -qam x",
             "find . -name '*.md' -exec cat {} +; git commit -qam x", "git fetch 2>/dev/null; git commit -qam x",
             f"'{sys.executable}' -I records/tools/privacy_check.py . ; git commit -qam x",
+            f"'{sys.executable}' -I '{self.validator}' check >/dev/null; git commit -qam x",
             "X=\"$(git rev-parse --short HEAD)\"; echo \"$X\"; command -v git >/dev/null && git commit -qam \"$X\"",
+            "mkdir -p docs/fresh && cd docs/fresh && git commit -qam x",
+            "cd docs && git add a.md\ngit commit -qm x", "unset X GITHUB_TOKEN; git commit -qam x",
+            "git -c core.sshCommand='ssh -i k' fetch -q 2>/dev/null; git -c diff.renames=false diff --stat; "
+            "git commit -qam x",
         ], *self.DIRTY)
 
     # ---- which repository
@@ -4369,7 +4392,8 @@ class TestReg058CommitGate(unittest.TestCase):
                     "command git commit -m x", "sudo git commit -m x", "eval 'git commit -m x'", "\"$GIT\" commit -m x",
                     "git-commit -m x", "git ci -m x", "git commit \\\n -m x", "git commit -m x | tail -1",
                     "if true; then git commit -m x; fi", "git -C ../plain/../kit commit -m x", "'git' \"commit\" -m x",
-                    "git commit --dry-run", "git --no-pager commit -m x", "nohup git commit -m x > /dev/null"],
+                    "git commit --dry-run", "git --no-pager commit -m x", "nohup git commit -m x > /dev/null",
+                    "cd nothing; git commit -m x"],
             "kit/records": ["git commit -m x"], "kit/records/tools": ["git commit -m x"],
             "kit/docs": ["git commit -m x"],
             "out": ["git -C link/.. commit -m x"],
@@ -4392,12 +4416,32 @@ class TestReg058CommitGate(unittest.TestCase):
                 ".": ["cd kit/proj && git commit -am x", "git -C kit/proj/src commit -am x"]}.items():
             self.blocked(texts, folder=folder, place=place, code="RECORDS_CHECK_FAILED")
 
+    def test_reg058_records_that_are_no_part_of_the_repository(self):
+        """Records that git ignores were never in a commit. git commit -a is checked on the files, as before 1.0.4. The
+        records of a repository inside another one belong to the inner one."""
+        place = self.place("git rm -rq --cached records; echo records >> .gitignore; git add .gitignore; "
+                           "git commit -qm x")
+        self.passes(["git commit --allow-empty -am x"], place=place)
+        gate = self.commits("git commit --allow-empty -am x", place / "kit")
+        self.assertIsNone(gate.check(self.validator, 20.0, 0.05, False))
+        self.assertIn("records/rk-config.json is not in the repository", gate.note)
+        self.blocked(["git commit --allow-empty -m x", "git commit --allow-empty -m x docs"], place=place,
+                     code="RECORDS_CHECK_MISSING", words="records/rk-config.json")
+        self.sh(place / "kit", self.BROKEN)
+        self.blocked(["git commit --allow-empty -am x"], place=place, code="RECORDS_CHECK_FAILED", words="worktree")
+        place = self.place("git init -q --template= -b main .. && git -C .. commit -q --allow-empty -m x",
+                           self.BROKEN + "; git add records")
+        self.passes(["git -C .. commit --allow-empty -m x", "cd .. && git add kit && git commit -m x"], place=place)
+        place = self.place("cd records && git init -q --template= -b main . && git add . && git commit -qm x",
+                           self.BROKEN)
+        self.blocked(["cd records && git commit --allow-empty -am x"], place=place, code="RECORDS_CHECK_FAILED")
+
     def test_reg058_other_repositories_are_left_alone(self):
         place = self.place(self.BROKEN + "; git add records")
         for folder, texts in {
             "kit": ["git -C ../plain commit --allow-empty -m x", "cd ../plain && git commit --allow-empty -m x",
                     "cd ../plain; npm test; git add -p; git commit -m \"$M\"", "echo 'git commit -m x'",
-                    "git log --grep='git commit'", "mkdir ../new; cd ../new; git init; git commit --allow-empty -m x",
+                    "git log --grep='git commit'", "mkdir ../new && cd ../new && git init && git commit --allow-empty -m x",
                     "git commit --help"],
             "plain": ["git commit --allow-empty -m x", "make && git commit -am x", "git -C \"$REPO\" commit -m x",
                       "cd \"$(cat where)\" && git commit -am x"],
@@ -4421,7 +4465,8 @@ class TestReg058CommitGate(unittest.TestCase):
 
     def test_reg058_a_commit_after_something_unknown_is_blocked(self):
         self.blocked([
-            ("npm test && git commit -qm x", "npm"), ("python3 fix.py; git add -A; git commit -m x", "python3"),
+            ("npm test && git commit -qm x", "npm runs"), ("python3 -c 'x y'; git commit -m x", "python3 runs"),
+            ("python3 -I tools/fix.py a; git add -A; git commit -m x", "fix.py runs"),
             "echo x > records/STATE.md && git commit -am x", "echo x >> notes.md; git add -A; git commit -m x",
             "cat > docs/a.md <<'EOF'\nx\nEOF\ngit add docs/a.md\ngit commit -m x",
             "date | tee docs/a.md; git commit -am x",
@@ -4439,14 +4484,17 @@ class TestReg058CommitGate(unittest.TestCase):
             "echo x > $F; git commit -am x",
             f"echo x > {self.tmp}/link/docs/a.md; git commit -am x", "echo x > .git/index; git commit -m x",
             "echo '[core]' >> ~/.gitconfig; git commit -am x", "touch new.md; git add -A; git commit -m x",
-            "bash records/tools/refresh_sums.sh && git add -A && git commit -m x",
+            ("bash records/tools/refresh_sums.sh && git add -A && git commit -m x", "refresh_sums.sh runs"),
             f"'{sys.executable}' -I records/tools/rk_validate.py refresh-sums; git commit -am x",
+            f"'{sys.executable}' -I '{self.validator}' refresh-sums; git commit -am x",
             "make | git commit -m x", "git commit -m \"$(make)\"", "git commit -m x $(make)",
             "eval \"$X\"; git commit -m x",
             "git commit -F <(make)", "trap 'make' DEBUG; git commit -m x", "git commit -am x > docs/a.md",
             "git commit -am x | tee docs/a.md", "{ git commit -am x; } > docs/a.md",
             "X=$(git commit -am x) > docs/a.md",
             "f() { trap 'make' EXIT; }; f; git commit -m x", "uniq notes.md docs/a.md; git commit -am x",
+            "git -C notes.md -C .. add -A; git commit -am x", "git -c core.sshCommand=./x -c a.b=c log; git commit -m x",
+            "git push --receive-pack=./x ../plain; git commit -m x", "git fetch --upload-pack=./x; git commit -m x",
             "> docs/a.md; git commit -am x", "{ X=1; } > docs/a.md; git commit -am x", "flock docs/k git commit -m x",
             "{ git commit -m x; } > \"$(make)\"", "git commit -F - <<EOF\n$(make)\nEOF", "ls <(make); git commit -m x",
             "true | trap 'make' EXIT; git commit -m x", "alias ls='make'; ls; git commit -m x",
@@ -4546,6 +4594,23 @@ class TestReg058CommitGate(unittest.TestCase):
         got = self.check("git commit --allow-empty -m x", self.place() / "kit", validator=None)
         self.assertTrue(got.startswith("RECORDS_CHECK_MISSING: "), got)
 
+    def test_reg058_what_cannot_be_checked_in_full_is_blocked(self):
+        self.blocked([("git commit -m x", "too large")], "dd if=/dev/zero of=docs/big bs=1048576 count=65 2>/dev/null; "
+                                                         "git add docs")
+        place = self.place()
+        (place / "kit" / "temp").mkdir()
+        with unittest.mock.patch.object(tempfile, "tempdir", str(place / "kit" / "temp")):
+            self.assertIn("TMPDIR", self.check("git commit --allow-empty -m x", place / "kit"))
+        self.assertEqual(os.listdir(place / "kit" / "temp"), [])
+        # The hook itself was started with settings of git, and the text may take them away.
+        given = {"GIT_DIR": str(place / "plain" / ".git"), "GIT_WORK_TREE": str(place / "plain")}
+        for text in ("unset GIT_DIR GIT_WORK_TREE; git commit --allow-empty -m x", "GIT_DIR=.git; git commit -m x",
+                     "env -u GIT_DIR git commit -m x", "env -i git commit -m x", "sudo git commit -m x",
+                     "unset ${!GIT_*}; git commit -m x", "export -n GIT_DIR; git commit -m x"):
+            with self.subTest(text=text):
+                self.assertIn("which repository", self.check(text, place / "kit", **given))
+        self.assertEqual(self.check("git commit --allow-empty -m \"$GIT_DIR\"", place / "kit", **given), "")
+
     def test_reg058_a_commit_cannot_take_the_records_out_of_the_check(self):
         for setup, text in [
                 ("git rm -q records/rk-config.json", "git commit -m x"),
@@ -4573,8 +4638,9 @@ class TestReg058CommitGate(unittest.TestCase):
     # ---- the gate itself
 
     def test_reg058_the_gate_changes_nothing(self):
-        def state(place):
-            return {str(p.relative_to(place)): (p.lstat().st_mtime_ns, os.readlink(p) if p.is_symlink() else
+        def state(place):  # git renews the time of an object that is there already, like the commit itself
+            return {str(p.relative_to(place)): (0 if "objects" in p.parts else p.lstat().st_mtime_ns,
+                                                os.readlink(p) if p.is_symlink() else
                                                 hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "")
                     for p in place.rglob("*")}
 
@@ -4582,7 +4648,8 @@ class TestReg058CommitGate(unittest.TestCase):
         place = self.place(*self.DIRTY, f"mkdir -p .git/hooks; for h in pre-commit post-index-change commit-msg watch; "
                                         f"do printf '#!/bin/sh\\necho $0 >> {ran}\\n' > .git/hooks/$h; "
                                         "chmod +x .git/hooks/$h; done",
-                           "rm docs/new.md", "sleep 0.02; git config core.fsmonitor .git/hooks/watch; git status")
+                           "rm docs/new.md", "sleep 0.02; git config core.fsmonitor .git/hooks/watch; "
+                                             "git update-index -q --refresh")
         self.assertTrue(ran.exists())  # the hooks do run when git is asked in the usual way
         ran.unlink()
         before, scratch = state(place), self.tmp / "scratch"
@@ -4665,10 +4732,13 @@ class TestReg058CommitGate(unittest.TestCase):
                      "for i in 1; do x || continue; a; c; done", "f() { x || return; a; c; }; f",
                      "x || exit; a; y || exit; c",
                      "a; f() { x; }; f; c", "a; bash <<< c", "a; trap 'x' EXIT; c", "trap 'c' EXIT; a",
+                     "cd docs && a; c", "cd docs && cd .. && a\nc",
                      "x | { a; c; }"]:
             with self.subTest(text=text):
                 self.assertTrue(ran(text))
         for text in ["x && a; c", "x || a; c", "x || a && c", "a && x; y || a && c", "if x; then a; fi; c",
+                     "cd $X && a; c", "x && cd docs && a; c", "cd docs && x && a; c", "cd docs || a; c",
+                     "exit && a; c",
                      "if x; then a; else c; fi", "if x; then a; elif y; then c; fi", "a & c", "a | c",
                      "x | a | c", "for f in $X; do a; done; c", "while x; do a; done; c",
                      "for i in 1 2; do x || continue; a; done; c", "for i in 1 2; do x && break; a; done; c",

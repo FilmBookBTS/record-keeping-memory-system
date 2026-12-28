@@ -28,6 +28,7 @@ ALLOWED_NAMES = {"SCOPE", "SHA256SUMS", "LICENSE", "CODEOWNERS", ".gitignore", "
                  ".editorconfig"}
 MAX_FILE_BYTES = 5 * 1024 * 1024
 
+# Every file is read, this one as well, so a pattern must not match its own text (REG-058).
 SECRET_RE = re.compile(
     r"(ghp_[A-Za-z0-9]{30,}"
     r"|github_pat_[A-Za-z0-9_]{30,}"
@@ -40,7 +41,6 @@ SECRET_RE = re.compile(
 )
 
 SKIP_DIRS = {".git", "__pycache__", ".venv", "node_modules"}
-SKIP_SELF = {"privacy_check.py", "check_records.sh", "test_starter_tools.py", "rk_validate.py"}
 
 
 def allowed_name(fn: str) -> bool:
@@ -85,8 +85,6 @@ def scan_repo(root: Path) -> list[str]:
                 text = raw.decode("utf-8")
             except UnicodeDecodeError:
                 issues.append(f"UNAPPROVED_CONTENT: {rel} (not UTF-8 text)")
-                continue
-            if fn in SKIP_SELF:
                 continue
             for n, line in enumerate(text.splitlines(), 1):
                 if SECRET_RE.search(line):

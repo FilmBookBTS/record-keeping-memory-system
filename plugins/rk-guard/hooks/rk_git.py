@@ -59,6 +59,7 @@ _ASKED = (r"^(alias\..*|push\.default|remote\.pushdefault|remote\..*\.(push|mirr
 _ASKED_RE = re.compile(_ASKED, re.I)
 # The settings that decide what is pushed.
 _AIMS = re.compile(r"push\.default|remote\..*\.(?:push|mirror)|branch\.(?:.*\.merge|autosetupmerge)", re.I)
+_COMMIT = re.compile(r"(?:^|[;&|\n`(\s])git\s+(?:-[^\s]+\s+)*commit\b")  # the gate for commits before REG-058
 # Words of a text that can make a repository where there is none yet.
 _MAKES = re.compile(r"\b(?:clone|init|worktree|submodule|fork|create|cp|mv|rsync|tar|unzip|ln)\b")
 
@@ -324,14 +325,16 @@ class Repos:
 
 class Call:
     """The text of one Bash call that starts in FOLDER with the environment ENV. FOLDER is None when it runs on another
-    machine."""
+    machine. REPOS: what git has already said. The text is then read as zsh reads it."""
 
-    def __init__(self, text, folder, env):
+    def __init__(self, text, folder, env, repos=None):
         here = folder is not None
-        self.text, self.folder, self.repos = text, os.path.normpath(folder or "/") if here else None, Repos(env, here)
+        self.text, self.folder, self.env = text, os.path.normpath(folder or "/") if here else None, env
+        self.repos, self.zsh = repos or Repos(env, here), repos is not None
         self.makes = _MAKES.search(text) is not None
         known = {k: v for k, v in env.items() if here and (k in ("HOME", "CDPATH") or k.startswith("GIT_"))}
-        self.script = sh.read(text, self.folder, known, os.path.isdir, self.top, self.repos.has_branch, self.alias)
+        self.script = sh.read(text, self.folder, known, os.path.isdir, self.top, self.repos.has_branch, self.alias,
+                              self.zsh)
         self.new = []          # the folders in which the text makes a repository
         self.switches = False  # whether the text may switch a branch
         self.changes = False   # whether it changes a setting that decides what is pushed
@@ -339,6 +342,24 @@ class Call:
         self.asked = []        # the commands that print the name of the current branch
         for command in self.script.commands:
             self.notice(command)
+
+    # ---- the commits (rk_commit.py)
+
+    def names_commit(self):
+        """How often the words git commit stand where a shell may run them, also in a program that is not known."""
+        return len(_COMMIT.findall(self.script.masked))
+
+    def may_commit(self):
+        """Whether the text may run a git commit on this machine. Without one rk_commit.py is not needed at all."""
+        if self.folder is None:
+            return False
+        calls = [sh.git_call(c) for c in self.script.commands if not c.away]
+        return any(call and (call.sub in ("commit", "commit-tree") or UNKNOWN in call.sub and "commit" in call.rest)
+                   for call in calls) or self.names_commit() > 0 or not self.script.sure and "commit" in self.text
+
+    def commits(self):
+        """The commits of the text, ready to be checked."""
+        return load("rk_commit").Commits(self, sh, _split)
 
     # ---- what the shell reader asks
 
@@ -847,10 +868,12 @@ class Call:
     # ---- the whole text
 
     def doors(self):
-        """Every door in the text."""
+        """Every door in the text. On a Mac zsh runs it, so what zsh would do counts too."""
         found = [door for command in self.script.commands for door in self.one(command)]
         if not self.script.sure:
             found += self.words()
+        if self.script.differs and not self.zsh:
+            found += Call(self.text, self.folder, self.env, self.repos).doors()
         return list({(door.kind, door.what): door for door in reversed(found)}.values())[::-1]
 
     def words(self):

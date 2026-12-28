@@ -49,6 +49,10 @@ Choose the setup that matches where you work:
    [the current file](../starter-template/records/tools/tests/test_starter_tools.py), then run
    `bash records/tools/refresh_sums.sh`.
 
+   When Claude does this, `refresh_sums.sh` and the commit are two calls. The hook checks what a commit will hold before
+   the call runs, so it refuses a commit behind a command that changes files
+   ([what it checks](LIMITATIONS.md#commits-reg-058)).
+
 ### Step C — Create Your Claude Project & Scheduled Audit (3 minutes)
 1. Create one Project in Claude Code Projects Beta connected to your private records repo.
 2. Paste **Template A** from [docs/PROMPT_TEMPLATES.md](PROMPT_TEMPLATES.md) into **Project Instructions**.
