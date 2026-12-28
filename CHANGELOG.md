@@ -77,6 +77,13 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **The records are found from every folder of the repository** (`REG-074`): the gates looked for `records/` in the folder
   that the shell was in, so they were off after `cd src`. A folder that is only named `records` no longer asks for a
   re-read that nothing can finish.
+- **One refusal names everything, and "not checked yet" covers its own statement** (`REG-068`): the check for finished
+  items ended the evaluation of a reply, so the checks behind it were neither made nor logged. One "not checked yet"
+  anywhere in a reply excused every statement in it, and one "completed" switched the check for finished items off.
+  Every reply check now looks at every reply, and one refusal names all findings. As before, a soft finding refuses the
+  same text twice; the third attempt passes when nothing hard is left. "not checked yet" excuses the statement or
+  question that it stands in or right behind, and the refusal quotes the ones that are left
+  ([what it covers](docs/LIMITATIONS.md#several-findings-in-one-reply-reg-068)).
 - **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing
   showed it. The build is the SHA-256 of a list of the files that decide what the plugin does. The hook tells it to
   Claude at the start of a session, and `rk_guard.py --compat` prints it. A release carries the list as `FILES.sha256`,

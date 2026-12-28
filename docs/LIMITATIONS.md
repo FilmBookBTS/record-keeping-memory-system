@@ -10,9 +10,9 @@ nothing checks it). This page says which is which. Host by host coverage is in
 ## Hook events, one by one (Codex `RK-030`)
 
 "Blocks" means the tool call is refused with exit code 2. "Soft" means a block that the same reply can pass on
-its third attempt; every such pass is kept as an `UNRESOLVED` exception in the hook's audit log. "Advisory" means
-the hook adds a note to the model's context and never blocks. "Observes" means state is updated after the tool
-ran.
+its third attempt ([when there are several](#several-findings-in-one-reply-reg-068)); every such pass is kept as an
+`UNRESOLVED` exception in the hook's audit log. "Advisory" means the hook adds a note to the model's context and
+never blocks. "Observes" means state is updated after the tool ran.
 
 | Event | Injects context | Blocks (hard) | Blocks (soft) | Advisory | Observes |
 |---|---|---|---|---|---|
@@ -85,6 +85,32 @@ the owner, repository and number. A very long answer that the host cuts off is n
 **Where it runs.** Only where rk-guard is enabled: a `records/` folder, `RK_GUARD_ENABLED=1`, or the
 `rk_enabled.json` marker file. A Coordinator without any of these is not protected. The SessionStart message says
 whether the reply gates are on, and why. The skill rule and the hand-over rule are guidance.
+
+---
+
+## Several findings in one reply (`REG-068`)
+
+Every reply check looks at every reply. One refusal names all that they found, each finding on a line of its own, and
+each one is logged. A soft finding refuses the same text twice. At the third attempt the text passes when only soft
+findings are left, and all of them are logged as `UNRESOLVED`. As long as a hard one is left, nothing passes.
+
+**What "not checked yet" covers.** In the check for status claims and questions these words stand in for a source, for
+the statement or question that they stand in or right behind, and for no other one: "The launch is still open (not
+checked yet)." or "The launch is still open. Not checked yet." A row of a table counts as one statement, and a heading
+goes by the list or the paragraph below it. The refusal quotes each statement that is left. For claims about live
+systems the words count [only in the same clause](#live-state-claims-reg-055).
+
+**What the check does not do.**
+
+- In front of a statement ("Not checked yet: the launch is still open"), on another line and in a heading above a list
+  the words excuse nothing. The sentence behind a statement counts only when it says nothing else. "I have not checked
+  yet whether that is still true." and "Not checked yet, sorry." do not count.
+- Of two statements joined by "and" the words excuse the one right before them. Say them in each.
+- It goes by wording, so a rare sentence is misread. "Current status: ST-04: done, ST-05 (not checked yet)." passes
+  as a whole, and "The next step, should I publish the site? Not checked yet." is refused.
+- When the words occur in a reply, quoted lines (`>`) and code are not looked at.
+- "Already done", "marked done" and "completed" switch the check for finished items off for the sentence they stand in.
+  "SH-01 was completed, please finish it again" passes.
 
 ---
 
