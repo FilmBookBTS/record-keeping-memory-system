@@ -837,7 +837,7 @@ class TestStarterRepositoryInUse(RecordsRepository):
         for change, commit, code, words in [
                 ("echo '# Menu' > docs/menu.md", "git add -A && git commit -qm 'the menu'", "", ""),
                 ("echo '- Open at nine.' >> records/workstreams/tea-shop/STATE.md; " + sums,
-                 "git commit -qam \"$(cat <<'EOF'\nOpening hours\n\nIt's from msg-9; git push later.\nEOF\n)\"",
+                 "git commit -qam \"$(cat <<'EOF'\nOpening hours\n\nAs msg-9 says; git push later.\nEOF\n)\"",
                  "", ""),
                 (broken, "git commit -am x", "RECORDS_CHECK_FAILED", "worktree"),
                 (broken + sums, f"git -C docs commit -m x ../{ledger} ../records/SHA256SUMS",
