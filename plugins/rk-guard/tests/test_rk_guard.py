@@ -7521,6 +7521,124 @@ class TestCardsThreadsAndState(RecoveryCase):
         self.assertEqual(sorted(p.name for p in self.state_dir.glob("*audit*")), [])
 
 
+class TestReg011BoundThreads(RecoveryCase):
+    """REG-004 and REG-011: a thread that changes a first file of a workstream belongs to it from then on. One that has
+    looked into the registry or into two workstreams looks after all of them."""
+
+    STORE, PODCAST = "records/workstreams/example-store/STATE.md", "records/workstreams/example-podcast/STATE.md"
+    REGISTRY = "records/REGISTRY.md"
+    BOTH = [STORE, PODCAST]
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(_git(self.repo, "init", "-q").returncode, 0)
+        (self.repo / "src").mkdir()
+        for rel in (*self.BOTH, self.REGISTRY):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("# Notes\n", encoding="utf-8")
+
+    def write(self, rel, tool="Write", response=None, **kw):
+        path = str(self.repo / rel)
+        self.after(tool, {"file_path": path}, response or {"type": "update", "filePath": path, "content": "x"}, **kw)
+
+    def open_to(self, **kw):
+        """The files that the thread may open."""
+        free = []
+        for rel in self.BOTH:
+            code, said = self.before("Read", {"file_path": str(self.repo / rel)}, **kw)
+            self.assertEqual("WORKSTREAM_SCOPE_VIOLATION" in said, code == 2, said)
+            free += [rel] * (code == 0)
+        return free
+
+    def test_reg011_a_thread_belongs_to_the_workstream_that_it_changes_first(self):
+        store, podcast, registry = self.STORE, self.PODCAST, self.REGISTRY
+        folder = str((self.repo / podcast).parent)
+        glob = "Glob", {"pattern": "records/workstreams/example-store/*.md"}, {"filenames": ["STATE.md"]}
+        grep = "Grep", {"pattern": "price", "path": folder}, {"filenames": []}
+        for name, calls, free in (
+                ("nothing", [], self.BOTH), ("a look", [store], self.BOTH), ("a change", [("Write", store)], [store]),
+                ("a change with Edit", [("Edit", store)], [store]),
+                ("a change that failed", [("Write", store, {"error": "no"})], self.BOTH),
+                ("a change of the shared records", [("Write", "records/STATE.md")], self.BOTH),
+                ("a look before the change", [store, ("Write", store)], [store]),
+                ("two looks into one workstream", [store, store, ("Write", store)], [store]),
+                ("a change of the other one later", [("Write", store), ("Write", podcast)], [store]),
+                ("a change of the registry", [("Write", registry), ("Write", store)], [store]),
+                ("a look into the registry", [registry, ("Write", store)], self.BOTH),
+                ("a look into the registry later", [("Write", store), registry], self.BOTH),
+                ("a look into both", [store, podcast, ("Write", store)], self.BOTH),
+                ("a search in both", [glob, grep, ("Write", store)], self.BOTH)):
+            with self.subTest(name):
+                for call in calls:
+                    if isinstance(call, str):
+                        self.read(call, sid=name)
+                    elif isinstance(call[1], str):
+                        self.write(call[1], call[0], *call[2:], sid=name)
+                    else:
+                        self.after(*call, sid=name)
+                self.assertEqual(self.open_to(sid=name), free)
+
+    def test_reg011_the_binding_is_forgotten_after_a_week(self):
+        self.write(self.STORE)
+        for days, hours, free in ((6, 23, [self.STORE]), (7, 1, self.BOTH)):
+            with self.subTest(days=days, hours=hours), self.later(days=days, hours=hours):
+                self.assertEqual(self.open_to(), free)
+
+    def test_reg011_a_thread_for_all_workstreams_is_never_bound(self):
+        for role in ("coordinator", "records", "Records"):
+            with self.subTest(role):
+                self.write(self.STORE, sid=role, env={"RK_SCOPE_ROLE": role})
+                self.assertEqual(self.open_to(sid=role), self.BOTH)
+                self.write(self.STORE, sid=role)
+                self.assertEqual(self.open_to(sid=role), [self.STORE])
+                self.assertEqual(self.open_to(sid=role, env={"RK_SCOPE_ROLE": role}), self.BOTH)
+
+    def test_reg011_what_a_thread_with_a_set_scope_reads_says_nothing_about_its_task(self):
+        src = self.repo / "src"
+        for name, folder, env in (("the setting", None, {"RK_WORKSTREAM_SCOPE": "example-store"}),
+                                  ("a file beside the records", self.repo, None),
+                                  ("a file in the folder of the shell", src, None)):
+            with self.subTest(name):
+                if folder:
+                    (folder / ".rk_scope").write_text("example-store\n", encoding="utf-8")
+                self.read(self.REGISTRY, sid=name, cwd=src, env=env)
+                if folder:
+                    (folder / ".rk_scope").unlink()
+                self.write(self.STORE, sid=name)
+                self.assertEqual(self.open_to(sid=name), [self.STORE])
+
+    def test_reg036_a_look_into_another_workstream_is_no_check_of_this_one(self):
+        text = "SOURCE: records@main:1234567\nCurrent status: the price list is not finished."
+        for rel, code in ((self.PODCAST, 2), (self.STORE, 0), ("records/STATE.md", 0)):
+            with self.subTest(rel):
+                self.read(rel, sid=rel)
+                got, said = self.post(text, sid=rel, env={"RK_WORKSTREAM_SCOPE": "example-store"})
+                self.assertEqual((got, "UNCHECKED_STATUS_OR_QUESTION" in said), (code, code == 2), said)
+                self.assertEqual(self.post(text, sid=rel)[0], 0)  # a thread for all of them has looked
+
+    def test_reg004_a_bound_thread_may_speak_of_the_other_workstream(self):
+        """The lock is on files and on the shell. It does not read what the thread tells others."""
+        for tool in ("mcp__hearthbot__message_coordinator", "mcp__hearthbot__message_thread", "mcp__any__tool"):
+            with self.subTest(tool):
+                given = {"text": f"{self.PODCAST} belongs to the other thread."}
+                self.assertEqual(self.before(tool, given, env={"RK_WORKSTREAM_SCOPE": "example-store"}), (0, ""))
+
+    def test_reg004_the_texts_of_a_session_name_the_workstream(self):
+        own = "records/workstreams/example-store/"
+        for scope, env, files in (
+                ("unbound", {}, "records/REGISTRY.md, records/REGRESSIONS.md, and records/WORK_LEDGER.csv"),
+                ("example-store", {"RK_WORKSTREAM_SCOPE": "example-store"}, f"{own}STATE.md and {own}REGRESSIONS.md")):
+            with self.subTest(scope):
+                kw = {"env": env, "sid": scope}
+                self.assertIn(f"check {files} and cite",
+                              self.told(self.fire("SessionStart", source="startup", **kw)[1]))
+                self.assertIn(f"agent=main scope={scope}.", self.fire("PreCompact", trigger="auto", **kw)[1])
+                self.assertIn(f"(agent=main, scope={scope})",
+                              self.told(self.fire("SessionStart", source="compact", **kw)[1]))
+        out = self.fire("SessionStart", source="startup", cwd=self.tmp, env={"RK_GUARD_ENABLED": "1"}, sid="none")[1]
+        self.assertIn("check the Standing Records Thread / owning workstream threads (no local repo", self.told(out))
+
+
 # ------------------------------------------- REG-070, REG-074: the host, its message tools and the records folder
 
 class TestReg070Hosts(RecoveryCase):
@@ -7734,6 +7852,7 @@ class TestReg074RecordsFolder(RecoveryCase):
         self.check(True, sid="above-code", cwd=self.repo / "src")
         shutil.rmtree(self.repo / "records")
         self.check(None, sid="only-code", cwd=self.repo / "src")
+        self.check(None, sid="below-code", cwd=self.repo / "src" / "deep")
         for name, files in (("a-record", ["DECISION_LOG.md"]), ("a-workstream", ["workstreams/one/STATE.md"]),
                             ("none", ["workstreams/README.md", "notes.md"])):
             with self.subTest(name):
@@ -7765,6 +7884,33 @@ class TestReg074RecordsFolder(RecoveryCase):
         self.read("records/REGRESSIONS.md", **kw)
         self.show("cat ../records/STATE.md", **kw)
         self.assertOver(**kw)
+
+    def test_reg074_the_texts_say_where_the_records_are(self):
+        names = "re-read records/STATE.md, records/REGRESSIONS.md"
+        for rel, where in ((".", ""), ("src", f" (in {self.repo})")):
+            with self.subTest(rel):
+                self.assertIn(f"{names}{where}. ", self.told(self.compact(sid=rel, cwd=self.repo / rel)))
+                self.assertOpen(f"{names} (in {self.repo})", sid=rel, cwd=self.tmp / "elsewhere",
+                                env={"CLAUDE_PROJECT_DIR": str(self.repo)})
+
+    def test_reg074_the_folder_in_which_the_hook_runs_does_not_count(self):
+        for folder, code in ((self.repo, 2), (self.tmp / "elsewhere", 0)):
+            with self.subTest(folder.name):
+                payload = {"hook_event_name": "PreToolUse", "session_id": folder.name, "cwd": str(folder),
+                           "tool_name": "mcp__hearthbot__post_message", "tool_input": {"text": self.CLAIM}}
+                env = {**self.CLOUD, **{k: self.env[k] for k in ("HOME", "RK_STATE_DIR", "RK_MARKER_PATH")}}
+                self.assertEqual(run_hook(payload, str(self.repo), env)[0], code)
+
+    def test_reg074_only_the_shell_moves_the_folder_of_the_shell(self):
+        self.before("Bash", {"command": "ls"})
+        self.assertEqual(self.states(), [])  # without a recovery there is nothing to remember
+        self.compact()
+        command = {"command": "cat records/STATE.md records/REGRESSIONS.md; cd src"}
+        self.before("Bash", command)
+        self.before("Read", {"file_path": "/x"}, cwd=self.repo / "src" / "deep")  # a call beside it
+        self.after("Bash", command, {"stdout": "".join(self.TEXTS.values()), "stderr": "", "interrupted": False},
+                   cwd=self.repo / "src")
+        self.assertOver()
 
 
 # ------------------------------------------------------------- REG-064: which build of the plugin is this
