@@ -5941,6 +5941,7 @@ class TestReg059ReadingCommands(RecoveryCase):
     """REG-059: which Bash calls only read. Each one that passes was run by a real shell: it leaves every file as it is.
     Each one in CHANGES was run too: it changes something."""
 
+    VALIDATOR = Path(os.path.realpath(HOOK_SCRIPT)).parent.parent / "validator" / "rk_validate.py"
     READS = [
         "cat a.txt", "cat a.txt b.txt | head -200", "head -n 5 a.txt; tail -n 5 a.txt", "/bin/cat a.txt",
         "sed -n '1,20p' a.txt", "sed -n 2p a.txt", "sed -ne '/^two/p' a.txt", "sed -n -e 1p -e '$p' -- a.txt",
@@ -5981,6 +5982,16 @@ class TestReg059ReadingCommands(RecoveryCase):
         "python3 records/tools/rk_validate.py version", "python3 -I records/tools/route_answer.py status",
         "python3 records/tools/route_answer.py --root . status example-store", "python3 records/tools/privacy_check.py",
         "python3 records/tools/owner_message_index.py --index i --verify", "python3 -I records/tools/ask_once.py price",
+        "python3 records/tools/route_answer.py --now 2026-01-01T00:00:00Z status",
+        "python3 records/tools/owner_message_index.py --index i --coverage",
+        "time -p cat a.txt", "/usr/bin/time -f %e cat a.txt", "/usr/bin/time -v cat a.txt", "command cat a.txt",
+        "builtin echo x", "exec cat a.txt", "env -u NOTHING cat a.txt", "bash --norc -c 'cat a.txt'",
+        "set -euo pipefail; cat a.txt | head", "set +e; cat a.txt", "set -o | head", "set -- a.txt b.txt; cat \"$1\"",
+        "set a*; cat \"$1\"", "readonly x=1; echo $x", "x=1; x+=2; declare x+=3; echo $x", "x=1; unset x; ls",
+        "unset -v x; unset -f ls; unset -n x; ls", "git --version", "git tag -n 'v*'", "git diff -Oa.txt",
+        "git config get user.name", "git config list", "sleep 0 & wait", "sleep 0 & wait -n", "sed -n || cat a.txt",
+        "sed -n --expression=1p a.txt", "date -Iseconds", "printf || cat a.txt", "printf '---\\n'; cat a.txt",
+        "read -rs x < list", "uniq \"$x\"", "uniq -c -f 1 -- \"$x\"",
     ]
     CHANGES = [
         "echo x > a.txt", "echo x >> a.txt", "cat a.txt > new.txt", "cat a.txt >| b.txt", "> a.txt", ": > new.txt",
@@ -6032,6 +6043,17 @@ class TestReg059ReadingCommands(RecoveryCase):
         "python3 records/tools/route_answer.py --root status answer", "python3 records/tools/other.py",
         "python3 records/tools/owner_message_index.py --index i x", "bash other/records/tools/check_records.sh",
         "PYTHONPATH=./bin python3 records/tools/rk_validate.py check", "python3 -c 'open(\"new.txt\",\"w\")' check",
+        "bin/python3 records/tools/rk_validate.py check", "find . -fprint0 new.txt", "find . -fprintf new.txt %p",
+        "git grep --open-files-in-pager='touch new.txt; true' two", "git branch --sort=refname new",
+        "git branch --format='%(refname)' new", "git tag --sort=refname v1", "git tag --format='%(refname)' v1",
+        "git config --unset user.name", "git config user.n*", "echo 'branch new' | xargs git",
+        # What a file or a program puts into the text. Each file in say/ holds the words that its name stands for.
+        "sort -rT -- \"$(cat say/option)\" a.txt", "sort \"-$(cat say/letters)\" a.txt",
+        "find -- \"$(cat say/find)\" new.txt", "nice -n $(cat say/nice) cat a.txt",
+        "git -C $(cat say/git) status", "sed -n \"/$(cat say/pattern)/p\" a.txt", "[ -v \"$(cat say/place)\" ]",
+        "printf \"$(cat say/printf)\" ./bin; cat a.txt", "read \"$(cat say/name)\" < list; cat a.txt",
+        "read -p $(cat say/names) y < list; cat a.txt",
+        "python3 records/tools/route_answer.py --root $(cat say/root) status",
     ]
     # What may change something and is not run here: it needs another machine, a program that may be missing, or a
     # terminal, or it would change the machine that runs the tests.
@@ -6056,7 +6078,14 @@ class TestReg059ReadingCommands(RecoveryCase):
         "read -ra PATH < list; cat a.txt", "awk 1 a.txt", "uniq a*", "sort *", "exec -a rm cat a.txt",
         "env --argv0=rm cat a.txt", "sed -n '/[/]p;w new.txt/p' a.txt", "sed -n p *", "cat a.txt &>> \"$log\"",
         "command_not_found_handle() { touch new.txt; }; jq . c.json", "export -f cat",
-        "bash records/tools/build_index.sh",
+        "bash records/tools/build_index.sh", "cd records/tools && check_records.sh", "python3 ask_once.py init",
+        "python3 records/tools/owner_message_index.py --index i -- --verify", "FOO=1 cat a.txt",
+        "export FOO=1; cat a.txt", "declare PAGER=./script.sh; git log -1", "env -u PATH cat a.txt",
+        "env --unset=PATH cat a.txt", "unset PATH; cat a.txt", "set -a; cat a.txt", "set -o allexport; cat a.txt",
+        "set +o history; cat a.txt", "set *; cat a.txt", "sleep 0 & wait -n \"$x\"; cat a.txt", "read -e x < list",
+        "cat < /dev/udp/a.example/53", "git cat-file --filters HEAD:a.txt", "git config edit", "rg two \"$x\"",
+        "date $x", "xargs date < list", "sed -n s/[ab]/x/p a.txt", "sed -n s/[ab]/x/p s/[ab]/x/p",
+        "sed -n \"/$(git branch --show-current)/p\" a.txt",
         # zsh, which runs the commands on a Mac
         "TRAPEXIT() { touch new.txt; }; cat a.txt", "chpwd() { touch new.txt; }; cd records", "path=./bin; cat a.txt",
         "functions[cat]='touch new.txt'; cat a.txt", "x='$(touch new.txt)'; echo ${(e)x}", "NULLCMD=touch; > /dev/null",
@@ -6071,8 +6100,12 @@ class TestReg059ReadingCommands(RecoveryCase):
                 "write.sed": "w new.txt\n", "script.sh": "#!/bin/sh\ntouch new.txt\n", "home/.gitconfig":
                 "[diff]\n\texternal = \"touch new.txt; true\"\n", "write.py": "open('new.txt', 'w')\n",
                 "bin/cat": "#!/bin/sh\n/bin/echo x > new.txt\n", "bin/sitecustomize.py": "open('new.txt', 'w')\n",
-                "5/cat": "#!/bin/sh\n/bin/echo x > new.txt\n",
-                ".gitignore": "home\n"}.items():
+                "5/cat": "#!/bin/sh\n/bin/echo x > new.txt\n", "bin/python3": "#!/bin/sh\n/bin/echo x > new.txt\n",
+                "say/option": "-onew.txt\n", "say/letters": "onew.txt\n", "say/find": "-fprint\n",
+                "say/nice": "5 touch new.txt\n", "say/git": ". -c core.fsmonitor=./script.sh\n",
+                "say/pattern": "x/w new.txt\n/one\n", "say/place": "a[$(touch new.txt)]\n", "say/name": "PATH\n",
+                "say/printf": "-vPATH\n", "say/names": "x PATH\n", "say/root": ". answer\n",
+                "user.name": "x\n", "user.nick": "x\n", ".gitignore": "home\n"}.items():
             (repo / name).parent.mkdir(exist_ok=True)
             (repo / name).write_text(text, encoding="utf-8")
         for folder in ("records/tools", "other/records/tools"):
@@ -6083,11 +6116,12 @@ class TestReg059ReadingCommands(RecoveryCase):
             for name in ("rk_validate.py", "route_answer.py", "privacy_check.py", "owner_message_index.py",
                          "ask_once.py", "other.py"):
                 (repo / folder / name).write_text(
-                    "import sys\nif not {'check', 'version', 'status', '--verify', 'price'} & set(sys.argv) - {'init', "
-                    "'answer'} and 'privacy' not in sys.argv[0] or {'init', 'answer'} & set(sys.argv):\n"
+                    "import sys\nif not {'check', 'version', 'status', '--verify', '--coverage', 'price'} & "
+                    "set(sys.argv) and 'privacy' not in sys.argv[0] or {'init', 'answer'} & set(sys.argv):\n"
                     "    open('new.txt', 'w')\n", encoding="utf-8")
-        for name in ("script.sh", "bin/cat", "5/cat", "records/tools/check_records.sh"):
+        for name in ("script.sh", "bin/cat", "bin/python3", "5/cat", "records/tools/check_records.sh"):
             (repo / name).chmod(0o755)
+        (repo / "ask_once.py").symlink_to(self.VALIDATOR)
         for words in (("init", "-q", "-b", "work"), ("config", "user.name", "t"),
                       ("config", "user.email", "t@x.invalid"), ("add", "."), ("commit", "-qm", "one"),
                       ("branch", "topic"), ("remote", "add", "origin", "https://a.example/x.git")):
@@ -6111,7 +6145,7 @@ class TestReg059ReadingCommands(RecoveryCase):
 
     def test_reg059_commands_that_only_read_pass(self):
         before = self.seen(self.repo)
-        for command in self.READS:
+        for command in [*self.READS, f"python3 -I '{self.VALIDATOR}' version"]:
             with self.subTest(command=command):
                 self.assertEqual(self.before("Bash", {"command": command}), (0, ""))
                 self.really(command, self.repo)
@@ -6135,6 +6169,25 @@ class TestReg059ReadingCommands(RecoveryCase):
                 before = self.seen(folder)
                 self.really(command, folder)
                 self.assertNotEqual(self.seen(folder), before, "it changes nothing")
+
+    def test_reg059_a_variable_that_decides_what_a_program_does_keeps_its_value(self):
+        for name in (
+                "PATH HOME ENV PS4 PROMPT_COMMAND SHELLOPTS BASHOPTS BASH_ENV HISTFILE CDPATH FPATH MODULE_PATH "
+                "EXECIGNORE ZDOTDIR path cdpath fpath module_path commands functions dis_functions aliases galiases "
+                "NULLCMD READNULLCMD TMPPREFIX TMPDIR PAGER XDG_CONFIG_HOME RIPGREP_CONFIG_PATH GCONV_PATH LOCPATH "
+                "TERMINFO TERMINFO_DIRS POSIXLY_CORRECT LD_PRELOAD DYLD_LIBRARY_PATH GIT_DIR GIT_PAGER PYTHONPATH "
+                "PERL5LIB LESSOPEN").split():
+            with self.subTest(name=name):
+                self.assertEqual(self.before("Bash", {"command": f"{name}=./x; cat a.txt"})[0], 2, "not held back")
+        # one that is in the environment goes to every program
+        env = {"OWN_CONFIG": "x", "LANG": "en_US.UTF-8", "_": "/usr/bin/env", "IFS": " "}
+        for command, held in (("OWN_CONFIG=y; cat a.txt", "the variable OWN_CONFIG"), ("LANG=C; cat a.txt", ""),
+                              ("for _ in 1 2; do cat a.txt; done", ""), ("IFS=,; cat a.txt", ""),
+                              ("IFS=, read -r a b < a.txt; cat a.txt", "")):
+            with self.subTest(command=command):
+                self.assertIn(held, self.before("Bash", {"command": command}, env=env)[1])
+                self.assertEqual(self.before("Bash", {"command": command}, env=env)[0], 2 if held else 0)
+                self.assertEqual(self.before("Bash", {"command": command}), (0, ""))
 
     def test_reg059_the_reader_lists_the_names_that_get_a_value(self):
         sh = _load_shell_reader()
@@ -6181,13 +6234,22 @@ class TestReg059ReadingCommands(RecoveryCase):
                 self.assertEqual([bool(c.hushed) for c in sh.read(text).commands], [bool(x) for x in found])
 
     def test_reg059_the_refusal_names_the_program_and_nothing_else(self):
-        for command, name in (("echo secret-word | tee secret-file", "tee"), ("cat a > secret-file", "a file"),
-                              ("git push secret-word", "git push"), ("$SECRET secret-word", "only the shell"),
-                              ("cat a.txt 'secret-word", "follow"), ("PATH=secret-word; cat a", "PATH"),
-                              ("./secret-word/$x", "only the shell"), ("LD_X=secret-word cat a", "LD_X")):
+        for command, name in (
+                ("echo secret-word | tee secret-file", "tee"), ("cat a > secret-file", "a file that it writes to"),
+                ("git push secret-word", "git push"), ("$SECRET secret-word", "a program that only the shell will know"),
+                ("cat a.txt 'secret-word", "a text that rk-guard cannot follow"), ("sudo cat secret-file", "sudo"),
+                ("PATH=secret-word; cat a", "the variable PATH"), ("LD_X=secret-word cat a", "the variable LD_X"),
+                ("./secret-word/$x", "a program that only the shell will know"), ("sed -n 'w secret-file' a", "sed"),
+                ("FOO=secret-word cat a", "the variable FOO"), ("env \"secret$x=1\" cat a", "a variable"),
+                ("PAGER=(secret-word); git log", "the variable PAGER"), ("[ -v \"$(cat secret-file)\" ]", "["),
+                ("read \"secret$x\"", "a variable that only the shell will know"), ("date $x secret-word", "date"),
+                ("git -c alias.x='!cat secret-file' x", "a git alias"), ("cat a >/dev/tcp/secret/1", "a file that it "
+                                                                         "writes to"),
+                ("cat </dev/tcp/secret/1", "a connection to another machine"),
+                ("cd \"$x\"; bash records/tools/check_records.sh secret-word", "check_records.sh")):
             with self.subTest(command=command):
                 said = self.before("Bash", {"command": command})[1]
-                self.assertIn(name, said)
+                self.assertIn(f"this one may change something: Bash ({name}).", said)
                 self.assertNotIn("secret", said.lower())
 
 
