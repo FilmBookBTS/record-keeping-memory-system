@@ -60,7 +60,7 @@ WRAPPERS = {
     "timeout": "-k -s --kill-after --signal", "gtimeout": "-k -s --kill-after --signal",
     "time": "-f -o --format --output", "caffeinate": "-t -w", "arch": "",
     "env": "-u -C -S -P -a --unset --chdir --split-string --argv0",
-    "xargs": "-a -d -E -I -J -L -n -P -R -s -S --arg-file --delimiter --max-lines --max-args --max-procs --max-chars "
+    "xargs": "-a -d -E -I -J -L -n -P -R -s -S --arg-file --delimiter --max-args --max-procs --max-chars "
              "--process-slot-var",
 }
 WRAPPERS = {name: frozenset(options.split()) for name, options in WRAPPERS.items()}

@@ -556,7 +556,8 @@ class Commits:
             if git and self.repeats(c, git, place):
                 adds.append(self.add(c, git, commit, place))
             elif c is not commit and not (self.harmless_git(c, git, place) if git else self.harmless(c, place)):
-                raise not_checked(f"{self.sh.called(c.args)} runs before it, or while it runs, and may change what it holds")
+                raise not_checked(
+                    f"{self.sh.called(c.args)} runs before it, or while it runs, and may change what it holds")
         if self.script.differs:
             raise not_checked("bash and zsh read a word without quotes in this text differently",
                               "Put variables in quotes, or run the commit in a call of its own.")
