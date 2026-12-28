@@ -75,8 +75,10 @@ _DECLARES = frozenset("export declare typeset local readonly integer float".spli
 # Commands that take words for the names of variables. The shell calculates with an index in them: read 'a[i + 1]'.
 _NAMING = _DECLARES | frozenset("test [ read mapfile readarray getopts let unset printf wait".split())
 _ALSO = {"read": "REPLY", "mapfile": "MAPFILE", "readarray": "MAPFILE", "getopts": "OPTARG"}  # set without a word
+_STORES = {"read": "a", "printf": "v", "wait": "p", "compgen": "V"}  # their option that takes such a name
 _LETTERS = {"readonly": "r", "integer": "i", "float": "F"}  # what they stand for: declare -r
 _COUNTING = frozenset("-eq -ne -lt -le -gt -ge".split())
+_SO_FAR = re.compile(r"(?<!%)(?:%%)*%[^%A-Za-z]*[hjlLtz]*n|\0")  # printf %n NAME stores the number of characters
 _TABLES = frozenset(  # lists that say what the name of a command stands for
     "BASH_ALIASES BASH_CMDS aliases commands dis_aliases dis_functions functions galiases saliases".split())
 # Commands that git has itself. It ignores an alias with such a name.
@@ -452,6 +454,12 @@ def _sum(text):
     names = tuple(_NAME.findall(text))
     new = names if _SETS.search(text) else ()
     return _RUNS.search(text) is not None, names, new + ((UNKNOWN,) if _SETS_UNKNOWN.search(text) else ())
+
+
+def _stored(name, args):
+    """The words of a command with only NAME left of -aNAME, -rapNAME: what it takes for the name of a variable."""
+    letter = _STORES.get(name)
+    return [a.partition(letter)[2] if letter and a[:1] == "-" and letter in a else a for a in args[1:]]
 
 
 def _braces(s, depth=0):
@@ -1022,6 +1030,8 @@ class _Reader:
 
     def braced(self, st, w, quoted):
         """Reads ${...} from after its {. Returns (value, whether its words are joined, whether it stays one word)."""
+        if self.i < self.n and self.text[self.i] in " \t\r\n|{":  # ${ list; }: bash 5.3 and zsh 5.10 run the list
+            self.shared.sure = False
         m, first = _PARAMETER.match(self.text, self.i, self.n), len(w.names)
         if not m or m.group() in ("#", "!") and not self.text.startswith("}", m.end(), self.n):
             text = self.until_brace(st, w, quoted)[0]
@@ -1219,7 +1229,7 @@ class _Reader:
 
     def naming(self, st, name, args, io):
         """What a command of _NAMING does with the words that it takes for the names of variables."""
-        shared, words, given = self.shared, args[1:], None
+        shared, words, given = self.shared, _stored(name, args), None
         if name == "let":
             for word in words:
                 self.counts(word, io.names)
@@ -1229,6 +1239,8 @@ class _Reader:
         elif name == "printf":
             i, got = options(args, frozenset(("-v",)))
             words, given = [v for o, v in got if o == "-v"], (_ansi("".join(args[i:])), " ".join(args[i:]))
+            if _SO_FAR.search("".join(args[i:i + 1])):
+                self.counts(" ".join(word + "=0" for word in args[i + 1:] if _PLACE.fullmatch(word)), io.names)
         elif name in ("read", "mapfile", "readarray"):
             words, given = words + [_ALSO[name]], io.stdin or ""
         letters = set(_LETTERS.get(name, ""))
@@ -1393,11 +1405,9 @@ class _Reader:
 
     def bodies(self):
         """Reads the bodies of the here-documents whose line has just ended."""
-        docs, self.docs, starts = self.docs, [], {}
-        t = self.text
-        for d in docs:
-            start = end = starts.setdefault(d.at, self.i)  # the turns of a loop share it
-            self.shared.places[t, d.at] = start
+        docs, self.docs, t = self.docs, [], self.text
+        for d in docs:  # the turns of a loop share the body, and so do the calls of a function
+            start = end = self.shared.places.setdefault((t, d.at), self.i)
             while True:
                 if end >= self.n:
                     self.shared.sure = False  # the end word never comes
@@ -2257,7 +2267,7 @@ class _Reader:
                 word, eq, text = a.partition("=")
                 st = self.shared.define(st, word, *st.meanings.get(word, (None,)), text) if eq else st
             return st, st
-        words = [a[2:] if name == "printf" and a[:2] == "-v" else a for a in args[1:]]
+        words = _stored(name, args)
         if name in ("read", "mapfile", "readarray", "getopts", "let", "unset", "wait") or words != args[1:]:
             names = [m.group() for m in map(_NAME.match, words + [_ALSO.get(name, "")]) if m]
             st = st.set(**{k: UNKNOWN for k in names}) if names else st
@@ -2462,7 +2472,7 @@ class _Reader:
     run_readarray = run_mapfile
 
     def run_compgen(self, args, _st, _env, _io):
-        got = options(args, frozenset("-A -C -F -G -P -S -W -X -o".split()))[1]
+        got = options(args, frozenset("-A -C -F -G -P -S -V -W -X -o".split()))[1]
         if any(o in ("-C", "-F") or o == "-W" and _RUNS.search(value) for o, value in got):
             self.shared.sure = False
 
