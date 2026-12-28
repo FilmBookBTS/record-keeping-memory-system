@@ -65,6 +65,21 @@ PRETOOL_TIMEOUT_S = 25.0   # hooks.json PreToolUse timeout
 COMMIT_CHECK_BUDGET_S = float(os.environ.get("RK_COMMIT_BUDGET_S", "20"))  # one deadline for every commit check
 MIN_STEP_S = 1.0           # a check that cannot get at least this much time is reported as incomplete
 
+# How strict each gate is, by the code in its message. A hard one has no way around it. A soft one refuses the same text
+# MAX_SOFT_BLOCKS times and then lets it through as UNRESOLVED. An advisory one only adds a note. A code that is missing
+# here counts as hard. docs/LIMITATIONS.md lists them all, and a test compares the two lists (REG-065).
+GATES = {
+    "hard": ("COMPACTION_RELOAD_LOCK", "MAIN_AGENT_RECOVERY_LOCK", "COMPACTION_MESSAGE_LOCK", "COMPACTION_PREASK_LOCK",
+             "COMPACTION_ANNOUNCE", "RECEIPT_REQUIRED", "COMBINED_WORKSTREAM_DISPATCH", "COMBINED_QID_DISPATCH",
+             "DISPATCH_NOT_CHECKED", "WORKSTREAM_SCOPE_VIOLATION", "ONE_WAY_DOOR_PUSH", "ONE_WAY_DOOR_MERGE",
+             "ONE_WAY_DOOR_SETTINGS", "ONE_WAY_DOOR_RM", "ONE_WAY_DOOR_UNREAD", "COMMIT_NOT_CHECKED",
+             "RECORDS_CHECK_MISSING", "RECORDS_CHECK_FAILED", "RECORDS_CHECK_INCOMPLETE", "RECORDS_CHECK_ERROR",
+             "PRIVACY_CHECK_FAILED"),
+    "soft": ("UNCHECKED_STATUS_OR_QUESTION", "COORDINATOR_UNCHECKED_REPLY", "SOURCE_REVISION_MISMATCH",
+             "LIVE_STATE_UNCHECKED", "DONE_ITEM_REASK", "PREASK_CHECK_REQUIRED"),
+    "advisory": ("DONE_ITEM_POSSIBLE", "COMMIT_CHECK"),
+}
+
 # Tool matchers. The first entry for each event in hooks.json matches exactly these names plus mcp__.* (REG-034 keeps
 # the two in step). Before every other tool the hook only looks whether a recovery is open.
 # A tool that writes to the owner, or to the coordinator who passes it on -> the field with the text (REG-070)
@@ -2995,7 +3010,7 @@ def hold_back(code: str, msg: str, st: dict, mode: str, ev_meta: dict, message: 
         ready = lost_message(st)
         way_out = (" If one of these cannot be loaded or read, send the owner this message as it is, with only the "
                    f"names that are missing: {ready}") * bool(ready)
-    rc = block_or_observe(mode, code, msg + way_out, ev_meta, hard=True)
+    rc = block_or_observe(mode, code, msg + way_out, ev_meta)
     if rc:
         st["refused"] = True
     return rc
@@ -3034,7 +3049,7 @@ def check_recovery(tool: str, ti: dict, cwd: str, home: str, st: dict, mode: str
             "The main agent of this session is reading its records again after a compaction. Until it has, no agent "
             f"changes anything, and this call may change something: {what}. This is a short pause, not a refusal: run "
             "`sleep 30`, then send the same call again. Calls that read go on. If it still waits after a few tries, "
-            "stop here and hand in what you have as your final report.", ev_meta, hard=True)
+            "stop here and hand in what you have as your final report.", ev_meta)
     return 0
 
 
@@ -3067,17 +3082,18 @@ def report_recovery(event: str, due: tuple, st: dict, kept: bool, ev_meta: dict)
 # ---------------------------------------------------------------------------------------------- gate primitives
 
 def refuse(found: list, mode: str, ev_meta: dict, st: dict | None = None, incident: str = "") -> int:
-    """The exit code for a call with the findings FOUND, each (code, text, hard). Every one is counted, logged and
-    said, so that one refusal names all there is to change (REG-068). A soft one refuses the same INCIDENT twice; when
-    no other is left the call passes, and they stay recorded as UNRESOLVED (RK-038)."""
+    """The exit code for a call with the findings FOUND, each (code, text). Every one is counted, logged and said, so
+    that one refusal names all there is to change (REG-068). A soft one (GATES) refuses the same INCIDENT twice; when no
+    other is left the call passes, and they stay recorded as UNRESOLVED (RK-038)."""
     if mode == "observe":
-        for code, msg, _ in found:
+        for code, msg in found:
             log_audit({"action": "OBSERVE_WOULD_BLOCK", "code": code, "msg": msg, **ev_meta})
     if mode in ("observe", "off") or not found:
         return 0
     blocks = {} if st is None else st.setdefault("soft_blocks", {})
     mark = hashlib.sha256(incident.encode("utf-8")).hexdigest()[:16]
-    counted = [(f"{code}:{mark}", int(blocks.get(f"{code}:{mark}", 0)), code, msg, hard) for code, msg, hard in found]
+    counted = [(f"{code}:{mark}", int(blocks.get(f"{code}:{mark}", 0)), code, msg, code not in GATES["soft"])
+               for code, msg in found]
     if all(not hard and n >= MAX_SOFT_BLOCKS for _, n, _, _, hard in counted):
         unresolved = st.setdefault("unresolved_exceptions", [])
         for key, _, code, msg, _ in counted:
@@ -3101,10 +3117,10 @@ def refuse(found: list, mode: str, ev_meta: dict, st: dict | None = None, incide
     return 2
 
 
-def block_or_observe(mode: str, code: str, msg: str, ev_meta: dict, *, hard: bool = False, st: dict | None = None,
+def block_or_observe(mode: str, code: str, msg: str, ev_meta: dict, *, st: dict | None = None,
                      incident: str = "") -> int:
     """refuse() for a call with one finding."""
-    return refuse([(code, msg, hard)], mode, ev_meta, st, incident)
+    return refuse([(code, msg)], mode, ev_meta, st, incident)
 
 
 # --------------------------------------------------------------------------------------------------- handlers
@@ -3426,7 +3442,7 @@ def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, sh
         announces = bool(COMPACTION_ANNOUNCE_RE.search(text))  # REG-052: "the compact version" is not an announcement
         if not announces:
             found.append(("COMPACTION_ANNOUNCE", "Compaction occurred. Say in one line of this message that the "
-                          "context was compacted.", True))
+                          "context was compacted."))
     rc = refuse(found + reply_findings(text, cwd, st, ev_meta, shell), mode, ev_meta, st, text)
     if rc == 0 and announces:
         st["compaction_announced"] = True  # only a message that passed every gate counts as the notice
@@ -3477,7 +3493,7 @@ def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> 
                 "Cannot claim routed Q&A is reconciled/accepted without quoting "
                 "ANSWER_ACCEPTED(QID,version,owner,remaining,receipt_ref) or the route_answer.py "
                 "'RECEIPT <workstream>/<QID> v<N> RECONCILED <ref>' line for a workstream's question "
-                f"(08_MINIMAL_OPERATIONAL_PROTOCOL).{unread}", True))
+                f"(08_MINIMAL_OPERATIONAL_PROTOCOL).{unread}"))
 
     # Gate 2C: Anti-T1 DONE check (RK-037): structured item IDs block; ambiguous wording is advisory only
     scope = resolve_workstream_scope(cwd, st, shell)
@@ -3486,7 +3502,7 @@ def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> 
         found.append((
             "DONE_ITEM_REASK",
             f"Reply instructs owner to act on what STATE.md marks as DONE: {in_short([why for _, why in blocking])}. "
-            "Check STATE.md and remove or clarify.", False))
+            "Check STATE.md and remove or clarify."))
     for label, why in advisory[:3]:
         advise("DONE_ITEM_POSSIBLE", f"{why}. If the reply re-asks finished work, check STATE.md first.", ev_meta)
 
@@ -3500,7 +3516,7 @@ def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> 
             f"No live read in this session supports {len(unread)} claim(s): {listed}{more} Read the system itself with "
             f"one plain GET and nothing else on the line, for example gh api repos/OWNER/REPO/pulls/N --jq "
             f"'{PR_JQ}' or, for CI, gh api repos/OWNER/REPO/commits/SHA/check-runs --jq '{CI_JQ}'. Then say what "
-            "the read shows. Records, threads and chat posts are history and never count.", False))
+            "the read shows. Records, threads and chat posts are history and never count."))
     return found + status_findings(text, cwd, st, scope)
 
 
@@ -3671,7 +3687,7 @@ def status_findings(text: str, cwd: str, st: dict, scope: str | None) -> list:
         if not fresh_check or not SOURCE_CITATION_RE.search(text):
             return [("UNCHECKED_STATUS_OR_QUESTION",
                      f"{which}Run ask_once_check.sh / read records/ first and cite 'SOURCE: records@<branch>:<sha>', "
-                     f"or say {say}.", False)]
+                     f"or say {say}.")]
         m = SOURCE_REF_RE.search(text)
         if m:
             cited = m.group(2).lower()
@@ -3679,11 +3695,11 @@ def status_findings(text: str, cwd: str, st: dict, scope: str | None) -> list:
             if known and not any(k.startswith(cited) or cited.startswith(k) for k in known):
                 return [("SOURCE_REVISION_MISMATCH",
                          f"The reply cites records@{m.group(1)}:{cited}, but the records were read at "
-                         f"{known[0]}. Cite the revision you actually read (or re-read).", False)]
+                         f"{known[0]}. Cite the revision you actually read (or re-read).")]
     elif not is_fresh(st.get("last_thread_read_utc")) or not SOURCE_CITATION_RE.search(text):
         return [("COORDINATOR_UNCHECKED_REPLY",  # No-repo Coordinator mode
                  f"{which}Coordinator has no local repo: read the Standing Records Thread / owning worker first and "
-                 f"quote its SOURCE:/PRE-ASK CHECK RUN/ANSWER_ACCEPTED line, or say {say}.", False)]
+                 f"quote its SOURCE:/PRE-ASK CHECK RUN/ANSWER_ACCEPTED line, or say {say}.")]
     return []
 
 
@@ -3725,18 +3741,18 @@ def check_dispatch_payload(ti: dict, cwd: str, mode: str, ev_meta: dict) -> int:
         return block_or_observe(
             mode, "COMBINED_WORKSTREAM_DISPATCH",
             f"Refusing combined multi-workstream dispatch ({', '.join(sorted(slugs))}). Send one scoped message per "
-            "owning thread (08_MINIMAL_OPERATIONAL_PROTOCOL).", ev_meta, hard=True)
+            "owning thread (08_MINIMAL_OPERATIONAL_PROTOCOL).", ev_meta)
     try:
         owners = questions_by_owner(ti, cwd)
     except Exception as e:  # noqa: BLE001 - whatever went wrong, the message was not checked
         return block_or_observe(mode, "DISPATCH_NOT_CHECKED", f"Worker dispatch blocked: {RULES_UNREAD} "
-                                f"({type(e).__name__})", ev_meta, hard=True)
+                                f"({type(e).__name__})", ev_meta)
     if len(owners) >= 2:
         return block_or_observe(
             mode, "COMBINED_QID_DISPATCH",
             f"Refusing worker dispatch containing QIDs from multiple workstreams ({', '.join(sorted(owners))}): "
             f"{', '.join(owners[name] for name in sorted(owners))}. Split into one message per owner. Text that is no "
-            "question id passes when it is written another way.", ev_meta, hard=True)
+            "question id passes when it is written another way.", ev_meta)
     return 0
 
 
@@ -3750,7 +3766,7 @@ def check_workstream_scope(tool: str, ti: dict, cwd: str, st: dict, mode: str, e
         return block_or_observe(
             mode, "WORKSTREAM_SCOPE_VIOLATION",
             f"Thread is bound to workstream '{scope}'; access to foreign workstream(s) {foreign} is blocked.",
-            ev_meta, hard=True)
+            ev_meta)
     return 0
 
 
@@ -3777,7 +3793,7 @@ def read_call(cmd: str, cwd: str | None):
 def block_unread(error: Exception, mode: str, ev_meta: dict, code: str = "ONE_WAY_DOOR_UNREAD",
                  what: str = "This call may push, merge or change a repository; rk-guard could not read it.") -> int:
     """REG-067: a command that cannot be read is not let through. The message shows nothing of the command."""
-    return block_or_observe(mode, code, f"{what} {PARTS_NEEDED} {what_failed(error)}", ev_meta, hard=True)
+    return block_or_observe(mode, code, f"{what} {PARTS_NEEDED} {what_failed(error)}", ev_meta)
 
 
 def door_message(door) -> str:
@@ -3813,8 +3829,7 @@ def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict, rea
     except Exception as e:  # noqa: BLE001 - whatever went wrong, the command was not checked
         return block_unread(e, mode, ev_meta), None
     if DANGEROUS_RM_RE.search(text):
-        return block_or_observe(mode, "ONE_WAY_DOOR_RM", "Blocked destructive 'rm -rf /' command.", ev_meta,
-                                hard=True), call
+        return block_or_observe(mode, "ONE_WAY_DOOR_RM", "Blocked destructive 'rm -rf /' command.", ev_meta), call
     return check_doors(doors, sure, mode, ev_meta, text), call
 
 
@@ -3824,12 +3839,12 @@ def check_doors(doors: list, sure: bool, mode: str, ev_meta: dict, text: str = "
     for door in sorted(doors, key=lambda d: (("SETTINGS", "MERGE", "PUSH").index(d.code), d.kind == "unknown")):
         if door.code == "SETTINGS" or not owner_go:
             split = "" if sure else " rk-guard cannot follow this text; split it into simple commands."
-            return block_or_observe(mode, "ONE_WAY_DOOR_" + door.code, door_message(door) + split, ev_meta, hard=True)
+            return block_or_observe(mode, "ONE_WAY_DOOR_" + door.code, door_message(door) + split, ev_meta)
     if not owner_go:
         if pushes_protected_branch(text) or GIT_PUSH_FORCE_RE.search(text):
-            return block_or_observe(mode, "ONE_WAY_DOOR_PUSH", PUSH_BLOCKED, ev_meta, hard=True)
+            return block_or_observe(mode, "ONE_WAY_DOOR_PUSH", PUSH_BLOCKED, ev_meta)
         if GH_PR_MERGE_RE.search(text):
-            return block_or_observe(mode, "ONE_WAY_DOOR_MERGE", "gh pr merge " + MERGE_BLOCKED, ev_meta, hard=True)
+            return block_or_observe(mode, "ONE_WAY_DOOR_MERGE", "gh pr merge " + MERGE_BLOCKED, ev_meta)
     return 0
 
 
@@ -3870,7 +3885,7 @@ def check_bash_command(cmd: str, cwd: str, mode: str, ev_meta: dict, read) -> in
         return block_unread(e, mode, ev_meta, "COMMIT_NOT_CHECKED", "git commit blocked: rk-guard could not check it.")
     if commits.note:
         advise("COMMIT_CHECK", commits.note, ev_meta)
-    return block_or_observe(mode, *found, ev_meta, hard=True) if found else 0
+    return block_or_observe(mode, *found, ev_meta) if found else 0
 
 
 def check_tool_doors(tool: str, ti: dict, cwd: str, mode: str, ev_meta: dict, read) -> int:
@@ -3909,7 +3924,7 @@ def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str,
         found = reply_findings(text, home, st, ev_meta, cwd)
         if tool != TO_COORDINATOR and not st.get("compaction_announced", True):
             found.insert(0, ("COMPACTION_ANNOUNCE", "Compaction occurred. Send the one-line compaction notice as a "
-                             f"message of its own first: \"{NOTICE_EXAMPLE}\"", True))
+                             f"message of its own first: \"{NOTICE_EXAMPLE}\""))
         rc = refuse(found, mode, ev_meta, st, text)
         if rc != 0:
             return rc
@@ -3926,14 +3941,14 @@ def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str,
         if not st.get("compaction_announced", True) and owner_messages_are_tool_calls():
             return block_or_observe(
                 mode, "COMPACTION_ANNOUNCE",
-                "Compaction occurred. Send the one-line compaction notice before a decision card.", ev_meta, hard=True)
+                "Compaction occurred. Send the one-line compaction notice before a decision card.", ev_meta)
     if tool in DECISION_TOOLS and rk_enabled(home):
         fresh = is_fresh(st.get("last_check_utc")) or is_fresh(st.get("last_thread_read_utc"))
         if not fresh:
             return block_or_observe(
                 mode, "PREASK_CHECK_REQUIRED",
                 "Run ask_once_check.sh / check records/ (or check Standing Records Thread) before asking owner a "
-                "decision.", ev_meta, hard=False, st=st, incident=json.dumps(ti, sort_keys=True))
+                "decision.", ev_meta, st=st, incident=json.dumps(ti, sort_keys=True))
 
     # Gate 4: Coordinator dispatch gate (no combined multi-workstream payloads)
     if is_thread_send_tool(tool):
@@ -3967,7 +3982,7 @@ EVENTS = ("PreCompact", "SessionStart", "UserPromptSubmit", "PreToolUse", "PostT
 def main() -> int:
     if sys.argv[1:] == ["--compat"]:
         print(json.dumps({"matrix_version": COMPAT_MATRIX_VERSION, "hook_version": HOOK_VERSION, "build": this_build(),
-                          "detected_host": detect_host(), "hosts": HOSTS}, indent=2))
+                          "detected_host": detect_host(), "gates": GATES, "hosts": HOSTS}, indent=2))
         return 0
     if sys.argv[1:] == ["--seen"]:
         print(json.dumps({"events": seen_events()}, indent=2))

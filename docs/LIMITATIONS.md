@@ -1,18 +1,61 @@
 # Limitations & Honest Boundaries (release 1.0.3)
 
-Every guardrail here is either **enforced by code** (a hook refuses the tool call, or CI fails the pull request),
-**advisory** (code reports it, a person or the model decides), or **guidance** (a skill or template asks for it and
-nothing checks it). This page says which is which. Host by host coverage is in
-[COMPATIBILITY.md](COMPATIBILITY.md).
+Not every rule of rk-guard is enforced by code. This page says for each one how strict it is and what gets past it.
+Host by host coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
+
+---
+
+## What is enforced, at a glance (`REG-065`)
+
+| Status | What it means |
+|---|---|
+| **enforced** | Code refuses. Trying the same thing again does not help |
+| **soft** | The hook refuses the same text twice. The third attempt passes and is logged as `UNRESOLVED` |
+| **advisory** | Code reports it and refuses nothing |
+| **guidance** | A skill, a template or a reviewer asks for it. No code checks it |
+| **experimental** | It is built, but nobody has tried it from end to end |
+| **unverified** | It was not tried, or nothing shows that it holds |
+
+The hook works in sessions that start after the plugin was installed, on a host that runs the hooks of plugins. A
+message of the hook begins with `RK_GUARD[CODE]`, and the last column says which rule it belongs to. "Enforced" does not
+mean that nothing gets past: the sections below say for each check what it does not see.
+
+| What | Status | Where | Code |
+|---|---|---|---|
+| A push to `main`, a force push and a merge on GitHub wait for [the owner's go](#one-way-doors-reg-067) | **enforced** | Hook, in every repository | `ONE_WAY_DOOR_PUSH`, `ONE_WAY_DOOR_MERGE` |
+| Claude does not change the settings or the protection of a repository, and does not run `rm -rf /` | **enforced** | Hook, in every repository | `ONE_WAY_DOOR_SETTINGS`, `ONE_WAY_DOOR_RM` |
+| [After a compaction](#recovery-after-a-compaction-reg-059), whatever may change something waits until the skills are loaded and the records read again | **enforced** | Hook, in every repository | `COMPACTION_RELOAD_LOCK`, `MAIN_AGENT_RECOVERY_LOCK` |
+| Messages and decision cards wait as well, and the first message says that the context was compacted | **enforced** | Hook, [where it sees them](COMPATIBILITY.md#where-the-hook-sees-owner-messages) | `COMPACTION_MESSAGE_LOCK`, `COMPACTION_PREASK_LOCK`, `COMPACTION_ANNOUNCE` |
+| A message to a worker thread holds [the questions](#question-ids-reg-066) and the folder of one workstream only | **enforced** | Hook, for the message tools of a project | `COMBINED_WORKSTREAM_DISPATCH`, `COMBINED_QID_DISPATCH` |
+| [A thread of one workstream](#threads-of-one-workstream-reg-004) leaves the folders of the others alone | **enforced** | Hook, once it knows the workstream | `WORKSTREAM_SCOPE_VIOLATION` |
+| [A commit](#commits-reg-058) passes the records check and the privacy check | **enforced** | Hook, in a repository with records | `RECORDS_CHECK_FAILED`, `PRIVACY_CHECK_FAILED`, `RECORDS_CHECK_MISSING`, `RECORDS_CHECK_INCOMPLETE`, `RECORDS_CHECK_ERROR`, `COMMIT_NOT_CHECKED` |
+| "All answers are reconciled" comes with the receipt of the thread that owns the question. The check goes by wording, so another wording can pass | **enforced** | Hook, where records are kept | `RECEIPT_REQUIRED` |
+| A call that the hook cannot check does not run, because Python or a part of the plugin is missing | **enforced** | Hook, in every repository | `NO_PYTHON`, `ONE_WAY_DOOR_UNREAD`, `DISPATCH_NOT_CHECKED` |
+| [A claim about a live system](#live-state-claims-reg-055), such as a pull request, a release or CI, comes after a read of that system | **soft** | Hook, where records are kept | `LIVE_STATE_UNCHECKED` |
+| A status, a next step or a question comes after a fresh look at the records and names the revision that was read | **soft** | Hook, where records are kept | `UNCHECKED_STATUS_OR_QUESTION`, `COORDINATOR_UNCHECKED_REPLY`, `SOURCE_REVISION_MISMATCH` |
+| A decision card comes after a fresh look at the records | **soft** | Hook, where records are kept | `PREASK_CHECK_REQUIRED` |
+| A reply does not ask again for finished work that it names by its ID | **soft** | Hook, where records are kept | `DONE_ITEM_REASK` |
+| The same, when only the wording points to finished work | **advisory** | Hook, as a note to Claude | `DONE_ITEM_POSSIBLE` |
+| A check of a commit that could not look at everything says so | **advisory** | Hook, as a note to Claude | `COMMIT_CHECK` |
+| [Which build](#which-build-is-installed-reg-064) runs, and whether its files are the released ones | **advisory** | Hook at the start of a session, `tools/check_installed.py` | |
+| Every change of `main` comes in a pull request whose checks pass. This is the control that counts, whatever the hook misses | **enforced** | GitHub, by the ruleset that [the owner sets up](INSTALL.md#step-b--create-one-private-records-repository-3-minutes). In a private repository it needs a paid plan | |
+| The form of the records, secrets and forbidden files, [judged by the tools of `main`](#the-records-check-on-github-reg-061) | **enforced** | GitHub, when that ruleset requires `verify-records` | |
+| [The scheduled check](#the-scheduled-check-of-the-records-reg-062) of the records is not overdue. That it really ran is only declared | **enforced** | The same check on GitHub | |
+| Finished items have [proof that can be looked up](#proof-of-finished-items-reg-063) | **advisory** | `check_records.sh --strict`, in the scheduled check | |
+| Nothing is kept only in a chat or a summary, and a worker acts only on its own approved part | **guidance** | The `record-keeping` skill, the project instructions, `REVIEW.md` | |
+| Everything, in a chat with only the skills of `chat-edition/` | **guidance** | No hook runs there | |
+| The hook in [ordinary Claude chats](COMPATIBILITY.md#ordinary-claude-chats) | **unverified** | Accounts with the unified Claude experience | |
+| The hook on [Windows](COMPATIBILITY.md#python-and-operating-systems) | **unverified** | It needs Git for Windows or WSL | |
+| The context of a worker thread holds nothing of another workstream | **unverified** | [The host puts it together](#the-go-protocol-what-is-and-is-not-isolated-codex-35), and no hook sees it | |
+| Codex CLI | **experimental** | [What is known](COMPATIBILITY.md) | |
 
 ---
 
 ## Hook events, one by one (Codex `RK-030`)
 
-"Blocks" means the tool call is refused with exit code 2. "Soft" means a block that the same reply can pass on
-its third attempt ([when there are several](#several-findings-in-one-reply-reg-068)); every such pass is kept as an
-`UNRESOLVED` exception in the hook's audit log. "Advisory" means the hook adds a note to the model's context and
-never blocks. "Observes" means state is updated after the tool ran.
+"Blocks" means the tool call is refused with exit code 2. "Soft" and "advisory" are the words of
+[the table above](#what-is-enforced-at-a-glance-reg-065); what happens when a reply has several findings is
+[further down](#several-findings-in-one-reply-reg-068). "Observes" means state is updated after the tool ran.
 
 | Event | Injects context | Blocks (hard) | Blocks (soft) | Advisory | Observes |
 |---|---|---|---|---|---|
@@ -20,7 +63,7 @@ never blocks. "Observes" means state is updated after the tool ran.
 | `SessionStart` (after compaction) | The recovery steps still open, or that none is | never | never | — | opens recovery if `PreCompact` did not run |
 | `UserPromptSubmit` | What Claude goes on without, when the owner ends a recovery | never | never | — | the owner's words "release recovery" while a recovery is open |
 | `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
-| `PreToolUse` | — | after a compaction, every call that may change something, until the skills are reloaded and the scoped records re-read ([recovery](#recovery-after-a-compaction-reg-059)); owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; a push to `main`, a force push or a merge without the owner's go, and any change of a repository's settings or protection ([one-way doors](#one-way-doors-reg-067)); a commit whose records or privacy check fails, is missing or does not finish in time, or whose files the text leaves open ([commits](#commits-reg-058)) | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
+| `PreToolUse` | — | after a compaction, every call that may change something, until the skills are reloaded and the scoped records re-read ([recovery](#recovery-after-a-compaction-reg-059)); owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; a push to `main`, a force push or a merge without the owner's go, and any change of a repository's settings or protection ([one-way doors](#one-way-doors-reg-067)); a commit whose records or privacy check fails, is missing or does not finish in time, or whose files the text leaves open ([commits](#commits-reg-058)) | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read; a decision card without a fresh check of the records | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
 | `PostToolUse` | Why something does not count as loaded or read again | never | never | — | a successful read of a required records file, a records check, a skill load, what a live read returned (a plain `gh api` GET, a GitHub connector read); a failed or unrecognised result never counts |
 | `Stop` (outside a project) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
 
@@ -338,6 +381,13 @@ call in the background and an answer that only says "unchanged" do not count, an
 names it. The owner answers "release recovery" and nothing else, and the session goes on without it. In a project the hook
 looks at who wrote the message, so the words count only when they are the owner's own. The audit log keeps every release.
 
+**The notice.** Until the skills and the records are back, the only message that may go to the owner is one line of at
+most 160 characters that announces the compaction and the reload and nothing else, such as "Context was compacted;
+reloading skills and re-reading records before continuing." It is compared as a whole, so "Context was compacted and the
+rollout is finished." is refused. When no notice went out, the first message afterwards has to say that the context was
+compacted. Outside a project the owner reads the final reply, which the hook sees once per turn. A notice in plain text
+before a tool call is invisible to it, so no call waits for that one.
+
 **One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts. When the hook
 did not see the compaction begin, it asks for everything and says why.
 
@@ -415,17 +465,28 @@ or accounts, whose access boundaries the host does enforce.
 
 ---
 
-## Other enforcement properties
+## Threads of one workstream (`REG-004`)
 
-| Property | Level | Notes |
-|---|---|---|
-| Direct push or merge to `main` | **Hook + GitHub ruleset** | The hook blocks the pushes, merges and settings changes that it sees ([what it does not see](#one-way-doors-reg-067)); branch protection with the required `verify-records` check is the authoritative control. |
-| Workstream file-scope lock (after the first write binds a thread) | **Hook-blocked** | A tool call that names another workstream's folder (`records/workstreams/<slug>`) is refused. Not seen: a path that the call does not write out, such as `../other-store/STATE.md` after a `cd`, and a pattern for all folders, such as `records/workstreams/*/STATE.md`. |
-| Post-compaction recovery | **Hook-blocked** | Every call that may change something waits until the skills are reloaded and the scoped records are re-read ([what waits and what the hook does not see](#recovery-after-a-compaction-reg-059)). Owner messages and decision cards wait for all three steps: until the skills and records are done, only a standalone recovery notice can be sent: one line of at most 160 characters that announces the compaction and the skill reload or records re-read and nothing else, such as "Context was compacted; reloading skills and re-reading records before continuing." It is matched as a whole against an allowlist, so a sentence that only contains a compaction word ("Context was compacted and the rollout is finished.") is blocked. The first message after that must say that the context was compacted unless a notice did. The announcement is checked where the hook sees owner messages: `post_message` calls in the threads of a project, and the final reply at `Stop` elsewhere (once per turn). On the CLI and in subagents a plain-text notice is invisible to the hook before a tool call, so no call waits for it. See [COMPATIBILITY.md](COMPATIBILITY.md#where-the-hook-sees-owner-messages). |
-| Ledger, decision, question, routing, evidence-digest and registry schemas | **CI-blocked** | `rk_validate.py` via `check_records.sh` on every pull request. |
-| Paraphrased "reconciled" claims | **Heuristic (partial)** | The hook matches explicit phrasing; a creative paraphrase can pass. `QUESTION_ROUTING.csv` and review remain the authority. |
-| `claude.ai` chat (`chat-edition/`) | **Prompt-only** | A chat without the unified Claude experience ignores the hooks of a plugin. In one with it the gates are [not verified](COMPATIBILITY.md#ordinary-claude-chats). |
-| Codex CLI | **Experimental** | Not verified end to end; see [COMPATIBILITY.md](COMPATIBILITY.md). |
+A thread that belongs to one workstream cannot read or write what the others keep in `records/workstreams/`. For that the
+hook has to know which workstream it is:
+
+| How it gets to know | How long that lasts |
+|---|---|
+| A file `.rk_scope` in the root of the repository, with the name of the workstream's folder as its only line | for every session in that folder, as long as the file is there. The starter's `.gitignore` keeps it out of Git |
+| The setting `RK_WORKSTREAM_SCOPE=<slug>` | for every session with that setting |
+| By itself: the thread changes a first file of a workstream with `Write` or `Edit` | until the thread reads `records/REGISTRY.md`, or until the hook's notes about it are gone, after seven days or in a new container |
+
+The third way is only a net. A thread that has read `REGISTRY.md` or the files of two workstreams before counts as one
+that looks after all of them and is never bound that way. So tell every worker thread to write `.rk_scope` first, as
+[the templates](PROMPT_TEMPLATES.md) do. A thread that works on all records needs no setting; `RK_SCOPE_ROLE=records` (or
+`coordinator`) keeps it unbound in any case.
+
+**What it does not see.**
+
+- A path that the call does not write out, such as `../other-store/STATE.md` after a `cd`, and a pattern for all folders,
+  such as `records/workstreams/*/STATE.md`.
+- What the host puts into the context of the thread, and what another tool than those for files and the shell returns.
+- It guards against mix-ups. A thread can change its own `.rk_scope`.
 
 ---
 
