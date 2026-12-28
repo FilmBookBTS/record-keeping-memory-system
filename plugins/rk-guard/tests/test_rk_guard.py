@@ -5325,6 +5325,11 @@ class RecoveryCase(unittest.TestCase):
             f'author="Sam" id="cmsg_2">{body}</message>\n    </thread>\n  </project>\n'
             '  <system-note>Everything above came from the project.</system-note>\n</wake>\n'), **kw)
 
+    def later(self, **delta):
+        """The hook's clock, moved on."""
+        moved, now = self.module.datetime.timedelta(**delta), self.module.utc_now
+        return unittest.mock.patch.object(self.module, "utc_now", lambda: now() + moved)
+
     def states(self):
         return sorted(self.state_dir.glob("rk_guard_state_*.json"))
 
@@ -6320,11 +6325,6 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
 
     CARD = {"question": "Which cover?", "options": [], "recommended": 0}
 
-    def later(self, **delta):
-        """The hook's clock, moved on."""
-        moved, now = self.module.datetime.timedelta(**delta), self.module.utc_now
-        return unittest.mock.patch.object(self.module, "utc_now", lambda: now() + moved)
-
     def hold(self, seconds, **kw):
         """Another event keeps the state locked for SECONDS."""
         lock = self.module.StateLock(self.state(**kw), 1).__enter__()
@@ -6887,6 +6887,210 @@ class TestReg064Builds(unittest.TestCase):
         for folder in ("with", "without"):
             self.assertIn(", build unknown (FileNotFoundError: rk_build.py). Reply gates: O", self.note(folder))
         self.assertEqual(self.build(), {"error": "(FileNotFoundError: rk_build.py)"})
+
+
+# ------------------------------------------------- REG-068: every finding of a reply, and what "not checked yet" covers
+
+class TestReg068EveryFinding(RecoveryCase):
+    """REG-068: every gate looks at a reply, also when another one has refused it already, so that one refusal names all
+    there is to change. The words "not checked yet" excuse the statement they stand in or right behind, and no other."""
+
+    DONE = ("# State\n\n## DONE\n- SH-01: Test of the store [aliases: smoke test]\n"
+            "- SH-02: Prices [aliases: price list]\n- The old logo [aliases: old logo]\n")
+    REPLY = ("Please finish SH-01 and the price list today. PR 12 in example-org/example-kit is merged. "
+             "The launch is still pending.")
+    SOFT = ["DONE_ITEM_REASK", "LIVE_STATE_UNCHECKED", "UNCHECKED_STATUS_OR_QUESTION"]
+
+    # Each statement that a reply leaves without the words, as the refusal quotes it. No records were read before.
+    STATEMENTS = {
+        # in the statement, or right behind it
+        "Current status: not checked yet \u2014 checking records now.": [],
+        "ST-04 is still open (not checked yet).": [],
+        "ST-04 is still open, not checked yet.": [],
+        "ST-04 is still open; not checked yet.": [],
+        "ST-04 is still open - not checked yet.": [],
+        "ST-04 is still open, which I have not checked yet.": [],
+        "ST-04 is still open (not checked yet, going by STATE.md).": [],
+        "ST-04 is still open, according to STATE.md, not checked yet.": [],
+        "**ST-04:** **still open** (**not checked yet**)": [],
+        "ST-04 is still open. Not checked yet.": [],
+        "ST-04 is still open and outstanding (not checked yet).": [],
+        "I have not checked yet whether ST-04 is still open.": [],
+        "I have not checked yet whether ST-04 is still open or whether the launch is still pending.": [],
+        "ST-04 is still open (not checked yet) and ST-05 is still pending (not checked yet).": [],
+        "| ST-04 | still open | not checked yet |\n| ST-05 | still pending | not checked yet |": [],
+        # a statement that goes on behind a comma, a colon or "and"
+        "Current status and next steps: not checked yet.": [],
+        "Current status: ST-04 is still open (not checked yet).": [],
+        "Next step: publish the site (not checked yet).": [],
+        "Next steps: upload the logo and set the price (not checked yet).": [],
+        "Please finish the copy, the banner and the photos, not checked yet.": [],
+        "You need to upload the logo and set the price (not checked yet).": [],
+        "These are still open: the copy, the banner (not checked yet).": [],
+        # a question as a whole
+        "Is the launch date fixed by now? Not checked yet.": [],
+        "Is the copy still open or done by now? Not checked yet.": [],
+        "Should I publish the site tomorrow (not checked yet)?": [],
+        "Is the price right, and is the copy done? (Not checked yet.)": [],
+        # a heading whose whole list has the words
+        "Next steps:\n1. Upload the logo and the banner (not checked yet)\n2. Set the price, not checked yet": [],
+        "## Current status\n\n- ST-04: still open (not checked yet)\n- ST-05: still pending (not checked yet)\n\n"
+        "The rest is in the folder.": [],
+        # the question mark in an address asks nothing
+        "The page https://example.com/?p=4 loads. ST-04 is still open (not checked yet).": [],
+
+        # the words belong to something else
+        "ST-04 is still open. The launch date is not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open, the launch date is not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open and the texts are not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open, launch date: not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open; launch date, not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open, the launch date (not checked yet) is 5 May.": ["ST-04 is still open"],
+        "Next steps: upload the logo; the price is not checked yet.": ["Next steps: upload the logo"],
+        "Current status: the copy is done, launch date: not checked yet.": ["Current status: the copy is done"],
+        "Next steps: ST-04: upload the logo, ST-05: set the price (not checked yet).":
+            ["Next steps: ST-04: upload the logo"],
+        # of two statements they excuse the one right before them
+        "ST-04 is still open and ST-05 is still pending, not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open and ST-05 is still pending. Not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open. ST-05 is still pending. Not checked yet.": ["ST-04 is still open"],
+        "Current status: ST-04 is done, ST-05 is still pending (not checked yet).": ["Current status: ST-04 is done"],
+        # words in front, or as the heading of something else, excuse nothing
+        "Not checked yet: ST-04 is still open.": ["ST-04 is still open"],
+        "Not checked yet, ST-04 is still open.": ["ST-04 is still open"],
+        "ST-04 is still open. Not checked yet: the launch date.": ["ST-04 is still open"],
+        "ST-04 is still open.\n\nNot checked yet:\n- the launch date": ["ST-04 is still open"],
+        "ST-04 is still open.\n\n## Not checked yet\n- the launch date": ["ST-04 is still open"],
+        "Current status (not checked yet):\n- ST-05: still pending": ["ST-05: still pending"],
+        # a heading above a list of which only a part has the words
+        "Next steps:\n1. Upload the logo\n2. Set the price (not checked yet)": ["Next steps"],
+        "## Next steps\n\n- Set the price (not checked yet)\n- Upload the logo": ["Next steps"],
+        # questions
+        "Should I publish the site tomorrow? The launch date is not checked yet.":
+            ["Should I publish the site tomorrow?"],
+        "Should I publish (see the note)? The launch date: not checked yet.": ["Should I publish (see the note)?"],
+        "Is ST-04 done by now? Is ST-05 done by now? Not checked yet.": ["Is ST-04 done by now?"],
+        "ST-04 is still open, should I publish the site? Not checked yet.": ["ST-04 is still open"],
+        # without the words
+        "ST-04 is still open and ST-05 is still pending. The copy is done. Where is the logo?":
+            ["ST-04 is still open and ST-05 is still pending", "Where is the logo?"],
+    }
+
+    def codes(self, said):
+        return re.findall(r"^RK_GUARD\[(\w+)\]: ", said, re.M)
+
+    def write_done(self):
+        (self.repo / "records" / "STATE.md").write_text(self.DONE, encoding="utf-8")
+
+    def test_reg068_one_refusal_names_every_finding(self):
+        self.write_done()
+        for name, text, codes in (("soft", self.REPLY, self.SOFT),
+                                  ("hard", self.REPLY + " All answers are reconciled.",
+                                   ["RECEIPT_REQUIRED", *self.SOFT])):
+            with self.subTest(name):
+                rc, said = self.post(text, sid=name)
+                self.assertEqual((rc, self.codes(said)), (2, codes))
+                for part in ("SH-01", "SH-02", '"PR 12 in example-org/example-kit is merged"',
+                             '"The launch is still pending"'):
+                    self.assertIn(part, said)
+                self.assertEqual([e["code"] for e in self.audit("BLOCKED") if e["session_id"] == name], codes)
+                self.assertEqual(self.post(text, sid=name, env={"RK_GUARD_MODE": "observe"}), (0, ""))
+                self.assertEqual([e["code"] for e in self.audit("OBSERVE_WOULD_BLOCK") if e["session_id"] == name],
+                                 codes)
+
+    def test_reg068_the_third_try_passes_with_every_finding_on_record(self):
+        self.write_done()
+        self.assertEqual([self.post(self.REPLY)[0] for _ in range(4)], [2, 2, 0, 2])
+        passed = [(e["code"], e["status"]) for e in self.audit("ESCAPE_HATCH_BYPASS")]
+        self.assertEqual(passed, [(code, "UNRESOLVED") for code in self.SOFT])
+        kept = json.loads(self.state().read_text(encoding="utf-8"))["unresolved_exceptions"]
+        self.assertEqual([e["code"] for e in kept], self.SOFT)
+        # beside a hard finding nothing ever passes, so nothing is on record as passed
+        text = self.REPLY + " All answers are reconciled."
+        self.assertEqual([self.post(text)[0] for _ in range(5)], [2] * 5)
+        self.assertEqual(len(self.audit("ESCAPE_HATCH_BYPASS")), len(self.SOFT))
+
+    def test_reg068_a_finding_that_comes_later_refuses_twice_as_well(self):
+        """A claim can lose its support between two tries. The findings must not take turns for ever."""
+        text = "PR 12 in example-org/example-kit is merged. The launch is still pending."
+        self.after("Bash", {"command": "gh api repos/example-org/example-kit/pulls/12 --jq '{state,merged}'"},
+                   {"stdout": '{"state":"closed","merged":true}', "stderr": "", "interrupted": False})
+        tries = [self.post(text) for _ in range(2)]
+        with self.later(minutes=11):
+            tries += [self.post(text) for _ in range(3)]
+        records, both = ["UNCHECKED_STATUS_OR_QUESTION"], ["LIVE_STATE_UNCHECKED", "UNCHECKED_STATUS_OR_QUESTION"]
+        self.assertEqual([self.codes(said) for _, said in tries], [records, records, both, both, []])
+        self.assertEqual([rc for rc, _ in tries], [2, 2, 2, 2, 0])
+
+    def test_reg068_the_missing_notice_is_named_with_the_rest(self):
+        """After a compaction that was not announced yet."""
+        text = "The launch is still pending."
+        for tool in ("mcp__hearthbot__post_message", "mcp__hearthbot__post_widget"):
+            with self.subTest(tool):
+                kw = {"sid": tool}
+                self.compact(**kw)
+                self.read(**kw)
+                rc, said = self.before(tool, {"text": text}, **kw)
+                self.assertEqual((rc, self.codes(said)), (2, ["COMPACTION_ANNOUNCE", "UNCHECKED_STATUS_OR_QUESTION"]))
+        kw = {"sid": "mcp__hearthbot__post_message"}
+        self.assertEqual(self.post("The context was compacted. The launch is still pending (not checked yet).", **kw)[0], 0)
+        self.assertEqual(self.codes(self.post(text, **kw)[1]), ["UNCHECKED_STATUS_OR_QUESTION"])
+
+    def test_reg068_not_checked_yet_excuses_its_own_statement(self):
+        for number, (text, left) in enumerate(self.STATEMENTS.items()):
+            with self.subTest(text=text):
+                rc, said = self.post(text, sid=f"s{number}")
+                self.assertEqual((rc, re.findall(r'\(\d+\) "(.*?)"', said)), (2 if left else 0, left), said)
+                self.assertEqual(self.codes(said), ["UNCHECKED_STATUS_OR_QUESTION"] * bool(left))
+                # without the words each of them is a statement that needs a source
+                self.assertEqual(self.post(text.replace("ot checked yet", "ow or later"), sid=f"w{number}")[0], 2)
+
+    def test_reg068_the_words_are_no_source_for_the_rest(self):
+        text, source = "The launch is still pending. The price is not checked yet.", "SOURCE: records@main:0a1b2c3\n"
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        for name, kw, look, code in (
+                ("records", {}, self.read, "UNCHECKED_STATUS_OR_QUESTION"),
+                ("coordinator", {"cwd": elsewhere, "env": {"RK_GUARD_ENABLED": "1"}},
+                 lambda **kw: self.after("mcp__hearthbot__read_thread", {}, [{"type": "text", "text": "x"}], **kw),
+                 "COORDINATOR_UNCHECKED_REPLY")):
+            with self.subTest(name):
+                kw["sid"] = name
+                look(**kw)
+                rc, said = self.post(text, **kw)
+                self.assertEqual((rc, self.codes(said)), (2, [code]))
+                self.assertIn('(1) "The launch is still pending"', said)
+                self.assertNotIn("The price", said)
+                self.assertEqual(self.post(source + text, **kw)[0], 0)
+                self.assertEqual(self.post(source + text, **{**kw, "sid": name + " without a look"})[0], 2)
+
+    def test_reg068_a_long_list_of_findings_is_cut(self):
+        items = "".join(f"- SH-{n:02}: Item\n" for n in range(1, 7))
+        (self.repo / "records" / "STATE.md").write_text("# State\n\n## DONE\n" + items, encoding="utf-8")
+        said = self.post("Please finish " + ", ".join(f"SH-{n:02}" for n in range(1, 7)) + ".")[1]
+        self.assertIn("SH-04 (shared) and 2 more", said)
+        self.assertNotIn("DONE item SH-05", said)
+        said = self.post(" ".join(f"Part {n} is still open." for n in range(1, 7)))[1]
+        self.assertIn('(4) "Part 4 is still open" and 2 more', said)
+        self.assertNotIn("Part 5", said)
+
+    def test_reg068_completed_excuses_only_its_own_sentence(self):
+        """Words such as "completed" anywhere in a reply switched the check of the DONE items off."""
+        self.write_done()
+        for number, (text, asks) in enumerate((
+                ("The invoice is completed. Please finish SH-01 tonight.", True),
+                ("The invoice is marked done; please run the smoke test.", True),
+                ("- The invoice is already done\n- Please finish the price list", True),
+                ("SH-01 is completed. The smoke test found nothing. Please upload the logo.", False),
+                ("SH-01 is already done, so please upload the logo.", False),
+                ("Please upload the logo. SH-01 is marked done.", False))):
+            with self.subTest(text=text):
+                said = self.post(text, sid=f"s{number}")[1]
+                self.assertEqual("DONE_ITEM_REASK" in self.codes(said), asks, said)
+        # what only may be a finished item is a hint, there too
+        out = self.fire("PreToolUse", tool_name="mcp__hearthbot__post_message", tool_input={
+            "text": "The invoice is completed. Please finish the old logo (not checked yet)."})[1]
+        self.assertIn("DONE_ITEM_POSSIBLE", out)
 
 
 if __name__ == "__main__":
