@@ -31,6 +31,7 @@ A placeholder such as `TBD`, `yes` or `paused` counts as `NONE`.
 2. **Branch:** When a report waits in an open pull request, go on in its branch and merge `origin/main` into it. Otherwise start a new `claude/` branch from `origin/main`.
 3. **First Check:** Run `bash records/tools/check_records.sh` (with `CHECK_BRANCHES=1`), `python3 -I records/tools/privacy_check.py` and `python3 -I records/tools/tests/test_starter_tools.py`. Note the code of every `ERROR` and `WARN`, and the `COVERAGE` lines. An overdue log is an error at this point, and step 5 ends it: go on.
 4. **Offline Dreaming Audit (Memory Consolidation):**
+   - Find the finished items without proof: run `python3 -I records/tools/rk_validate.py check --strict`, before it `git fetch --unshallow` when `git rev-parse --is-shallow-repository` says `true`. It fails for each `Done` item whose evidence it cannot look up itself, such as a web page (`DONE_NOT_PROVEN`). Write their ids on the report's line `UNPROVEN:`, so that somebody looks at the source. They do not make this check fail.
    - Scan `records/workstreams/*/STATE.md` (flag any `STATE.md` exceeding `2 KB` for pruning).
    - Flag stale `Open` ledger rows, unanswered `QID`s older than 7 days, or unlogged variances.
    - Check `records/REGRESSIONS.md` and `records/workstreams/*/REGRESSIONS.md` for duplicate or unverified rules.

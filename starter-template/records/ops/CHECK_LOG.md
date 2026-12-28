@@ -5,8 +5,9 @@ No checks have run yet. Each scheduled check appends one block (inside a ```text
 
 - `CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: <previous run's date, or none>`
 - `SOURCE: records@<branch>:<sha>; open records PRs read: <list or none> | main merged: Y/N`
-- `NEW/CHANGED:`, `MIRROR:`, `OPEN: <ledger ids>`, `PENDING DECISIONS: <question ids>`, `STALE/RISK:`, `DREAMING:`,
-  `COVERAGE: <the COVERAGE lines, or none>`, `VARIANCES:`, `TASK: <id of the scheduled task, BY HAND or NONE>`
+- `NEW/CHANGED:`, `MIRROR:`, `OPEN: <ledger ids>`, `UNPROVEN: <ids of finished items that --strict names, or none>`,
+  `PENDING DECISIONS: <question ids>`, `STALE/RISK:`, `DREAMING:`, `COVERAGE: <the COVERAGE lines, or none>`,
+  `VARIANCES:`, `TASK: <id of the scheduled task, BY HAND or NONE>`
 - `LINT: rk_validate <version> PASS at <commit>; first check: <codes or none>`
 - `RESULT: COMPLETE` (every step ran and the second check passed) or `RESULT: INCOMPLETE` (say what did not)
 - `NEXT: YYYY-MM-DD` (three days after this check, in UTC)

@@ -7,7 +7,7 @@
 1. **Scope Boundary:** Reject any change that commits production credentials, raw conversation transcripts, or large binaries into `records/`.
 2. **D-185 Rules:**
    - Rule 1: One independently actionable finding or question per `WORK_LEDGER.csv` row (no bundled multi-finding rows).
-   - Rule 2: Every acceptance part (`[A1]`, `[A2]`, ...) has explicit verification evidence before closure; no `"Done partial"` wording.
+   - Rule 2: Every acceptance part (`[A1]`, `[A2]`, ...) has explicit verification evidence before closure; no `"Done partial"` wording. `check_records.sh --strict` names the parts and finished items whose evidence cannot be looked up.
    - Rule 3: No tracking solely inside temporary summary files.
    - Rule 4: No overdue `due:` rows or stale unclosed work left unflagged.
    - Rule 5: Numbered questions (`<PREFIX>-Q#`) with pre-ask verification (`ask_once_check.sh`).

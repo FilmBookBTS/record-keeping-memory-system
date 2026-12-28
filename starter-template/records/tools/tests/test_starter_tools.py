@@ -2795,7 +2795,7 @@ Root IDs are `D-nn`; a workstream logs its own decisions as `<PREFIX>-Dnn` in it
 - `DECISION_LOG.md` — Verbatim owner decisions + open-questions ledger.
 - `ARTIFACT_INDEX.tsv` — Tracked record artifacts and SHA-256 hashes.
 - `SHA256SUMS` — Integrity manifest refreshed via `records/tools/refresh_sums.sh` (file integrity only; it never acknowledges changed evidence).
-- `EVIDENCE.csv` — Evidence identity for root ledger rows (`ledger_id`, `evidence_ref`, `kind`, SHA-256 `verified_digest`, `verified_utc`, `verification_result`: confirmed, changed, pending, unavailable or retired, `review_note`). Each workstream keeps its own.
+- `EVIDENCE.csv` — Evidence identity for root ledger rows (`ledger_id`, `evidence_ref`, `kind`, SHA-256 `verified_digest`, `verified_utc`, `verification_result`: confirmed, changed, pending, unavailable or retired, `review_note`). Each workstream keeps its own. When an item has parts (`[A1]`, `[A2]`), the `review_note` says which of them the evidence shows: `covers: A1,A2`.
 - `rk-config.json` — Schema version, minimum validator version and `initialized_utc` (set by `rk_validate.py init`).
 
 ## Subdirectories
@@ -2852,8 +2852,9 @@ No checks have run yet. Each scheduled check appends one block (inside a ```text
 
 - `CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: <previous run's date, or none>`
 - `SOURCE: records@<branch>:<sha>; open records PRs read: <list or none> | main merged: Y/N`
-- `NEW/CHANGED:`, `MIRROR:`, `OPEN: <ledger ids>`, `PENDING DECISIONS: <question ids>`, `STALE/RISK:`, `DREAMING:`,
-  `COVERAGE: <the COVERAGE lines, or none>`, `VARIANCES:`, `TASK: <id of the scheduled task, BY HAND or NONE>`
+- `NEW/CHANGED:`, `MIRROR:`, `OPEN: <ledger ids>`, `UNPROVEN: <ids of finished items that --strict names, or none>`,
+  `PENDING DECISIONS: <question ids>`, `STALE/RISK:`, `DREAMING:`, `COVERAGE: <the COVERAGE lines, or none>`,
+  `VARIANCES:`, `TASK: <id of the scheduled task, BY HAND or NONE>`
 - `LINT: rk_validate <version> PASS at <commit>; first check: <codes or none>`
 - `RESULT: COMPLETE` (every step ran and the second check passed) or `RESULT: INCOMPLETE` (say what did not)
 - `NEXT: YYYY-MM-DD` (three days after this check, in UTC)
@@ -2901,6 +2902,7 @@ A placeholder such as `TBD`, `yes` or `paused` counts as `NONE`.
 2. **Branch:** When a report waits in an open pull request, go on in its branch and merge `origin/main` into it. Otherwise start a new `claude/` branch from `origin/main`.
 3. **First Check:** Run `bash records/tools/check_records.sh` (with `CHECK_BRANCHES=1`), `python3 -I records/tools/privacy_check.py` and `python3 -I records/tools/tests/test_starter_tools.py`. Note the code of every `ERROR` and `WARN`, and the `COVERAGE` lines. An overdue log is an error at this point, and step 5 ends it: go on.
 4. **Offline Dreaming Audit (Memory Consolidation):**
+   - Find the finished items without proof: run `python3 -I records/tools/rk_validate.py check --strict`, before it `git fetch --unshallow` when `git rev-parse --is-shallow-repository` says `true`. It fails for each `Done` item whose evidence it cannot look up itself, such as a web page (`DONE_NOT_PROVEN`). Write their ids on the report's line `UNPROVEN:`, so that somebody looks at the source. They do not make this check fail.
    - Scan `records/workstreams/*/STATE.md` (flag any `STATE.md` exceeding `2 KB` for pruning).
    - Flag stale `Open` ledger rows, unanswered `QID`s older than 7 days, or unlogged variances.
    - Check `records/REGRESSIONS.md` and `records/workstreams/*/REGRESSIONS.md` for duplicate or unverified rules.

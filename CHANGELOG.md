@@ -117,6 +117,12 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   and the delay. `rk_validate.py due` says whether a check has to run, so a daily task does not come a day late, and a
   check that failed is repeated the next day. A repository in use logs one check in the new form before it takes the new
   tools ([what counts](docs/LIMITATIONS.md#the-scheduled-check-of-the-records-reg-062)).
+- **A strict check names finished items without proof** (`REG-063`): an item with three parts passed as `Done` with one
+  reviewed file and two pages that could not be reached, because evidence that cannot be looked up offline is only
+  reported as `UNKNOWN`. `check_records.sh --strict` now fails for each finished item with such evidence. For an item with
+  parts (`[A1]`, `[A2]`), the `review_note` says which of them the evidence shows (`covers: A1,A2`), and every part needs
+  evidence that was looked up. The scheduled check runs it and lists the items on the new line `UNPROVEN:` of its report.
+  Without `--strict` the result stays as it was ([what counts](docs/LIMITATIONS.md#proof-of-finished-items-reg-063)).
 - **The same files on Windows** (`REG-075`, `REG-076`): Git for Windows writes other line ends into text files by default.
   An installed copy was not the released one there, and a clone of a records repository failed its own checks. This
   repository and the starter now have a `.gitattributes` that prevents it. Copy the starter's into a records repository

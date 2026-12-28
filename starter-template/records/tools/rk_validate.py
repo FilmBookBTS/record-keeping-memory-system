@@ -7,7 +7,9 @@ The same file ships in two places and must stay byte-identical (CI compares them
 check_records.sh, refresh_sums.sh, build_index.sh and mark_superseded.sh are thin wrappers around it.
 
 Run from the records repository root (the folder that holds records/):
-  rk_validate.py check [--snapshot worktree|index|tree:REV] [--compare-base REV] [--now UTC] [--json]
+  rk_validate.py check [--snapshot worktree|index|tree:REV] [--compare-base REV] [--now UTC] [--json] [--strict]
+                                                        --strict also fails for finished items without evidence that
+                                                        this run can look up itself
   rk_validate.py init [--now UTC]                       start deadlines; records/rk-config.json initialized_utc
   rk_validate.py refresh-sums                           rebuild records/SHA256SUMS from the shared inventory
   rk_validate.py review --ledger ID --ref REF [--kind K] [--result R] [--note TEXT] [--now UTC]
@@ -15,6 +17,7 @@ Run from the records repository root (the folder that holds records/):
                                                         (--result retired --note WHY ends an association)
   rk_validate.py supersede FILE DECISION_ID "what it settled" [--date YYYY-MM-DD]
   rk_validate.py build-index [extra-dir ...]            rebuild records/ARTIFACT_INDEX.tsv
+  rk_validate.py due [--now UTC]                        say whether the scheduled check has to run now
   rk_validate.py version
 
 Snapshots: worktree (the files on disk), index (exactly what `git commit` would record) or tree:REV (a commit,
@@ -175,6 +178,20 @@ def names_replacement(note, ref):
     return any(m.strip("`'\"").rstrip(".,;:)`'\"") == ref for m in REPLACES_RE.findall(note or ""))
 
 
+def covered_parts(note, parts):
+    """The PARTS of an item that a review_note names as 'covers: A1,A2', at its start or behind a semicolon (REG-063),
+    and the piece of the note that does not count: another form, a part twice, or one that the item does not have."""
+    named = set()
+    for piece in (p.strip() for p in note.split(";")):
+        if piece.startswith("covers:"):
+            m = COVERS_RE.fullmatch(piece)
+            more = [int(n) for n in PART_CITE_RE.findall(m.group(1))] if m else []
+            if not more or len(set(more)) < len(more) or named & set(more) or not set(more) <= parts:
+                return set(), piece
+            named |= set(more)
+    return named, ""
+
+
 def check_event_chain(events):
     """events: [(status, kind, ref)] in file order for one (QID, Version). Returns a list of problems.
 
@@ -219,8 +236,9 @@ STATE_WARN_BYTES = 2048   # RK-026: over this is a WARN (keep STATE.md a short s
 STATE_MAX_BYTES = 4096    # over this is an ERROR
 # A legacy (schema 0, no rk-config.json) repository is validated as advice only: findings that 1.0.2's own
 # check_records.sh did not block on are reported as WARN, so upgrading the plugin never blocks an existing repo.
-# These codes stay ERROR because 1.0.2 already blocked on them; CONFIG_REMOVED, because the repository is not legacy.
-LEGACY_BLOCKING = {"SECRET", "SUMS_MISMATCH", "SUMS_UNLISTED", "SUMS_SCHEMA", "CONFIG_REMOVED"}
+# These codes stay ERROR because 1.0.2 already blocked on them; CONFIG_REMOVED, because the repository is not legacy;
+# DONE_NOT_PROVEN, because only a check with --strict looks for it.
+LEGACY_BLOCKING = {"SECRET", "SUMS_MISMATCH", "SUMS_UNLISTED", "SUMS_SCHEMA", "CONFIG_REMOVED", "DONE_NOT_PROVEN"}
 TEXT_SUFFIXES = (".md", ".csv", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", ".yaml", ".conf")
 
 # The scheduled check of the records (REG-062), see records/ops/THREE_DAY_CHECK.md.
@@ -254,6 +272,7 @@ QUARTER_WORDS = frozenset("PRE POST MID EARLY LATE START END BY FROM TO UNTIL TI
 MULTI_FINDING_RE = re.compile(r"\b([A-Z]{1,5}-\d+[a-z]?)\s*(?:,|;|\band\b)\s*([A-Z]{1,5}-\d+[a-z]?)\b", re.I)
 PART_TAG_RE = re.compile(r"\[A(\d+)\]")
 PART_CITE_RE = re.compile(r"\bA(\d+)\b")
+COVERS_RE = re.compile(r"covers:\s*(A\d+(?:\s*,\s*A\d+)*)")
 STATUS_RE = re.compile(r"^(" + "|".join(re.escape(w) for w in STATUS_WORDS) + r")((?: \S+)*)$")
 DUE_TOKEN_RE = re.compile(r"^due:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)$")
 PARTIAL_WORD_RE = re.compile(r"\b(partial|partially|remaining|not yet|half|todo)\b", re.I)
@@ -638,11 +657,11 @@ class Findings:
 
 class Checker:
     def __init__(self, root, snap: Snapshot, now: dt.datetime, base: Snapshot | None = None,
-                 check_branches: bool = True):
+                 check_branches: bool = True, strict: bool = False):
         self.root, self.snap, self.now, self.base = root, snap, now, base
         self.today = now.date()
         self.f = Findings()
-        self.check_branches = check_branches
+        self.check_branches, self.strict = check_branches, strict
         self.in_git = git(["rev-parse", "--git-dir"], root).returncode == 0
         self.shallow = git(["rev-parse", "--is-shallow-repository"], root).stdout.strip() == b"true"
         self.config = None
@@ -650,8 +669,9 @@ class Checker:
         self.legacy = False
         self.initialized = None
         self.registry = []          # [{'slug','prefix','status'}]
-        self.ledger_rows = {}       # id -> {'loc','status','evidence','line','label'}
+        self.ledger_rows = {}       # id -> {'loc','status','evidence','line','label','parts'}
         self.ledger_by_loc = {}     # loc -> set(ids)
+        self.evidence = {}          # id -> [{'ref','kind','result','note','seen'}], 'seen': this run looked it up
         self.prefix_by_slug = {}
         self.question_ids = set()
 
@@ -870,7 +890,9 @@ class Checker:
                     self.E("LEDGER_STATUS", f"{label} {i}: status '{status[:40]}' must be exactly one of "
                            f"{', '.join(STATUS_WORDS)}, optionally followed by due:YYYY-MM-DDTHH:MMZ, LIVE or PASS")
                 word = word if m else None
-            self.ledger_rows[i] = {"loc": loc, "status": word or "", "evidence": ev, "label": label, "line": n}
+            parts = {int(x) for x in PART_TAG_RE.findall(item)}
+            self.ledger_rows[i] = {"loc": loc, "status": word or "", "evidence": ev, "label": label, "line": n,
+                                   "parts": parts}
             closed = word in CLOSED_WORDS
             if not closed:
                 mf = MULTI_FINDING_RE.search(item)
@@ -880,9 +902,8 @@ class Checker:
             if word == "Done":
                 if not ev or not ver:
                     self.E("D185_RULE2", f"{label} {i}: Done needs evidence and verified_utc")
-                required = {int(x) for x in PART_TAG_RE.findall(item)}
                 cited = {int(x) for x in PART_CITE_RE.findall(ev)}
-                missing = sorted(required - cited)
+                missing = sorted(parts - cited)
                 if missing:
                     self.E("D185_RULE2", f"{label} {i}: Done missing evidence for acceptance part(s): "
                            f"{', '.join('A%d' % x for x in missing)} (D-185 rule 2)")
@@ -1014,6 +1035,8 @@ class Checker:
                         self.E("EVIDENCE_REVIEW_NOTE", f"{label}: 'retired' needs a review_note saying why this "
                                                        "evidence no longer supports the item")
                     continue
+                proof = {"ref": ref, "kind": kind, "result": result, "note": note, "seen": False}
+                self.evidence.setdefault(lid, []).append(proof)
                 if row_status == "Dropped":
                     continue  # historical evidence of dropped work is kept, not re-verified
                 if result == "pending":
@@ -1036,6 +1059,8 @@ class Checker:
                     elif not self.in_git or git(["cat-file", "-e", ref + "^{commit}"], self.root).returncode:
                         self.f.add("UNKNOWN", "COMMIT_NOT_AVAILABLE", f"{label}: commit not in this clone "
                                    "(shallow or not fetched); immutable once fetched")
+                    else:
+                        proof["seen"] = True
                     continue
                 if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                     self.E("EVIDENCE_SCHEMA", f"{label}: verified_digest must be sha256:<64 hex> "
@@ -1050,6 +1075,7 @@ class Checker:
                     self.E("STALE_EVIDENCE", f"{lid}: {ref} changed since it was verified at {ver} "
                            f"(recorded {digest[:19]}..., now {cur[:19]}...); review it and record the result with "
                            f"`rk_validate.py review --ledger {lid} --ref {ref} --note ...`")
+                proof["seen"] = cur == digest
                 b = base_rows.get((lid, ref), (None, None))[1]
                 if b is not None and b[4] != digest:
                     bv = parse_utc(b[5])
@@ -1085,6 +1111,34 @@ class Checker:
             self.E("EVIDENCE_SCHEMA", f"{R}/EVIDENCE.csv missing (schema 1)")
         elif not present and self.schema == 0:
             pass
+
+    def check_proof(self):
+        """--strict: this run has looked up all the evidence of a finished item, and that names each part of the item
+        (REG-063). What only its source or a person can confirm stays unknown, whatever its note says."""
+        done = [(lid, row) for lid, row in sorted(self.ledger_rows.items()) if row["status"] == "Done"]
+        proven = 0
+        for lid, row in done:
+            unseen, wrong, left = [], [], set(row["parts"])
+            for one in self.evidence.get(lid, []):
+                named, other = covered_parts(one["note"], row["parts"])
+                if other:
+                    wrong.append(f"'{other}' in the review_note of {one['ref']} does not count")
+                if one["seen"]:
+                    left -= named
+                else:
+                    hint = "; first run git fetch --unshallow" if one["kind"] == "commit" and self.shallow else ""
+                    unseen.append(f"{one['ref']} ({one['kind']}, {one['result']}{hint})")
+            lacks = [] if lid in self.evidence else ["it has no row in EVIDENCE.csv that counts"]
+            lacks += ["this check cannot look up " + ", ".join(unseen)] * bool(unseen) + wrong
+            if left:
+                lacks.append("nothing that this check has looked up covers " + ", ".join(f"A{n}" for n in sorted(left)))
+            if lacks:
+                self.E("DONE_NOT_PROVEN", f"{row['label']} {lid}: " + "; ".join(lacks) + (
+                    ". A review_note says which parts of the item its evidence shows, each one once, in the form "
+                    "'covers: A1,A2'") * bool(wrong or left))
+            proven += not lacks
+        self.f.add("INFO", "STRICT", f"{proven} of {len(done)} finished items rest on evidence that this check has "
+                                     "looked up")
 
     # -- 4. decisions (RK-017, RK-018, Family B)
     def lint_decisions(self, path, label, ns_prefix, required):
@@ -1640,8 +1694,9 @@ class Checker:
                                             f"NEXT {best['next']}; {late} days overdue. {do_it}")
 
     def check_refs(self, run):
-        """Referential integrity of the newest report's OPEN and PENDING DECISIONS lines (RK-005)."""
+        """Referential integrity of the newest report's OPEN, UNPROVEN and PENDING DECISIONS lines (RK-005)."""
         for field, known, what in (("OPEN", set(self.ledger_rows), "ledger"),
+                                   ("UNPROVEN", set(self.ledger_rows), "ledger"),
                                    ("PENDING DECISIONS", self.question_ids, "question")):
             val = run["fields"].get(field, "")
             for tok in re.findall(r"\b[A-Z][A-Z0-9]*-[A-Z]?\d+\b", val):
@@ -1843,6 +1898,8 @@ class Checker:
             self.lint_tier2(ws["slug"], ws.get("prefix"))
         self.lint_tier1()
         self.check_evidence()
+        if self.strict:
+            self.check_proof()
         self.lint_variance()
         self.check_log()
         self.check_schedule()
@@ -1872,7 +1929,7 @@ def cmd_check(a):
     base_spec = a.compare_base or os.environ.get("RK_COMPARE_BASE", "")
     base = open_snapshot(a.root, "tree:" + base_spec) if base_spec else None
     check_branches = os.environ.get("CHECK_BRANCHES", "1") != "0" and not a.no_branches
-    c = Checker(a.root, snap, now, base, check_branches)
+    c = Checker(a.root, snap, now, base, check_branches, a.strict)
     f = c.run()
     status = "FAIL" if f.failed() else "PASS"
     result = {
@@ -1880,11 +1937,13 @@ def cmd_check(a):
         "certificate": snap.certificate(), "now": fmt_utc(now), "compare_base": base_spec or None,
         "status": status, "findings": f.items,
     }
+    if a.strict:
+        result["strict"] = True
     if a.json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
         print(f"rk_validate {VALIDATOR_VERSION} | schema {c.schema} | snapshot {snap.kind} | "
-              f"certificate {result['certificate']} | now {result['now']}")
+              f"certificate {result['certificate']} | now {result['now']}" + " | strict" * a.strict)
         for sev in Findings.ORDER:
             for i in f.items:
                 if i["severity"] == sev:
@@ -2209,6 +2268,8 @@ def main(argv=None):
     c.add_argument("--now", default=None)
     c.add_argument("--json", action="store_true")
     c.add_argument("--no-branches", action="store_true", help="same as CHECK_BRANCHES=0")
+    c.add_argument("--strict", action="store_true",
+                   help="also fail for each Done item whose evidence this run cannot look up itself")
     i = sub.add_parser("init")
     i.add_argument("--now", default=None)
     sub.add_parser("refresh-sums")

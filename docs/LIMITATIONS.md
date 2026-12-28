@@ -265,6 +265,26 @@ last accepted check (`LAST_CHECK`), what was tried after it (`LATER_REPORTS`) an
 
 ---
 
+## Proof of finished items (`REG-063`)
+
+`check_records.sh` lets a finished item pass whose evidence it cannot look up, and reports the evidence as `UNKNOWN`, so
+that the records can be checked without a network. With `--strict` it fails for each of these items (`DONE_NOT_PROVEN`)
+and says what is missing. The scheduled check runs it and lists the items in its report (`UNPROVEN:`). Nothing else uses
+it, so such an item never blocks a commit or a pull request.
+
+- **What counts.** A file or a section that is still as it was when it was reviewed, and a commit that the clone has.
+  Every row of the item has to count, except retired ones.
+- **What does not count.** A web page, a note (kind `manual`, also one with the owner's word), a commit that the clone does
+  not have, and evidence that only the ledger row names. A `review_note` cannot turn one of them into proof.
+- **Each part needs evidence of its own.** For an item with parts (`[A1]`, `[A2]`), the `review_note` says which of them the
+  evidence shows, at its start or behind a semicolon: `covers: A1,A2`. Another form, a part named twice or one that the
+  item does not have fails.
+
+**What it does not do.** It compares files with what was reviewed. Whether a file shows what its note says is for the person
+who reviews it: a saved test result proves what that run gave, not that the live system does the same today.
+
+---
+
 ## Question ids (`REG-066`)
 
 `rk_validate.py` holds the one rule. The id of a workstream's question is `<PREFIX>-Qnn`, such as `ST-Q1`. The prefix is
@@ -369,7 +389,7 @@ five rules are not all checked by code:
 | Rule | Enforcement | How | Test |
 |---|---|---|---|
 | 1. One finding per ledger row | **CI-blocked** | `rk_validate.py` fails an open row that names two finding IDs (`D185_RULE1`) | `test_d185_rule1_multi_finding_blocked` (starter) |
-| 2. Explicit `[A1]`/`[A2]` evidence for every acceptance part before `Done` | **CI-blocked** | `D185_RULE2`: `Done` needs evidence and `verified_utc`, and every acceptance token | `test_d185_rule2_parts_and_partial_done` (starter) |
+| 2. Explicit `[A1]`/`[A2]` evidence for every acceptance part before `Done` | **CI-blocked** | `D185_RULE2`: `Done` needs evidence and `verified_utc`, and every acceptance token. Whether that evidence can be looked up: [only with `--strict`](#proof-of-finished-items-reg-063) | `test_d185_rule2_parts_and_partial_done` (starter) |
 | 3. Nothing tracked only in a temporary summary | **Guidance + review** | The `record-keeping` skill and `REVIEW.md`; no script can tell whether a chat kept something only in a summary | — |
 | 4. Overdue `due:` follow-ups are flagged | **CI-blocked** (overdue) and **advisory** (stale rows) | `D185_RULE4` error past the deadline; `D185_RULE4_STALE` warning on rows unchanged for days | `test_t10b_due_overdue_by_controlled_clock` (starter) |
 | 5. Questions to the owner are numbered and pre-ask checked | **Script + soft hook gate** | `ask_once_check.sh` reports coverage per source; the hook's decision-card gate asks for a fresh check (soft). Whether a reply's question was checked is not provable | REG-018 tests (starter) |
