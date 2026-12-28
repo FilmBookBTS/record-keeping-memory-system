@@ -11,6 +11,7 @@
 #
 # Published
 + .claude-plugin/marketplace.json
++ .gitattributes
 + .github/ISSUE_TEMPLATE/bug_report.md
 + .github/ISSUE_TEMPLATE/config.yml
 + .github/pull_request_template.md
@@ -42,6 +43,7 @@
 + docs/images/readme/results.svg
 + docs/index.html
 + plugins/rk-guard/.claude-plugin/plugin.json
++ plugins/rk-guard/FILES.sha256
 + plugins/rk-guard/README.md
 + plugins/rk-guard/REGRESSIONS.md
 + plugins/rk-guard/hooks/hooks.json
@@ -58,6 +60,7 @@
 + plugins/rk-guard/tests/bench_hooks.py
 + plugins/rk-guard/tests/test_rk_guard.py
 + plugins/rk-guard/validator/rk_validate.py
++ starter-template/.gitattributes
 + starter-template/.github/PULL_REQUEST_TEMPLATE.md
 + starter-template/.github/workflows/records-ci.yml
 + starter-template/.gitignore

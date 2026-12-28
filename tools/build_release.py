@@ -167,6 +167,7 @@ def build(out):
         entries.append(("LICENSE", "LICENSE"))
         if prefix == "plugins/rk-guard/":
             runs = {name: sha256(os.path.join(REPO, rel)) for name, rel in entries if rk_build.counts(name)}
+            entries = [e for e in entries if e[0] != rk_build.LIST]  # the repository's is that of the last release
             entries.append((rk_build.LIST, rk_build.listing(runs).encode("utf-8")))
         built.append(write_zip(os.path.join(out, pattern.format(v=v)), entries))
     with open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
