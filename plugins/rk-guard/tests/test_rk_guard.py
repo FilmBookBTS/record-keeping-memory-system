@@ -3302,6 +3302,40 @@ class TestReg072WholeSentences(unittest.TestCase):
             "I merged the follow-up PR 1 and PR 2.", "Merged today:\n- live-state: PR 1\n- hook: PR 2",
             "Merged today:\n- PR 1 in read-only mode\n- PR 2 in this session"))
 
+    NOTED = ("PR 1 ({0}) is merged.", "PR 1 ({0}): merged", "PR 1 ({0}) and PR 2 are merged.",
+             "PR 1 ({0}) is merged, and so is PR 2.", "PR 2 is merged and PR 1 ({0}) is merged.",
+             "Merged today:\n- PR 1 ({0})\n- PR 2")
+    LISTED = ("I merged PR 1 ({0}).", "I merged PR 1 ({0}) and PR 2.", "I merged PR 2 and PR 1 ({0}).",
+              "Merged: PR 1 ({0}), PR 2.", "Merged: PR 1 ({0}) and PR 2, the docs fix.",
+              "Merged: PR 2, PR 1 ({0}), the docs fix.", "Both PRs are merged: PR 1 ({0}) and PR 2.",
+              "| Merged | PR 1 ({0}) |\n| Merged | PR 2 (docs) |")
+
+    def test_reg072_a_note_names_a_repository_that_was_not_read(self):
+        self._checkout()
+        for note in ("example-org/other", "example-org/other, small", "small, example-org/other", "in other-kit",
+                     "small, in other-kit", "the other-kit repo", "repo: other-kit", "repo: frontend, small"):
+            self._table(self._two_repos("MMMM"), True, [text.format(note) for text in (*self.NOTED, *self.LISTED)])
+
+    def test_reg072_a_note_that_may_name_a_repository_is_no_mere_remark(self):
+        self._checkout()  # it can also be a topic or a branch, so not every sentence with it is refused
+        for note in ("other-kit", "other-kit, small", "docs/site", "docs/site, small", "in frontend", "for other-kit"):
+            self._table(self._two_repos("MMMM"), True, [text.format(note) for text in self.LISTED])
+        self._only_when_true("M...", ("PR 1 (starter-fix, small) is merged.", "PR 1 (feature/login): merged"))
+        self._only_when_true("MM..", (
+            "PR 1 (feature/login) and PR 2 are merged.", "PR 1 (starter-fix, small) is merged, and so is PR 2.",
+            "Merged today:\n- PR 1 (feature/login)\n- PR 2 (starter-fix)", "I merged PR 1 (small, starter-fix) and PR 2."))
+
+    def test_reg072_the_number_of_a_ticket_is_no_repository(self):
+        self._checkout()
+        for note in ("ABC-12", "REG-055, REG-060", "CI/CD", "CI/CD, small", "ST-04; ABC-12"):
+            self._only_when_true("M...", [text.format(note) for text in ("PR 1 ({0}) is merged.", self.LISTED[0])])
+            self._only_when_true("MM..", [text.format(note) for text in (
+                *self.NOTED[2:], *self.LISTED[1:], "PR 1 (docs) is merged, and so is PR 2 ({0}).")])
+
+    def test_reg072_a_note_can_say_that_it_names_a_repository(self):
+        self._checkout()
+        self._only_when_true("..M.", (), careful=("PR 1 (repo: backend) is merged.", "I merged PR 1 (repo: backend)."))
+
     def test_reg072_a_remark_does_not_move_a_number_to_another_repository(self):
         self._checkout()
         self._only_when_true("..M.",
