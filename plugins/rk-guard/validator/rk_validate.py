@@ -1533,7 +1533,7 @@ class Checker:
         bad = []
         m = re.match(r"^CHECK (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| run #(\d+) \| prev: (.+)$", run["header"])
         when = parse_utc(m.group(1)) if m else None
-        if not m or not when:
+        if not when:
             bad.append("header must be 'CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: ...'")
         nxt_s = run["fields"].get("NEXT", "")
         nxt = parse_utc(nxt_s) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", nxt_s) else None
@@ -1676,15 +1676,15 @@ class Checker:
                           for v in [v for v in later if v["lacks"]][-1:])
         do_it = refused + "Do the check now, or have it done: records/ops/THREE_DAY_CHECK.md says how"
         if best is None:
-            if start is not None and (self.now - start).days > 3:
+            if start is None:
+                self.W("CHECK_LOG_NONE", "CHECK_LOG: no scheduled check has run yet" if not runs else
+                       "CHECK_LOG: the reports of a legacy repository are not accepted as checks")
+            elif (self.now - start).days > 3:
                 if pending:
                     self.W("CHECK_LOG_PENDING", f"CHECK_LOG: no completed check accepted here yet; {waits}")
                 else:
                     self.E("CHECK_LOG_NONE", f"CHECK_LOG: no scheduled check was accepted since initialization "
                                              f"({fmt_utc(start)}). {do_it}")
-            elif start is None and self.schema == 0:
-                self.W("CHECK_LOG_NONE", "CHECK_LOG: no scheduled check has run yet" if not runs else
-                       "CHECK_LOG: the reports of a legacy repository are not accepted as checks")
             return
         late = (self.today - best["next"]).days
         if late > 1:

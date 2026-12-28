@@ -1147,15 +1147,18 @@ class TestReg063StrictEvidence(Base):
                     said = found.get(f"RK-{n}", "")
                     self.assertEqual(bool(said), bool(word), said)
                     self.assertIn(word, said)
-        repo = self.finished([], name="commits")
+                    self.assertNotIn("unshallow", said)
+        repo = self.finished([], [(self.PROOF, "file", "unavailable", "No access")], name="commits")
         self.commit(repo, "one")
         here = self.ok(run(["git", "rev-parse", "HEAD"], repo)).stdout.strip()
         self.append(repo / "records" / "EVIDENCE.csv", f"RK-11,root,{here},commit,,2026-12-11T10:00Z,confirmed,\n")
         self.commit(repo, "two")
-        self.assertEqual(self.named(repo), {})
-        shallow = self.tmp / "shallow"
+        self.assertEqual(list(self.named(repo)), ["RK-12"])
+        shallow = self.tmp / "shallow"   # its history may have the commit. A file is not in there
         self.ok(run(["git", "clone", "-q", "--depth", "1", "file://" + str(repo), str(shallow)], self.tmp))
-        self.assertIn("git fetch --unshallow", self.named(shallow)["RK-11"])
+        found = self.named(shallow)
+        self.assertEqual({name: "git fetch --unshallow" in said for name, said in found.items()},
+                         {"RK-11": True, "RK-12": False})
 
     def test_reg063_each_part_needs_a_row_that_names_it(self):
         """The writer says in the note which parts the evidence shows. A form that can be misread does not count."""
@@ -1290,10 +1293,20 @@ class TestReg062ScheduledCheck(Base):
                 self.sums(repo)
                 self.found(repo, late)
                 self.assertNotIn("ERROR", self.said.stdout)
-        self.schedule("TBD (asked 2027-01-01)")
-        self.sums(repo)
-        self.assertEqual(self.found(repo, late), ["SCHEDULE_MISSING"])
-        self.assertIn("ERROR SCHEDULE_MISSING", self.said.stdout)
+        for value, code, words in (
+                ("TBD (asked 2027-01-01)", "ERROR SCHEDULE_MISSING", "'TBD (asked 2027-01-01)' names no task. Write"),
+                ("TBD", "ERROR SCHEDULE_MISSING", "last 3 days. 'TBD' names no task. Write the id of the task"),
+                ("NONE", "ERROR SCHEDULE_MISSING", "last 3 days. Write the id of the task, BY HAND if"),
+                ("nonesuch-task", "ERROR SCHEDULE_MISSING", "last 3 days. Write"),   # refused by 1.0.3 as well
+                ("NONE (asked 2027-01-02)", "WARN  SCHEDULE_MISSING", "owner asked 2027-01-02"),
+                ("NONE (asked 2027-02-30)", "ERROR BAD_DATE", "'2027-02-30' is not a valid YYYY-MM-DD"),
+                ("NONE (asked 2027-01-04T10:00Z)", "ERROR BAD_DATE", "'2027-01-04T10:00Z' is not a valid YYYY-MM-DD"),
+                ("NONE (asked 2027-01-06)", "ERROR FUTURE_DATE", "asked date 2027-01-06 is in the future")):
+            with self.subTest(value):
+                self.schedule(value)
+                self.sums(repo)
+                self.assertEqual(self.found(repo, late), code.split()[1:])
+                self.assertIn(words, "".join(re.findall(f"(?m)^{code}: .*", self.said.stdout)))
 
     def test_reg062_a_task_that_is_written_down_is_not_a_task_that_runs(self):
         """The validator reads a line. It cannot see whether a task has this id, is switched on or paused."""
@@ -1335,7 +1348,58 @@ class TestReg062ScheduledCheck(Base):
         # a long row of attempts is cut, and the line says so
         self.write(repo, first, *(self.report(n, f"2027-01-0{n} 09:00", "INCOMPLETE") for n in range(2, 9)))
         self.assertEqual(self.found(repo, "2027-01-08T10:00Z"), ["CHECK_LOG_OVERDUE"])
-        self.assertRegex(self.said.stdout, r"LATER_REPORTS: .*\(the last 5 of 7\): run #4, .*; run #8, ")
+        self.assertRegex(self.said.stdout,
+                         r"LATER_REPORTS: not accepted since then \(the last 5 of 7\): run #4, .*; run #8, ")
+
+    def test_reg062_before_the_first_accepted_check(self):
+        fresh = self.make_repo_copy("fresh")   # the clocks do not run yet
+        self.found(fresh, "2027-01-20T12:00Z")
+        self.assertNotIn("ERROR", self.said.stdout)
+        self.assertNotIn("LAST_CHECK", self.said.stdout)
+        repo = self.in_use()
+        self.assertEqual(self.found(repo, "2027-01-05T08:59Z"), [])
+        self.assertIn("no accepted check yet; the first one is overdue from 2027-01-05T09:00Z", self.said.stdout)
+        self.assertEqual(self.found(repo, "2027-01-05T09:00Z"), ["CHECK_LOG_NONE"])
+        self.write(repo, *(self.report(n, f"2027-01-02 0{n}:00", "INCOMPLETE") for n in (1, 2)))
+        self.assertEqual(self.found(repo, "2027-01-02T10:00Z"), [])
+        self.assertRegex(self.said.stdout, "LATER_REPORTS: not accepted: run #1, 2027-01-02 01:00 UTC, INCOMPLETE; "
+                                           "run #2, 2027-01-02 02:00 UTC, INCOMPLETE\n")
+
+    def test_reg062_a_report_that_breaks_the_form_is_named(self):
+        """Such a report never counts, the error says what is wrong with it, and nothing else stops at it."""
+        good, day = self.report(1, "2027-01-04 10:00"), "2027-01-05 10:00"
+        header = "header must be 'CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: ...'"
+        repo, now = self.in_use(good), "2027-01-05T12:00Z"
+        for broken, words in (
+                (self.report(2, day).replace("run #2", "run two"), header),
+                (self.report(2, day).replace(day, "2027-02-30 10:00"), header),
+                (self.report(2, day).replace(day, "2027-01-05 25:61"), header),
+                (self.report(2, day, NEXT=None), "NEXT '' must be a valid YYYY-MM-DD"),
+                (self.report(2, day, NEXT="2027-01-08 10:00"), "NEXT '2027-01-08 10:00' must be a valid YYYY-MM-DD"),
+                (self.report(2, day, NEXT="2027-01-04"), "NEXT is before the run date"),
+                (self.report(2, day, SOURCE=None), "SOURCE line missing"),
+                (self.report(2, day, None), "RESULT must be COMPLETE or INCOMPLETE"),
+                (self.report(2, day, "HALF"), "RESULT must be COMPLETE or INCOMPLETE"),
+                (self.report(2, "2027-01-05 12:11"), "run time 2027-01-05 12:11 UTC is in the future"),
+                (self.report(2, "2027-01-04 09:59"), None)):
+            with self.subTest(broken):
+                self.write(repo, good, broken)
+                self.assertEqual(self.found(repo, now), ["CHECK_LOG_SCHEMA"])
+                errors = re.findall(r"(?m)^ERROR CHECK_LOG_SCHEMA: CHECK_LOG(?: line \d+)?: (.*)", self.said.stdout)
+                self.assertEqual(errors, [words or "run #2 is dated before run #1"])
+                if words:
+                    self.assertIn("last accepted check: run #1", self.said.stdout)
+                    due = self.ok(run([sys.executable, "-I", "records/tools/rk_validate.py", "due"], repo, now=now))
+                    self.assertRegex(due.stdout, "^SKIP: the last complete check is run #1")
+        self.write(repo, good, self.report(2, "2027-01-05 12:10"))   # the clocks of two computers differ a little
+        self.assertEqual(self.found(repo, now), [])
+        # one that waits on another branch is no error here
+        self.write(repo, good, self.report(2, day).replace("run #2", "run two"))
+        self.commit(repo, "a broken report")
+        self.ok(run(["git", "update-ref", "refs/remotes/origin/claude/check", "HEAD"], repo))
+        self.write(repo, good)
+        self.assertEqual([code for code in self.found(repo, now, branches="1") if code != "ID_CLASH_SKIPPED"], [])
+        self.assertNotIn("LATER_REPORTS", self.said.stdout)
 
     def test_reg062_a_late_check_ends_the_delay_and_leaves_it_visible(self):
         repo = self.in_use(self.report(1, "2027-01-01 10:00"))
@@ -1459,6 +1523,27 @@ class TestReg062ScheduledCheck(Base):
                 self.assertRegex(self.said.stdout, r"run #\d, 2027-01-07 09:00 UTC, \w+.* on origin/claude/check")
                 self.assertIn("last accepted check: run #1" if main_log else "no accepted check yet", self.said.stdout)
 
+    def test_reg062_every_report_is_listed_once(self):
+        """The same report stands on many branches, and an old branch can have another report with an old number."""
+        done, tried = self.report(1, "2027-01-02 10:00"), self.report(2, "2027-01-04 10:00", "INCOMPLETE")
+        repo = self.in_use(done, tried)
+        self.commit(repo, "main")
+        here = self.ok(run(["git", "rev-parse", "HEAD"], repo)).stdout.strip()
+        for branches, reports in ((["claude/a", "claude/b", "main"], [done, tried,
+                                                                     self.report(3, "2027-01-04 12:00", "INCOMPLETE")]),
+                                  (["claude/old"], [self.report(1, "2027-01-01 10:00", "INCOMPLETE")])):
+            self.write(repo, *reports)
+            self.commit(repo, "the reports of " + branches[0])
+            for name in branches:
+                self.ok(run(["git", "update-ref", "refs/remotes/origin/" + name, "HEAD"], repo))
+            self.ok(run(["git", "reset", "-q", "--hard", here], repo))
+        # a clone has this one as well. It is another name for a branch, not a branch
+        self.ok(run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], repo))
+        self.found(repo, "2027-01-05T10:00Z", branches="1")
+        self.assertEqual(re.findall("(?m)^INFO  LATER_REPORTS: (.*)", self.said.stdout), [
+            "not accepted since then: run #2, 2027-01-04 10:00 UTC, INCOMPLETE; "
+            "run #3, 2027-01-04 12:00 UTC, INCOMPLETE, waiting on origin/claude/a"])
+
     def test_reg062_the_log_is_append_only(self):
         first, second = self.report(1, "2027-01-01 10:00"), self.report(2, "2027-01-04 10:00", "INCOMPLETE")
         repo = self.in_use(first, second)
@@ -1521,6 +1606,11 @@ class TestReg062ScheduledCheck(Base):
                 self.commit_at(repo, "2027-01-07T12:00:00Z", "the report")
                 for extra in (base, tree):
                     self.assertEqual(self.found(repo, "2027-01-08T09:00Z", *extra), found)
+        # also from another branch. A tree without a commit does not say when it was written
+        self.ok(run(["git", "checkout", "-q", "main"], repo))
+        for rev, found in (("claude/check", old), ("claude/check^{tree}", [])):
+            self.assertEqual(self.found(repo, "2027-01-08T09:00Z", "--snapshot", "tree:" + rev, *base), found)
+        self.ok(run(["git", "checkout", "-q", "claude/check"], repo))
         # a commit on main that came after an honest report does not turn it into an old one
         self.ok(run(["git", "reset", "-q", "--hard", "main"], repo))
         self.append(self.log, self.report(2, "2027-01-04 10:00", LINT=passed))
@@ -1636,6 +1726,17 @@ class TestReg062ScheduledCheck(Base):
         self.assertRegex(line, r"[Oo]nly .*checksums.*secrets.* can fail")
         self.assertNotIn("last accepted check", self.said.stdout)
         self.assertIn("no accepted check yet", self.said.stdout)
+        # what its log and its schedule lack is advice
+        old = self.report(1, "2027-01-11 10:00", None)
+        for task, reports, words in (
+                ("NONE", [old], ["reports of a legacy repository are not accepted as checks",
+                                 "2027-01-11 10:00 UTC, no RESULT\n", "WARN  SCHEDULE_MISSING"]),
+                ("BY HAND", [], ["WARN  CHECK_LOG_NONE: CHECK_LOG: no scheduled check has run yet"])):
+            self.schedule(task)
+            self.write(repo, *reports)
+            self.found(repo, "2027-01-12T10:00Z")
+            self.assertEqual((self.said.returncode, self.said.stderr), (0, ""))
+            self.assertEqual([word for word in words if word not in self.said.stdout], [])
         # it becomes a repository with deadlines by its settings, and its first new check counts
         config.write_text(settings.replace("2027-01-01T09:00Z", "2027-01-12T09:00Z"), encoding="utf-8")
         ledger = repo / "records" / "WORK_LEDGER.csv"
