@@ -584,6 +584,29 @@ def git_call(command):
     return call if call and call.sub in _GIT_COMMANDS else None
 
 
+def program(args):
+    """What a command runs, as (path, words): its program, or the script that it starts with bash, sh or python. A
+    shell that reads a Python file runs its words, so the ending has to fit."""
+    path, *words = args
+    name, rest = base_name(path), words
+    python = re.fullmatch(r"python(?:3(?:\.\d+)?)?", name)
+    while python and rest and rest[0] in ("-I", "-B", "-u", "-E", "-s", "-S"):
+        rest = rest[1:]
+    if (python or name in ("bash", "sh")) and rest and rest[0].endswith(".py" if python else ".sh"):
+        path, *words = rest
+    return path, words
+
+
+def called(args):
+    """What a message calls a command with these words: what it runs and nothing else, since the rest may hold a
+    secret."""
+    name = base_name(program(args)[0])
+    if name == "git":
+        sub = GitCall(args).sub
+        return "git " + sub if re.fullmatch("[a-z][a-z-]{1,20}", sub) else "a git command"
+    return name if re.fullmatch(r"[\w.+-]{1,40}", name) else "a program that only the shell will know"
+
+
 def join_folder(folder, path):
     """PATH as seen from FOLDER, or None when only the shell will know it."""
     if path is None or UNKNOWN in path or not path.startswith("/") and folder is None:
@@ -1898,10 +1921,10 @@ class _Reader:
         self.i += self.at(";")
         self.blank()
         self.shared.sure = self.shared.sure and word != "select"
-        start, docs = self.i, list(self.docs)
+        start, docs, later = self.i, list(self.docs), []
 
         def turn(state, value=UNKNOWN):
-            self.i, self.docs = start, docs + [d for d in self.docs if d not in docs]
+            self.i, self.docs = start, list(docs)
             if name:
                 self.shared.sets.add((name, value))
                 state = state.set(**{name: UNKNOWN if name in self.shared.bent else value})
@@ -1914,12 +1937,14 @@ class _Reader:
             self.shared.turns += len(values)
             for value in values:
                 frame.skip = 0
+                later += [d for d in self.docs if d not in docs]  # their bodies stand behind the loop
                 st = _join(turn(st, value), frame.again)
                 frame.again = None
                 if st is None:
                     break
         else:
             st = self.often(self.repeat, st.set(**{name: UNKNOWN}) if name else st, frame, turn)
+        self.docs += [d for d in later if d not in self.docs]
         self.shared.loops -= 1
         self.shared.frames.pop()
         self.expect("done")

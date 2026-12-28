@@ -556,30 +556,11 @@ class Commits:
             if git and self.repeats(c, git, place):
                 adds.append(self.add(c, git, commit, place))
             elif c is not commit and not (self.harmless_git(c, git, place) if git else self.harmless(c, place)):
-                raise not_checked(f"{self.name(c, git)} runs before it, or while it runs, and may change what it holds")
+                raise not_checked(f"{self.sh.called(c.args)} runs before it, or while it runs, and may change what it holds")
         if self.script.differs:
             raise not_checked("bash and zsh read a word without quotes in this text differently",
                               "Put variables in quotes, or run the commit in a call of its own.")
         return adds
-
-    def program(self, command):
-        """What a command runs, as (path, words): its program, or the script that it starts with bash, sh or python."""
-        path, *words = command.args
-        name = self.sh.base_name(path)
-        python = re.fullmatch(r"python(?:3(?:\.\d+)?)?", name)
-        rest = words
-        while python and rest and rest[0] in ("-I", "-B", "-u", "-E", "-s", "-S"):
-            rest = rest[1:]
-        if (python or name in ("bash", "sh")) and rest and rest[0][:1] not in ("", "-"):
-            path, *words = rest
-        return path, words
-
-    def name(self, command, git):
-        """What a message calls a command: what it runs and nothing else, since the rest may hold a secret."""
-        if git:
-            return "git " + git.sub if re.fullmatch("[a-z][a-z-]{1,20}", git.sub) else "a git command"
-        name = self.sh.base_name(self.program(command)[0])
-        return name if re.fullmatch(r"[\w.+-]{1,40}", name) else "a program that only the shell will know"
 
     def outside(self, path, folders, place):
         """Whether PATH is no file that a commit in PLACE may hold, and none that git reads."""
@@ -636,7 +617,7 @@ class Commits:
 
     def is_check(self, c, place):
         """Whether C runs one of the checks of the records tools, or the validator of the plugin. They only read."""
-        path, words = self.program(c)
+        path, words = self.sh.program(c.args)
         tool = self.sh.base_name(path)
         if "/" not in path or _open(path) or None in c.folders or tool not in (
                 "check_records.sh", "privacy_check.py", "rk_validate.py"):
