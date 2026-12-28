@@ -14,7 +14,8 @@ other, or the documentation with the code, lives here:
   - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), for this
     version and build of the plugin (REG-069), and the published record, docs/examples/test-results-1.0.3.json, never
     changes (REG-056);
-  - a records repository made from the starter passes the starter's own checks once it is in use (REG-060);
+  - a records repository made from the starter passes the starter's own checks once it is in use (REG-060), also in a
+    clone on Windows (REG-076);
   - the plugin's hook runs those checks before each git commit in such a repository (REG-058);
   - every tool reads question ids by the one rule in rk_validate.py (REG-066);
   - a release says which build its plugin is, and an installed copy can be compared with it (REG-064).
@@ -43,11 +44,17 @@ PUBLISHED = "docs/examples/test-results-1.0.3.json"
 CANDIDATE = "docs/examples/test-results-candidate.json"
 # The record as published with release 1.0.3 (tag v1.0.3). Written out here, not read from the tool it checks.
 PUBLISHED_SHA256 = "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b"
+# The build of the plugin in that release, as tools/check_installed.py names it for the published ZIP.
+RELEASED_BUILD = "650f1b6af95af4626e8cbab90a932f37f7e6dbe484a5b3d9018598fdc95d3006"
 SKILLS = ("record-keeping", "verify-facts", "roast")
 
 
 def run(*cmd, cwd=ROOT, env=None, timeout=600):
     return subprocess.run(list(cmd), cwd=str(cwd), capture_output=True, text=True, env=env, timeout=timeout)
+
+
+# A clone as Git for Windows makes it unless its owner chose otherwise: with CR LF in every text file.
+CLONE_ON_WINDOWS = ("git", "clone", "-q", "-c", "core.autocrlf=true")
 
 
 class TestCrossEditionParity(unittest.TestCase):
@@ -104,6 +111,21 @@ class TestVersionsAndCompatibility(unittest.TestCase):
         self.assertEqual([p["source"] for p in market["plugins"]], [{
             "source": "git-subdir", "url": "https://github.com/FilmBookBTS/record-keeping-memory-system.git",
             "path": "plugins/rk-guard", "ref": f"v{VERSION}"}])
+
+    def test_reg075_a_checkout_has_the_same_bytes_everywhere(self):
+        """A marketplace copies the plugin out of a checkout. On Windows not one of its files was that of the release."""
+        with tempfile.TemporaryDirectory(prefix="rk_bytes_") as tmp:
+            source, clone = Path(tmp, "source"), Path(tmp, "clone")
+            files = [f for f in repo_files() if (ROOT / f).is_file()]
+            for file in files:
+                (source / file).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / file, source / file)
+            for cmd in (("git", "init", "-q"), ("git", "add", "-A"),
+                        ("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "x"),
+                        (*CLONE_ON_WINDOWS, ".", str(clone))):
+                p = run(*cmd, cwd=source)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual([f for f in files if (clone / f).read_bytes() != (ROOT / f).read_bytes()], [])
 
     def test_compatibility_doc_matches_the_hook_matrix(self):
         p = run(sys.executable, "-I", "plugins/rk-guard/hooks/rk_guard.py", "--compat",
@@ -413,12 +435,25 @@ class TestReg064Release(unittest.TestCase):
         self.assertEqual(self.content.get("FILES.sha256", b"").decode("utf-8"), listing)
         build = hashlib.sha256(listing.encode("utf-8")).hexdigest()
         self.assertIn(build, self.said)
-        for plugin, listed in ((ROOT / "plugins/rk-guard", False), (self.install("new"), True)):
+        for plugin in (ROOT / "plugins/rk-guard", self.install("new")):
             p = run(sys.executable, "-I", str(plugin / "hooks/rk_guard.py"), "--compat", env=self.env)
-            self.assertEqual(json.loads(p.stdout)["build"], {"digest": build, "files": len(runs),
-                                                             "release_list": listed, "differs": []})
-        with zipfile.ZipFile(self.dist / "public-release.zip") as z:
-            self.assertEqual([n for n in z.namelist() if n.endswith("FILES.sha256")], [])
+            said = json.loads(p.stdout)["build"]
+            self.assertEqual((said["digest"], said["files"]), (build, len(runs)))
+        self.assertEqual((said["release_list"], said["differs"]), (True, []))
+
+    def test_reg064_the_repository_carries_the_list_of_the_release(self):
+        """A marketplace copies the plugin from the tag of a release, so its list must be in the repository as well. It
+        stays as it is while the work goes on: an unreleased plugin has to say that it is not the released one."""
+        plugin = ROOT / "plugins/rk-guard"
+        self.assertTrue((plugin / "FILES.sha256").is_file(), "no list")
+        rk_build = runpy.run_path(str(plugin / "hooks/rk_build.py"))
+        listed = rk_build["own_list"](str(plugin))
+        self.assertIsNotNone(listed, "the list is damaged")
+        if re.search(r"^## Unreleased$", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M):
+            self.assertEqual(rk_build["digest"](listed), RELEASED_BUILD, f"not the list of rk-guard {VERSION}")
+        else:
+            self.assertEqual(listed, rk_build["files"](str(plugin)),
+                             "take the list out of the new ZIP: unzip -p rk-guard-*.zip FILES.sha256")
 
     def test_reg064_a_zip_without_a_true_list_is_refused(self):
         fault = runpy.run_path(str(ROOT / "tools/verify_release.py"))["list_fault"]
@@ -688,6 +723,13 @@ class TestStarterRepositoryInUse(unittest.TestCase):
                 self.assertEqual(failed, [], f"{len(failed)} of the starter's {count} tests fail in a repository {state}")
                 self.assertRegex(p.stderr[-200:], rf"\nRan {count} tests in [\d.]+s\n\nOK\n$")   # and none is skipped
                 self.assertEqual(p.returncode, 0)
+
+    def test_reg076_a_clone_on_windows_passes_the_same_checks(self):
+        """Its shell scripts broke at their first line, and no file had the checksum in records/SHA256SUMS."""
+        repo, clone = self.new_repository("first"), self.tmp / "clone"
+        self.do(repo, *CLONE_ON_WINDOWS, ".", str(clone))
+        for cmd in self.CHECKS[:2]:
+            self.do(clone, *cmd.split())
 
     def test_reg058_the_hook_checks_the_commits_of_an_adopted_copy(self):
         """The commit gate of the plugin with the tools that the starter ships, on what each commit will hold."""
