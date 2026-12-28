@@ -46,6 +46,14 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   ([what it checks](docs/LIMITATIONS.md#commits-reg-058)).
 - **The privacy check reads every file** (`REG-058`): the starter's `privacy_check.py` skipped the search for secrets in
   any file named like one of its tools (`rk_validate.py`, `check_records.sh`, ...), in any folder.
+- **One rule for question ids in every tool** (`REG-066`): four places said what a question id is, and they disagreed.
+  The gate on messages to worker threads did not see `UI2-Q1`, `A-Q1` or `Q-01`, and it saw no id at the start of a line,
+  so a list of answers to two workstreams, one per line, reached one worker. `route_answer.py` wrote ids that
+  `rk_validate.py` then refused (`POD-Q9` for the store, `REG-Q1`), and a receipt counted for an id that no records can
+  hold. `rk_validate.py` now holds the one rule, and the registry check, `route_answer.py`, the receipts and the gate use
+  it. A message with questions of a workstream and of the root records is blocked too. `rk_validate.py grammar` prints the
+  rule ([what counts](docs/LIMITATIONS.md#question-ids-reg-066)). `route_answer.py` needs the `rk_validate.py` of the same
+  version beside it.
 
 ### Changed
 - **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,

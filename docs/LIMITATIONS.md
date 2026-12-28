@@ -167,6 +167,31 @@ the reader cannot follow.
 
 ---
 
+## Question ids (`REG-066`)
+
+`rk_validate.py` holds the one rule. The id of a workstream's question is `<PREFIX>-Qnn`, such as `ST-Q1`. The prefix is
+the one that `records/REGISTRY.md` gives the workstream: one to eight capital letters and digits, a letter first, and
+none of `BF`, `D`, `Q`, `REG`, `V`. A question of the root records is `Q-nn`. Ids compare by number: `ST-Q01` is `ST-Q1`.
+The registry check, the logs, `route_answer.py`, the receipts in a reply and the gate on messages to worker threads all
+use this rule. `python3 -I records/tools/rk_validate.py grammar` prints it.
+
+A message to a worker thread that holds question ids of two workstreams is blocked, and so is one with ids of a
+workstream and of the root records. The hook reads every text of the message:
+
+| In the message | It counts as a question id |
+|---|---|
+| An id as the records write it: `ST-Q1`, `UI2-Q1`, `Q-01`, also with a typographic hyphen | always |
+| An id in small letters or with a second hyphen: `st-q1`, `ST-Q-1` | where records are kept: when its prefix is in the registry, or with any prefix when the registry names none |
+| A quarter, or a part of a link, a path or a longer name: `mid-Q2`, `FY26-Q1`, `docs/plan-q3.pdf` | only when its prefix is in the registry |
+
+**What it does not see**: a question without an id, an id written in another way (`ST Q1`, `STQ1`, `store question 1`), a
+prefix of more than eight characters, and what is in a file that the message only names.
+
+**What it blocks although nothing is wrong**: a message whose text merely looks like ids of two workstreams, such as
+`AB-Q1` and `CD-Q2` in a questionnaire. The message passes when they are written another way (`AB, question 1`).
+
+---
+
 ## D-185 rules, one by one (Codex `RK-082`)
 
 D-185 is the incident where one audit row bundled two fixes and was marked complete after only one shipped. Its
@@ -189,7 +214,7 @@ was captured. Five different properties are involved, and only some are establis
 
 | Property | Status | Basis |
 |---|---|---|
-| **Dispatch payload isolation**: the message sent to a worker holds only its own workstream's text | Supported by the protocol; **hook-checked** for combined payloads and combined question IDs | `COMBINED_WORKSTREAM_DISPATCH` and `COMBINED_QID_DISPATCH` blocks; reported result: no foreign text in either dispatch |
+| **Dispatch payload isolation**: the message sent to a worker holds only its own workstream's text | Supported by the protocol; **hook-checked** for combined payloads and combined question IDs ([which ids it sees](#question-ids-reg-066)) | `COMBINED_WORKSTREAM_DISPATCH` and `COMBINED_QID_DISPATCH` blocks; reported result: no foreign text in either dispatch |
 | **Worker context isolation**: the worker's whole context holds nothing from another workstream | **Not established** | Both workers reported reading the earlier combined turn afterwards. A hook sees tool calls, not the context the host assembles |
 | **Record isolation**: nothing is written into another workstream's records | **Hook-blocked** for a bound thread, and checked in review | Workstream file-scope lock; reported result: no foreign writes in either pull request |
 | **Visible owner receipt**: the owning thread visibly recorded the answer | **Enforced for claims** | A reconciled claim needs `ANSWER_ACCEPTED(...)` or a `RECEIPT` line; `route_answer.py` keeps the trail |

@@ -33,6 +33,7 @@ The canonical records validator ships next to this file (../validator/rk_validat
 from __future__ import annotations
 
 import datetime
+import functools
 import hashlib
 import importlib.util
 import json
@@ -109,11 +110,12 @@ NEGATION_BRIDGE = frozenset((
 NEGATION_NOUNS = frozenset("answer answers question questions item items it they them qid qids".split())
 NEGATION_REACH = 5
 WORD_OR_MARK_RE = re.compile(r"[\w'\u2019-]+|[^\w\s]")
-# Structured receipts only (RK-036/RK-039): a bare message id or a tool name is not a receipt.
+# Structured receipts only (RK-036/RK-039): a bare message id or a tool name is not a receipt. The first group is the
+# question id, which rk_validate.py judges (REG-066).
 ANSWER_ACCEPTED_RE = re.compile(
-    r"ANSWER_ACCEPTED\(\s*[A-Z][A-Z0-9]*-Q\d+\s*,\s*v?\d+\s*,\s*[^,()\s][^,()]*,\s*\d+\s*,\s*[^,()\s][^,()]*\)"
+    r"ANSWER_ACCEPTED\(\s*([^,()\s]+)\s*,\s*v?\d+\s*,\s*[^,()\s][^,()]*,\s*\d+\s*,\s*[^,()\s][^,()]*\)"
 )
-ROUTE_RECEIPT_RE = re.compile(r"\bRECEIPT\s+[a-z0-9][a-z0-9_-]*/[A-Z][A-Z0-9]*-Q\d+\s+v\d+\s+RECONCILED\s+\S+")
+ROUTE_RECEIPT_RE = re.compile(r"\bRECEIPT\s+[a-z0-9][a-z0-9_-]*/(\S+)\s+v\d+\s+RECONCILED\s+\S+")
 SOURCE_CITATION_RE = re.compile(
     r"(SOURCE:\s*records@|PRE-ASK CHECK RUN|CHECKPOINT\b|RECOVERY PACKET|ANSWER_ACCEPTED\s*\(|not checked yet)",
     re.I,
@@ -2503,6 +2505,16 @@ def bundled_validator() -> tuple | None:
     return p, f"{m.group(1).decode() if m else '?'}:{hashlib.sha256(data).hexdigest()[:16]}"
 
 
+@functools.lru_cache(maxsize=1)
+def question_rules():
+    """The validator beside this hook as a module: it holds the one rule for question ids (REG-066)."""
+    path = Path(__file__).resolve().parent.parent / "validator" / "rk_validate.py"
+    spec = importlib.util.spec_from_file_location("rk_validate", str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 # ------------------------------------------------------------------------------------------------ workstream scope
 
 def explicit_workstream_scope(cwd: str) -> str | None:
@@ -3003,18 +3015,34 @@ def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict) ->
     return rc
 
 
+RULES_UNREAD = ("rk-guard could not read its rule for question ids, validator/rk_validate.py in the plugin's folder; "
+                "install the plugin again when that file is missing or damaged.")
+
+
+def has_receipt(text: str) -> bool:
+    """Whether TEXT quotes a receipt for a question id that a workstream's records can hold (REG-066)."""
+    ids = [m.group(1) for receipt in (ANSWER_ACCEPTED_RE, ROUTE_RECEIPT_RE) for m in receipt.finditer(text)]
+    return any(question_rules().question_prefix(qid) for qid in ids)
+
+
 def check_reply_gates(text: str, cwd: str, st: dict, mode: str, ev_meta: dict) -> int:
     if not rk_enabled(cwd):
         return 0
 
     # Gate 2A: Reconciled / accepted Q&A claims MUST cite a structured owning-thread receipt (08_PROTOCOL, RK-039)
-    if claims_reconciled(text) and not (ANSWER_ACCEPTED_RE.search(text) or ROUTE_RECEIPT_RE.search(text)):
-        return block_or_observe(
-            mode, "RECEIPT_REQUIRED",
-            "Cannot claim routed Q&A is reconciled/accepted without quoting "
-            "ANSWER_ACCEPTED(QID,version,owner,remaining,receipt_ref) or the route_answer.py "
-            "'RECEIPT <workstream>/<QID> v<N> RECONCILED <ref>' line (08_MINIMAL_OPERATIONAL_PROTOCOL).",
-            ev_meta, hard=True)
+    if claims_reconciled(text):
+        unread = ""
+        try:
+            receipt = has_receipt(text)
+        except Exception as e:  # noqa: BLE001 - whatever went wrong, the receipt was not checked
+            receipt, unread = False, f" {RULES_UNREAD} ({type(e).__name__})"
+        if not receipt:
+            return block_or_observe(
+                mode, "RECEIPT_REQUIRED",
+                "Cannot claim routed Q&A is reconciled/accepted without quoting "
+                "ANSWER_ACCEPTED(QID,version,owner,remaining,receipt_ref) or the route_answer.py "
+                "'RECEIPT <workstream>/<QID> v<N> RECONCILED <ref>' line for a workstream's question "
+                f"(08_MINIMAL_OPERATIONAL_PROTOCOL).{unread}", ev_meta, hard=True)
 
     # Gate 2C: Anti-T1 DONE check (RK-037): structured item IDs block; ambiguous wording is advisory only
     scope = resolve_workstream_scope(cwd, st)
@@ -3089,7 +3117,33 @@ def check_status_evidence(text: str, cwd: str, st: dict, mode: str, ev_meta: dic
     return 0
 
 
-def check_dispatch_payload(ti: dict, mode: str, ev_meta: dict) -> int:
+def texts_in(value) -> list:
+    """Every text in a tool input, the names of its fields included."""
+    if isinstance(value, dict):
+        value = [*value, *value.values()]
+    return [value] if isinstance(value, str) else [t for v in value for t in texts_in(v)] if isinstance(value, list) \
+        else []
+
+
+def questions_by_owner(ti: dict, cwd: str) -> dict:
+    """{namespace: one of its question ids} for a message to a worker (REG-066). An id written as the records write it
+    counts everywhere, and one with a prefix from records/REGISTRY.md in any spelling. Without that file, but where
+    records are kept, one in small letters counts too, unless it is rather a date or a file name."""
+    rules, owners = question_rules(), {}
+    try:
+        registry = rules.registered_prefixes((Path(cwd) / "records" / "REGISTRY.md").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        registry = None
+    known = set((registry or {}).values())
+    for text in texts_in(ti):
+        for owner, qid, how in rules.questions_in(text):
+            if how == "sure" or owner in known or how == "alike" and rk_enabled(cwd) and (
+                    registry is None or owner == "root"):
+                owners.setdefault(owner, qid)
+    return owners
+
+
+def check_dispatch_payload(ti: dict, cwd: str, mode: str, ev_meta: dict) -> int:
     """Gate 4: Block sending a combined multi-workstream payload into one worker thread."""
     payload = json.dumps(ti, ensure_ascii=False)
     slugs = {m.group(1).lower() for m in WORKSTREAM_PATH_RE.finditer(payload)}
@@ -3098,12 +3152,17 @@ def check_dispatch_payload(ti: dict, mode: str, ev_meta: dict) -> int:
             mode, "COMBINED_WORKSTREAM_DISPATCH",
             f"Refusing combined multi-workstream dispatch ({', '.join(sorted(slugs))}). Send one scoped message per "
             "owning thread (08_MINIMAL_OPERATIONAL_PROTOCOL).", ev_meta, hard=True)
-    qid_prefixes = {m.group(1).upper() for m in re.finditer(r"\b([A-Z]{2,8})-Q\d+\b", payload)}
-    if len(qid_prefixes) >= 2:
+    try:
+        owners = questions_by_owner(ti, cwd)
+    except Exception as e:  # noqa: BLE001 - whatever went wrong, the message was not checked
+        return block_or_observe(mode, "DISPATCH_NOT_CHECKED", f"Worker dispatch blocked: {RULES_UNREAD} "
+                                f"({type(e).__name__})", ev_meta, hard=True)
+    if len(owners) >= 2:
         return block_or_observe(
             mode, "COMBINED_QID_DISPATCH",
-            f"Refusing worker dispatch containing QIDs from multiple workstreams ({', '.join(sorted(qid_prefixes))}). "
-            "Split into one message per owner.", ev_meta, hard=True)
+            f"Refusing worker dispatch containing QIDs from multiple workstreams ({', '.join(sorted(owners))}): "
+            f"{', '.join(owners[name] for name in sorted(owners))}. Split into one message per owner. Text that is no "
+            "question id passes when it is written another way.", ev_meta, hard=True)
     return 0
 
 
@@ -3129,8 +3188,8 @@ def _remaining(deadline: float) -> float:
 
 PUSH_BLOCKED = ("Direct push to main/master or force-push is blocked. Push to a feature branch and open a PR for owner "
                 "merge.")
-MERGE_BLOCKED = ("is blocked without explicit owner go (set RK_OWNER_GO=1 only after owner approval, or let owner click "
-                 "Merge).")
+MERGE_BLOCKED = ("is blocked without explicit owner go (set RK_OWNER_GO=1 only after owner approval, or let owner "
+                 "click Merge).")
 
 
 def git_reader():
@@ -3289,7 +3348,7 @@ def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str,
 
     # Gate 4: Coordinator dispatch gate (no combined multi-workstream payloads)
     if is_thread_send_tool(tool):
-        rc = check_dispatch_payload(ti, mode, ev_meta)
+        rc = check_dispatch_payload(ti, cwd, mode, ev_meta)
         if rc != 0:
             return rc
 

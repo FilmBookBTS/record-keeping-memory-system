@@ -211,7 +211,6 @@ REGISTRY_STATUSES = ("Template", "Active", "Paused", "Closed")
 VARIANCE_STATUSES = ("Open", "Mitigated", "Closed")
 VARIANCE_ORDER = {"Open": 0, "Mitigated": 1, "Closed": 2}
 APPROVAL_TYPES = ("quote", "card-option")
-RESERVED_PREFIXES = {"D", "Q", "BF", "V", "REG"}
 WS_REQUIRED = ("STATE.md", "WORK_LEDGER.csv", "DECISION_LOG.md", "QUESTION_ROUTING.csv", "REGRESSIONS.md",
                "EXTERNAL_HASHES.tsv")
 WS_REQUIRED_V1 = WS_REQUIRED + ("EVIDENCE.csv",)
@@ -223,8 +222,21 @@ STATE_MAX_BYTES = 4096    # over this is an ERROR
 LEGACY_BLOCKING = {"SECRET", "SUMS_MISMATCH", "SUMS_UNLISTED", "SUMS_SCHEMA"}
 TEXT_SUFFIXES = (".md", ".csv", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", ".yaml", ".conf")
 
+# The one rule for the ids of questions and decisions (REG-066). REGISTRY.md, the logs and the routing tables are read
+# by it, route_answer.py writes by it, and the plugin's hook reads messages and receipts by it. `rk_validate.py grammar`
+# prints it.
+QID_GRAMMAR = "qid/1"
+PREFIX = r"[A-Z][A-Z0-9]{0,7}"
+RESERVED_PREFIXES = {"D", "Q", "BF", "V", "REG"}
 ROOT_DECISION_RE = re.compile(r"^(D|BF|Q)-(\d+)$")
-WS_DECISION_RE = re.compile(r"^([A-Z][A-Z0-9]*)-(D|Q)(\d+)$")
+WS_DECISION_RE = re.compile(rf"^({PREFIX})-(D|Q)(\d+)$")
+# What a reader of free text takes for a question id: any case, a second hyphen, and the hyphens that a text program
+# puts in (see questions_in).
+QID_TEXT_RE = re.compile(r"(?<![A-Za-z0-9])(?:([A-Za-z][A-Za-z0-9]{0,7})-[Qq]-?|[Qq]-)(\d+)(?![A-Za-z0-9])")
+HYPHENS = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2212\ufe63\uff0d"), "-")
+QUARTER_YEAR_RE = re.compile(r"(?:FY|CY|YE|YR|YEAR|Y|H)\d{1,4}|Q[1-4]")
+QUARTER_WORDS = frozenset("PRE POST MID EARLY LATE START END BY FROM TO UNTIL TILL SINCE THRU THROUGH NON THIS LAST "
+                          "NEXT".split())
 MULTI_FINDING_RE = re.compile(r"\b([A-Z]{1,5}-\d+[a-z]?)\s*(?:,|;|\band\b)\s*([A-Z]{1,5}-\d+[a-z]?)\b", re.I)
 PART_TAG_RE = re.compile(r"\[A(\d+)\]")
 PART_CITE_RE = re.compile(r"\bA(\d+)\b")
@@ -372,6 +384,49 @@ def canonical_qid(qid: str) -> str:
     if not pid:
         return qid
     return f"Q-{pid[2]}" if pid[0] == "root" else f"{pid[0]}-{pid[1]}{pid[2]}"
+
+
+def valid_prefix(prefix: str) -> bool:
+    return re.fullmatch(PREFIX, prefix) is not None and prefix not in RESERVED_PREFIXES
+
+
+def question_prefix(qid: str):
+    """The prefix of a workstream's question id written as the records write it (ST for ST-Q1), or None."""
+    m = re.fullmatch(rf"({PREFIX})-Q\d+", qid)
+    return m.group(1) if m and valid_prefix(m.group(1)) else None
+
+
+def registered_prefixes(registry: str):
+    """{workstream: its prefix} from the text of records/REGISTRY.md, with "" where the prefix is not a valid one. None
+    when no table there has a Prefix column, as before 1.0.3."""
+    found = None
+    for tb in md_tables(registry or ""):
+        hdr = [h.lower() for h in tb["header"]]
+        if hdr and hdr[0] == "slug" and "prefix" in hdr:
+            found = found or {}
+            for _, cells in tb["rows"]:
+                if len(cells) == len(hdr):
+                    prefix = cells[hdr.index("prefix")].strip("` ")
+                    found[cells[0].strip("` ")] = prefix if valid_prefix(prefix) else ""
+    return found
+
+
+def questions_in(text: str) -> list:
+    """What looks like a question id in free text: [(namespace, the text of it, how sure)], in order. The namespace is
+    the prefix in capitals, or "root". It is "sure" when written as the records write it, a reserved prefix included;
+    "alike" in small letters or with a second hyphen; "doubtful" when it is rather a quarter of a year (mid-Q2,
+    FY26-Q1, Q1-Q2) or a part of a link, a path or a longer name (docs/plan-q3.pdf, R&D-Q2)."""
+    text, found = re.sub(r"\\[nrt]", "  ", text).translate(HYPHENS), []
+    for m in QID_TEXT_RE.finditer(text):
+        prefix, before, after = m.group(1) or "", text[max(0, m.start() - 200):m.start()], text[m.end():m.end() + 2]
+        name, sure = prefix.upper(), "sure" if re.fullmatch(r"[A-Z0-9]+-Q\d+|Q-\d+", m.group(0)) else "alike"
+        quarter = m.group(2) in ("1", "2", "3", "4") and (
+            QUARTER_YEAR_RE.fullmatch(name) or sure != "sure" and name in QUARTER_WORDS)
+        inside = before.endswith("&") if sure == "sure" and len(prefix) == 1 else sure != "sure" and (
+            before[-1:] in tuple("/\\.@#&%+~$_-") or "://" in re.split(r"\s", before)[-1]
+            or re.match(r"[/\\@#&%+~$_-]|\.[A-Za-z0-9]", after))
+        found.append((name or "root", m.group(0), "doubtful" if quarter or inside else sure))
+    return found
 
 
 def is_quoted(s: str) -> bool:
@@ -698,7 +753,7 @@ class Checker:
             prefix = None
             if has_prefix:
                 prefix = cells[idx["prefix"]].strip("` ")
-                if not re.fullmatch(r"[A-Z][A-Z0-9]{0,7}", prefix) or prefix in RESERVED_PREFIXES:
+                if not valid_prefix(prefix):
                     self.E("REGISTRY_SCHEMA", f"{path} {slug}: bad or reserved prefix '{prefix}'")
                     prefix = None
                 elif prefix in seen_prefix:
@@ -1851,15 +1906,8 @@ def cmd_supersede(a):
     if pid[0] == "root":
         log = R + "/DECISION_LOG.md"
     else:
-        snap = WorktreeSnapshot(a.root)
-        reg = snap.text(R + "/REGISTRY.md") or ""
-        slug = None
-        for tb in md_tables(reg):
-            hdr = [h.lower() for h in tb["header"]]
-            if hdr and hdr[0] == "slug" and "prefix" in hdr:
-                for _, cells in tb["rows"]:
-                    if len(cells) == len(hdr) and cells[hdr.index("prefix")].strip("` ") == pid[0]:
-                        slug = cells[0].strip("` ")
+        known = registered_prefixes(WorktreeSnapshot(a.root).text(R + "/REGISTRY.md")) or {}
+        slug = next((s for s, prefix in known.items() if prefix == pid[0]), None)
         if not slug:
             print(f"refused: prefix {pid[0]} is not registered in records/REGISTRY.md", file=sys.stderr)
             return 3
@@ -1976,6 +2024,20 @@ def cmd_build_index(a):
     return 0
 
 
+def cmd_grammar(a):
+    """The rule for question ids, so that another tool can use the same one and check that it still does (REG-066)."""
+    rule = {
+        "grammar": QID_GRAMMAR, "validator_version": VALIDATOR_VERSION, "prefix": PREFIX,
+        "reserved_prefixes": sorted(RESERVED_PREFIXES), "workstream_question": rf"{PREFIX}-Q\d+",
+        "root_question": r"Q-\d+", "same_question": "the same prefix and the same number: ST-Q01 is ST-Q1",
+    }
+    if a.json:
+        print(json.dumps(rule, indent=2, sort_keys=True))
+    else:
+        print("\n".join(f"{key}: {', '.join(v) if isinstance(v, list) else v}" for key, v in rule.items()))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="rk_validate.py", description="Canonical record-keeping validator")
     ap.add_argument("--root", default=".", help="records repository root (default: current directory)")
@@ -2003,6 +2065,8 @@ def main(argv=None):
     sp.add_argument("--date", default="")
     bi = sub.add_parser("build-index")
     bi.add_argument("extra", nargs="*")
+    gr = sub.add_parser("grammar", help="print the rule for question ids")
+    gr.add_argument("--json", action="store_true")
     sub.add_parser("version")
     a = ap.parse_args(argv)
     a.root = os.path.abspath(a.root)
@@ -2013,7 +2077,7 @@ def main(argv=None):
         print(f"rk_validate {VALIDATOR_VERSION} (schema {SCHEMA_VERSION})")
         return 0
     return {"check": cmd_check, "init": cmd_init, "refresh-sums": cmd_refresh_sums, "review": cmd_review,
-            "supersede": cmd_supersede, "build-index": cmd_build_index}[a.cmd](a)
+            "supersede": cmd_supersede, "build-index": cmd_build_index, "grammar": cmd_grammar}[a.cmd](a)
 
 
 if __name__ == "__main__":

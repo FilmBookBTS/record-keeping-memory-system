@@ -1330,13 +1330,14 @@ class TestReg066QuestionIds(Base):
     COMMANDS = (("ask", "--question", "Which?"), ("capture", "--answer", "Blue", "--ref", "cmsg_1"),
                 ("authorize", "--ref", "cmsg_2"), ("withdraw", "--ref", "cmsg_3"))
 
-    def refused(self, repo, qid, words=""):
-        """No command takes QID for the store, and none changes a file."""
+    def refused(self, repo, qid, words="", code=2):
+        """No command takes QID for the store, and none changes a file. The exit code is 2 for text that is no id of a
+        workstream's question, and 3 for one that belongs to another workstream."""
         before = self.ws_bytes(repo, self.WS)
         for command, *more in self.COMMANDS:
             with self.subTest(qid=qid, command=command):
                 r = run([sys.executable, "-I", "records/tools/route_answer.py", command, self.WS, qid, *more], repo)
-                self.assertIn(r.returncode, (2, 3), r.stdout + r.stderr)
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
                 self.assertIn("REFUSED: ", r.stderr)
                 self.assertIn(words, r.stderr)
                 self.assertEqual(self.ws_bytes(repo, self.WS), before, "a refused command changed files")
@@ -1344,7 +1345,7 @@ class TestReg066QuestionIds(Base):
     def test_reg066_router_refuses_ids_the_validator_rejects(self):
         repo = self.make_repo_copy()
         for qid in ("POD-Q9", "XX-Q5"):
-            self.refused(repo, qid, "ST-Q")       # it names the ids that belong to this workstream
+            self.refused(repo, qid, "ST-Q", 3)    # it names the ids that belong to this workstream
         for qid in ("REG-Q1", "D-Q2", "Q-Q1", "BF-Q1", "V-Q1", "ABCDEFGHI-Q1", "st-q1", "Q-01", "ST-D1", "ST-Q1\n", " ST-Q1",
                     "`ST-Q1`", "ST-Q"):
             self.refused(repo, qid)
@@ -1366,7 +1367,7 @@ class TestReg066QuestionIds(Base):
             self.assertIn(change[0], text)
             registry.write_text(text.replace(*change), encoding="utf-8")
             for qid in ids:
-                self.refused(repo, qid, "" if qid == "REG-Q1" else words)
+                self.refused(repo, qid, *(() if qid == "REG-Q1" else (words, 3)))
         registry.write_text(text.replace("| `ST` |", "| `UI2` |"), encoding="utf-8")
         self.ra(repo, "ask", self.WS, "UI2-Q1", "--question", "Which colour?")
         # A registry from before 1.0.3 has no Prefix column, so any valid prefix may be right.
