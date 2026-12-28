@@ -77,8 +77,7 @@ Choose the setup that matches where you work:
 
 ## 2. Claude Code CLI (Local Repositories)
 
-1. Install the plugin with one command (tested on Claude Code 2.1.358 on Linux on 2026-12-28; it installed rk-guard 1.0.3):
-   `claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system`
+1. Install the plugin from this repository using Claude Code's marketplace / plugin loader:
    - Manifest: [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json)
    - Plugin directory: [`plugins/rk-guard/`](../plugins/rk-guard/) (or unzip `rk-guard.zip`)
 2. Make your private records repository from the **whole** starter, not only `records/` (Codex `RK-079`):

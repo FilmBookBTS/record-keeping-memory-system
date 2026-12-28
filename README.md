@@ -194,7 +194,7 @@ PENDING: setup steps and test results for Claude Code Projects, from the 1.0.4 r
    claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system
    ```
    Or, in Claude Code Projects Beta, add [`rk-guard.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/rk-guard.zip) (or a ZIP of [`plugins/rk-guard/`](plugins/rk-guard/)) as a plugin.
-2. Create a **private** repository for your records from the whole starter ([`records-starter.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/records-starter.zip), or [`starter-template/`](starter-template/): `records/`, its CI workflow, `REVIEW.md` and the pull request template), and protect `main` (pull request required, status check `verify-records` required).
+2. Create a **private** repository for your records from the whole starter ([`records-starter.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/records-starter.zip), or [`starter-template/`](starter-template/): `records/`, its CI workflow, `REVIEW.md`, the pull request template, `.github/CODEOWNERS` and `.gitattributes`), and protect `main` (pull request required, status check `verify-records` required).
 3. Initialize it once, then check it from the repository root until it prints `PASS`:
    ```bash
    python3 -I records/tools/rk_validate.py init
@@ -207,7 +207,7 @@ PENDING: setup steps and test results for Claude Code Projects, from the 1.0.4 r
 > [!TIP]
 > Set `RK_GUARD_MODE=observe` to log hook checks without blocking while you try it out.
 
-The install command above was run on Linux on 2026-12-28 with Claude Code 2.1.358 and with 2.1.330, the oldest supported version. Both runs installed rk-guard 1.0.3. The command installs the files on the current `main` branch, not the release files. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+The install command above was run on Linux on 2026-12-28 with Claude Code 2.1.358 and with 2.1.330, the oldest supported version. Both runs installed rk-guard 1.0.3. Until the 1.0.4 release, it installs the files on the current `main` branch, not the published release files. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ### Use it in Claude chats (no coding)
 
