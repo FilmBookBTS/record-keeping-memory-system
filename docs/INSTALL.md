@@ -5,13 +5,68 @@ Each release ships as separate ZIPs with a `SHA256SUMS` file: `rk-guard-1.0.3.zi
 skills) and `public-release.zip` (all of it, with the docs). Check a download with `sha256sum -c SHA256SUMS`
 (macOS: `shasum -a 256 -c SHA256SUMS`). What is tested on which host: [COMPATIBILITY.md](COMPATIBILITY.md).
 
+First: [what rk-guard refuses in every repository, and what it needs](#before-you-install).
+
 Choose the setup that matches where you work:
 1. [Claude Code Projects Beta (Recommended for Multi-Workstream Coordination)](#1-claude-code-projects-beta-multi-workstream)
 2. [Claude Code CLI (Local Repositories)](#2-claude-code-cli-local-repositories)
 3. [Regular `claude.ai` Chat (No Coding / No Hooks)](#3-regular-claudeai-chat-chat-edition)
 4. [Migrating Existing Long ChatGPT Chats](#4-migrating-existing-chatgpt-chats)
 
-Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
+Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy), and [the settings](#6-settings).
+
+---
+
+## Before You Install
+
+**rk-guard works in every session that starts after you installed it, and in every repository there**, not only where you
+keep records. In all of them it refuses the following to Claude, whatever you write in the chat. What you do yourself in a
+terminal or on GitHub stays as it is.
+
+| Refused in every repository | How it gets done |
+|---|---|
+| A push to `main` or `master`, a force push to any branch, also to one of your own, and the merge of a pull request | You do it yourself, or you allow it ([below](#allow-pushes-and-merges)) |
+| A change of a repository's settings or protection | You do it on GitHub's own pages. No setting allows it |
+| After a compaction, when a long session was summarized: whatever may change something, until Claude has loaded its skills again and read the records, where there are any | Claude does that by itself and says so in one line |
+| Every tool call, when the computer has no Python 3.8 or later | You install Python or switch rk-guard off. The refusal names both ways |
+
+Replies and commits are checked only where records are kept. The whole list, and what gets past each check, is in
+[LIMITATIONS.md](LIMITATIONS.md#what-is-enforced-at-a-glance-reg-065).
+
+### What it needs
+
+- Claude Code 2.1.330 or later, or a Claude Code project on claude.ai.
+- Python 3.8 or later. `python3 --version` shows which one you have. Claude's cloud sessions have one.
+- On Windows also [Git for Windows](https://git-scm.com/downloads/win), because its shell starts the hooks, or WSL. We have
+  not tried rk-guard on Windows yet.
+
+### Switch it off for one project
+
+With Claude Code on your computer, run this in the folder of the project and start a new session. Everywhere else rk-guard
+stays on.
+
+```bash
+claude plugin disable rk-guard@record-keeping-memory-system --scope local
+```
+
+A copy that came from claude.ai has another name there. For that one, write
+`{"enabledPlugins": {"rk-guard@synced": false}}` into `.claude/settings.local.json` in the folder of the project.
+
+In a cloud session this entry did nothing when we tried it. There you can switch the plugin off on claude.ai, for all
+sessions of your account. Or give the project a cloud environment of its own with the variable `RK_GUARD_MODE=off`; we have
+not tried that yet.
+
+### Allow pushes and merges
+
+To let Claude push to `main`, force push and merge in one project on your computer, write this into
+`.claude/settings.local.json` in its folder and start a new session:
+
+```json
+{"env": {"RK_OWNER_GO": "1"}}
+```
+
+From then on rk-guard does not stop any of the three there, and it does not ask you first. A ruleset on GitHub that protects
+`main` still does.
 
 ---
 
@@ -22,7 +77,8 @@ Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
    [releases](https://github.com/FilmBookBTS/record-keeping-memory-system/releases). On claude.ai open **Plugins** (or
    **Customize > Plugins**), choose **Add > Upload plugin**, and switch **`rk-guard` ON**. A ZIP that you make of the
    folder on `main` is not the release, though it has the same version number. **Add > Add marketplace** with
-   `FilmBookBTS/record-keeping-memory-system` should install the release too; we have not tried that way yet.
+   `FilmBookBTS/record-keeping-memory-system` should install the release too; we have not tried that way yet. From then on
+   it works in every session of your account, not only in this project ([what that means](#before-you-install)).
 2. **Pause Shared Auto-Memory:** In Claude Memory settings, set **Generate memory from chats**
    to **Paused** so cloud threads do not cross-pollinate via a shared `MEMORY.md`. You can leave
    **Search and reference past chats** **ON** for personal chats.
@@ -52,11 +108,9 @@ Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
    python3 -I records/tools/privacy_check.py
    python3 -I records/tools/tests/test_starter_tools.py
    ```
-   The last command tests the tools on example records of its own, never on yours. A repository made from the 1.0.3
-   starter has an older copy of that file: it fails once the clocks are started or an example workstream is replaced,
-   and the `verify-records` check fails with it (`REG-060`). Replace it with
-   [the current file](../starter-template/records/tools/tests/test_starter_tools.py), then run
-   `bash records/tools/refresh_sums.sh`.
+   The last command tests the tools on example records of its own, never on yours. In a repository made from the 1.0.3
+   starter it fails as soon as the clocks are started or an example workstream is replaced, and the `verify-records` check
+   fails with it (`REG-060`): [bring the repository up to date](#update-a-records-repository).
 
    When Claude does this, `refresh_sums.sh` and the commit are two calls. The hook checks what a commit will hold before
    the call runs, so it refuses a commit behind a command that changes files
@@ -99,38 +153,25 @@ Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
 
 ## 2. Claude Code CLI (Local Repositories)
 
-1. Install the plugin (Claude Code 2.1.330 or later), then start a new session:
+1. Install the plugin with one line in a terminal, then start a new session:
    ```bash
-   claude plugin marketplace add FilmBookBTS/record-keeping-memory-system
-   claude plugin install rk-guard@record-keeping-memory-system
+   claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system
    ```
    This installs the release that [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) names, not the
-   code on `main` (`REG-075`). A plugin that is installed on claude.ai comes to Claude Code by itself, so use one of the
-   two ways, not both.
+   code on `main` (`REG-075`), and it adds this repository to your marketplaces, so that updates can come from it. A plugin
+   that is installed on claude.ai comes to Claude Code by itself, so use one of the two ways, not both.
 2. Make your private records repository from the **whole** starter, not only `records/` (Codex `RK-079`):
    `records/`, `.github/` (the workflow, `CODEOWNERS` and the pull request template), `REVIEW.md`, `.gitignore` and
    `.gitattributes`. Unzip `records-starter-1.0.3.zip` at the repository root, or copy those paths from
    [`starter-template/`](../starter-template/). Then run `python3 -I records/tools/rk_validate.py init`.
    - **Windows:** Git for Windows changes the line ends of text files unless `.gitattributes` forbids it, and then every
-     check fails in a clone (`REG-076`). A repository made from the 1.0.3 starter has no such file: add
-     [the current one](../starter-template/.gitattributes), then clone the repository again.
+     check fails in a clone (`REG-076`). A repository made from the 1.0.3 starter has no such file:
+     [bring it up to date](#update-a-records-repository).
    - **Local-only (no GitHub):** if you copy only `records/`, you keep the tools and the commit-time hook
      checks, but nothing re-checks a commit on a server, and nobody reviews against `REVIEW.md`. That is a
      weaker guarantee: run `check_records.sh` and `privacy_check.py` yourself before every commit.
 3. Run `/doctor` occasionally in Claude Code CLI to keep skill listings and hooks fast and lean.
-4. Optional environment variables:
-   - `RK_GUARD_MODE=observe` — logs hook checks without blocking and records MCP tool names
-     (keys only, never message bodies) to `rk_guard_tool_discovery.jsonl` in the state directory
-     (`RK_STATE_DIR`, else `$XDG_STATE_HOME/rk-guard`, else `~/.local/state/rk-guard`).
-   - `RK_THREAD_SEND_TOOLS` / `RK_THREAD_READ_TOOLS` — comma-separated overrides if platform
-     MCP tool names change.
-   - `RK_LIVE_CHECK_TOOLS` — comma-separated names of extra connector tools that read one pull request from GitHub
-     and take the owner, repository and number (see [LIMITATIONS.md](LIMITATIONS.md#live-state-claims-reg-055)).
-   - `RK_RECOVERY_READ_TOOLS` — comma-separated names of connector tools that only read. They may run while a session
-     reads its records again after a compaction (see
-     [LIMITATIONS.md](LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
-   - `RK_WORKSTREAM_SCOPE=<slug>` — explicitly binds a worker session to one workstream.
-   - `RK_HOST` — names the host when it cannot be detected (see [COMPATIBILITY.md](COMPATIBILITY.md)).
+4. What you can change is in [the settings](#6-settings).
 
 ### Codex CLI (experimental)
 
@@ -190,11 +231,40 @@ command runs nothing of a copy ([what this proves](LIMITATIONS.md#which-build-is
 
 An update counts for sessions that start afterwards. A thread that is already running keeps the old copy.
 
+### Update a records repository
+
+Your records repository has a copy of the starter's tools, workflow and texts. An update of the plugin does not change
+them, so take them over from the starter of the new release.
+
+**A repository made from the 1.0.3 starter needs this right after the plugin's update.** A report of the scheduled check now
+counts only when it says which check passed, and rk-guard refuses the commits of a repository in use until there is such a
+report (`CHECK_LOG_NONE`, `CHECK_LOG_OVERDUE`). You can give this section to Claude and have it do the work. Unpack the ZIP
+of the records starter from the new release beside the repository, here as `../new-starter`. Then, in the repository:
+
+1. On a new branch, take over the tools, the rubric for reviews and the rule for line ends. Files of your own in
+   `records/tools/`, such as `sources.conf`, stay:
+   ```bash
+   cp -R ../new-starter/records/tools/. records/tools/
+   cp ../new-starter/REVIEW.md ../new-starter/.gitattributes .
+   ```
+2. Take over two texts by hand. `records/ops/THREE_DAY_CHECK.md` keeps your own `Scheduled task:` line. In
+   `records/ops/CHECK_LOG.md` only the text above your first report is new. Every report stays as it is.
+3. Have a check of the records done on this branch, from step 3 of `THREE_DAY_CHECK.md` on. If the new tools refuse
+   something in your records, put it right in the same branch. The report of this check is the first one that counts. Merge
+   its pull request.
+4. Take over the workflow and the owners of the files that check, in a second pull request:
+   ```bash
+   cp -R ../new-starter/.github/. .github/
+   ```
+   It comes last because from then on `verify-records` refuses a pull request that changes tools and records together.
+   Changes of your own in `.github/` have to be made again.
+5. On Windows, clone the repository again after that.
+
 ### Switch off or remove
 
 - **claude.ai:** the switch of the plugin, or **Remove** in its menu.
 - **Claude Code:** `claude plugin disable rk-guard@record-keeping-memory-system` switches it off and `enable` on again.
-  To remove it:
+  [For one project only](#switch-it-off-for-one-project) it takes another line. To remove it:
   ```bash
   claude plugin uninstall rk-guard@record-keeping-memory-system
   claude plugin marketplace remove record-keeping-memory-system
@@ -202,3 +272,35 @@ An update counts for sessions that start afterwards. A thread that is already ru
 
 What the hook noted about your sessions stays in `~/.local/state/rk-guard` (or `$XDG_STATE_HOME/rk-guard`). You can delete
 that folder once the plugin is gone. The checks of your records repository on GitHub go on without the plugin.
+
+---
+
+## 6. Settings
+
+rk-guard works without any of these. The hook reads them from the environment of the session, when the session starts:
+
+- **Claude Code on your computer:** in `env` of a settings file, `~/.claude/settings.json` for all projects or
+  `.claude/settings.local.json` for the project in that folder, such as `{"env": {"RK_FRESH_MINUTES": "20"}}`.
+- **Cloud sessions:** as an environment variable of the cloud environment.
+
+In front of a command (`RK_OWNER_GO=1 git push ...`) a setting does nothing. Names in a list are separated by commas.
+
+| Setting | What it does | Without it |
+|---|---|---|
+| `RK_GUARD_MODE` | `observe` only writes to the log what rk-guard would refuse, `off` does not even do that. With both of them nothing is refused | `enforce` |
+| `RK_OWNER_GO` | `1` lets Claude push to `main`, force push and merge ([what stays refused](LIMITATIONS.md#one-way-doors-reg-067)) | refused |
+| `RK_GUARD_ENABLED` or `RK_FORCE_ENABLE` | `1` checks replies also where no records are | only with a `records/` folder or the marker file |
+| `RK_MARKER_PATH` | The marker file that turns the checks of replies on in a project | `/mnt/project-files/rk_enabled.json` |
+| `RK_WORKSTREAM_SCOPE` | The one workstream that the session belongs to, by the name of its folder ([other ways](LIMITATIONS.md#threads-of-one-workstream-reg-004)) | the file `.rk_scope` |
+| `RK_SCOPE_ROLE` | `coordinator` or `records`: the session looks after all workstreams and is never bound to one | |
+| `RK_FRESH_MINUTES` | For how many minutes a look at the records or at a live system counts | 10 |
+| `RK_LIVE_CHECK_TOOLS` | More connector tools that read one pull request from GitHub and take the owner, the repository and the number ([live systems](LIMITATIONS.md#live-state-claims-reg-055)) | |
+| `RK_RECOVERY_READ_TOOLS` | Connector tools that only read. They may run while a session reads its records again ([after a compaction](LIMITATIONS.md#recovery-after-a-compaction-reg-059)) | they wait |
+| `RK_THREAD_SEND_TOOLS`, `RK_THREAD_READ_TOOLS` | More tools that send a message to a thread or read one, for the case that the platform renames its own | known by their names |
+| `RK_HOST` | The host, when the hook takes it for another one ([the keys](COMPATIBILITY.md#how-the-hook-picks-a-host)) | found out |
+| `RK_COMMIT_BUDGET_S` | How many seconds all checks of one commit may take. Claude Code stops the hook after 25, so more than 20 does not help | 20 |
+| `RK_LOCK_TIMEOUT_S` | How many seconds the hook waits while another call of the session writes its notes | 3 before a call, otherwise 10 |
+| `RK_STATE_DIR` | The folder for the notes about your sessions and for the log | `$XDG_STATE_HOME/rk-guard` or `~/.local/state/rk-guard` |
+| `RK_STATE_TTL_DAYS` | After how many days the notes about a session are deleted | 7 |
+| `RK_AUDIT_MAX_BYTES` | At which size the log starts a new file. One older file is kept | 1048576 |
+| `RK_LOG_TOOLS` | `1` writes the names of the connector tools and of their input fields, never what is in them, to `rk_guard_tool_discovery.jsonl` in the same folder. `observe` does that too | |
