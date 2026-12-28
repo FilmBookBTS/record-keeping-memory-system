@@ -121,6 +121,9 @@ def scan_repo(root: Path) -> list[str]:
 
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path.cwd()
+    if not (root / "records").is_dir():
+        print("COVERAGE NO_RECORDS: no records/ folder here, so this is not the root of the records repository; only what "
+              "this folder holds was read")
     issues = scan_repo(root)
     if issues:
         for i in issues:

@@ -2300,6 +2300,9 @@ def main(argv=None):
     if a.cmd == "version":
         print(f"rk_validate {VALIDATOR_VERSION} (schema {SCHEMA_VERSION})")
         return 0
+    if a.cmd not in ("check", "grammar") and not os.path.isdir(os.path.join(a.root, R)):
+        print("no records/ folder here; run this from the root of the records repository", file=sys.stderr)
+        return 3
     return {"check": cmd_check, "init": cmd_init, "refresh-sums": cmd_refresh_sums, "review": cmd_review,
             "supersede": cmd_supersede, "build-index": cmd_build_index, "due": cmd_due,
             "grammar": cmd_grammar}[a.cmd](a)

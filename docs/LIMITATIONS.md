@@ -253,7 +253,8 @@ pull request's own copies and their tests. So a pull request cannot make records
 - **Every file that Git keeps is read** (`REG-078`), also one in `node_modules`, `.venv` or `__pycache__`.
 - **What did not run is named.** A `COVERAGE` line stands for checks that a run left out: `NO_BASE` when there is nothing to
   compare with, `OTHER_BRANCHES` without a Git repository or when they are switched off, `COMMITTED_FILES` when Git cannot
-  list its files, and on GitHub a tool that `main` does not have yet.
+  list its files, `NO_RECORDS` when the privacy check runs outside the root of the records repository, and on GitHub a
+  tool that `main` does not have yet. The other tools refuse to run outside that root.
 
 **What it does not do.**
 
