@@ -7576,6 +7576,27 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
                 self.assertIn("records/REGRESSIONS.md. Until then only", self.assertOpen(**kw))
                 self.assertIn("records/REGRESSIONS.md. Until the skills", self.post("Done.", **kw)[1])
 
+    def test_reg071_a_compaction_that_began_long_ago_is_not_the_one_that_ends_now(self):
+        """The end of one compaction and the beginning of the next can both get lost. The longest of 115 compactions
+        that were measured took six and a half minutes, and a command may run for ten."""
+        for minutes, again in ((7, False), (14, False), (16, True), (4 * 60, True), (23 * 60, True)):
+            with self.subTest(minutes=minutes):
+                kw = {"sid": f"after-{minutes}"}
+                self.load(self.SKILL, **kw)
+                self.fire("PreCompact", trigger="auto", **kw)
+                self.load(self.SKILL, **kw)
+                self.read(**kw)
+                self.assertOver(**kw)
+                with self.later(minutes=minutes):
+                    told = self.told(self.fire("SessionStart", source="compact", **kw)[1])
+                if not again:
+                    self.assertIn("nothing is outstanding", told)
+                    self.assertOver(**kw)
+                    continue
+                self.assertIn("rk-guard did not see a compaction begin in the last 15 minutes (the PreCompact hook did "
+                              "not run, or could not save), so it asks for everything again.", told)
+                self.assertOpen(self.SKILL, "records/STATE.md, records/REGRESSIONS.md", **kw)
+
     def test_reg071_an_event_that_comes_twice_counts_once(self):
         """Two copies of the plugin, or a host that sends an event again."""
         self.load(self.SKILL)
