@@ -3178,10 +3178,6 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
     note = host_coverage_note(host)
     if note:
         diag("HOST_UNSUPPORTED" if host.startswith("unknown:") else "HOST_EXPERIMENTAL", note)
-    if not rk_enabled(home):
-        msg = f"[rk-guard] {this_build(say=True)} {reply_gate_status(home)} {note}".strip()
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg[:1000]}}))
-        return 0
     if rk_enabled(home):
         if scope:
             boot_target = f"records/workstreams/{scope}/STATE.md and records/workstreams/{scope}/REGRESSIONS.md"
@@ -3197,7 +3193,9 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
         )
         if note:
             msg = msg + " " + note
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg[:1000]}}))
+    else:
+        msg = f"[rk-guard] {this_build(say=True)} {reply_gate_status(home)} {note}".strip()
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg[:1000]}}))
     return 0
 
 
@@ -3417,9 +3415,12 @@ def is_compaction_notice(text: str, st: dict | None = None) -> bool:
 
 
 def note_message(text: str, st: dict) -> None:
-    """A message to the owner is out. The one about what cannot be restored goes out once until they answer."""
+    """A message to the owner is out. The one about what cannot be restored goes out once until they answer. A notice
+    counts also in a final reply that no gate looked at, because it is the answer to a refusal."""
     if says_what_is_lost(text, st):
         st["lost_sent"] = st["compaction_announced"] = True
+    elif not st.get("compaction_announced", True) and COMPACTION_ANNOUNCE_RE.search(text):
+        st["compaction_announced"] = True
 
 
 def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, shell: str) -> int:

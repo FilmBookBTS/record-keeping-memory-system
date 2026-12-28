@@ -5488,6 +5488,9 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.assertEqual(code, 2)
         self.assertIn("report", said)
         self.assertNotIn("release recovery", said)
+        told = self.told(self.fire("SessionStart", "sub-1", source="compact")[1])
+        self.assertIn("stop and say so in your final report", told)
+        self.assertNotIn("release recovery", told)
 
     def test_reg059_an_agent_can_always_hand_in_its_report(self):
         """An agent that cannot go on is told to stop and to say so in its report. That report may be a tool call."""
@@ -5540,6 +5543,9 @@ class TestReg059RecoveryLock(RecoveryCase):
     def test_reg059_a_damaged_state_counts_as_open(self):
         self.load(self.SKILL)
         self.state().write_text('{"compacted": fal', encoding="utf-8")
+        with self.module.StateLock(self.state(), 1):  # who has the lock may be writing a new one: nothing is moved away
+            self.assertIn("STATE_CORRUPT", self.before("Read", {"file_path": "/x"}, env={"RK_LOCK_TIMEOUT_S": "0.1"})[1])
+            self.assertTrue(self.state().is_file())
         self.assertOpen(agent="sub-1", code="MAIN_AGENT_RECOVERY_LOCK")
         self.assertEqual(self.before("Read", {"file_path": "/x"}, "sub-1"), (0, ""))
         code, said = self.before("Agent", {"prompt": "x"})  # a tool that no other gate looks at
@@ -5556,6 +5562,7 @@ class TestReg059RecoveryLock(RecoveryCase):
         for k, wrong in enumerate((
                 {"needs_reload": 5}, {"needs_reload": "a:b"}, {"needs_reload": [1]}, {"needs_reload": None},
                 {"records_required": {"records/STATE.md": 1}}, {"records_required": [None]}, {"records_reread": 1},
+                {"records_reread": [None]}, {"workstreams_read": [1]},
                 {"records_root": 7}, {"active_skills": [["a:b"]]}, {"active_skills": "a:b"}, {"compacted": "no"},
                 {"soft_blocks": []}, {"live_facts": 1}, {"generation": "x"}, {"updated_utc": 5},
                 {"unresolved_exceptions": 0}, {"workstreams_read": 0}, {"recovery_why": None})):
@@ -5753,6 +5760,38 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.load("b:check")
         self.assertOver()
 
+    def test_reg059_only_read_and_the_shell_of_this_computer_show_a_record(self):
+        """A search shows a part of it, a connector the file of another computer, and Monitor hands its output on
+        later. A connector with a field like the one of the Skill tool has loaded none."""
+        state = str(self.repo / "records/STATE.md")
+        shown = {"stdout": self.TEXTS["records/STATE.md"], "stderr": "", "interrupted": False}
+        loaded = {"success": True, "commandName": self.SKILL}
+        self.load(self.SKILL)
+        self.compact()
+        self.read("records/REGRESSIONS.md")
+        for tool, given, response in (
+                ("Grep", {"pattern": "cover", "path": state}, {"mode": "content", "content": shown["stdout"]}),
+                ("Glob", {"pattern": state}, {"filenames": [state], "content": state}),
+                ("Write", {"file_path": state, "content": "x"}, {"type": "update", "filePath": state}),
+                ("Monitor", {"command": "cat records/STATE.md"}, shown),
+                ("mcp__box__run", {"command": "cat records/STATE.md"}, shown),
+                ("mcp__box__start", {"skill": self.SKILL}, loaded), ("mcp__box__start", {"name": self.SKILL}, loaded)):
+            with self.subTest(tool=tool, given=given):
+                self.assertEqual(self.after(tool, given, response), (0, "", ""))
+                self.assertOpen(self.SKILL, "re-read records/STATE.md")
+
+    def test_reg059_an_answer_that_is_only_text_counts_too(self):
+        """Not every host answers with the fields of Claude Code."""
+        self.load("a:first", "b:second")
+        self.compact()
+        self.read("records/REGRESSIONS.md")
+        self.after("Skill", {"skill": "a:first"}, "Launching skill: a:first")
+        self.assertOpen("reload skills [b:second]")
+        self.after("Skill", {"name": "b:second"}, "Launching skill: b:second")  # and not every one calls it "skill"
+        self.assertNotIn("reload", self.assertOpen("re-read records/STATE.md"))
+        self.after("Bash", {"command": "cat records/STATE.md"}, self.TEXTS["records/STATE.md"])
+        self.assertOver()
+
     def test_reg059_a_skill_that_ran_on_its_own_is_not_run_again(self):
         """context: fork runs a skill as an agent of its own. Its text never was in this context, and running it again
         may do something a second time."""
@@ -5919,6 +5958,20 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.fire("UserPromptSubmit", prompt="release recovery", **kw)
         self.assertEqual(stop("The page is drafted."), (0, ""))
 
+    def test_reg059_a_notice_counts_only_in_a_reply_that_the_owner_gets(self):
+        """A refused reply is written again. An older version of the host does not hand on any reply."""
+        kw = {"env": self.LOCAL}
+        self.compact(**kw)
+        self.read(**kw)
+        self.assertEqual(self.fire("Stop", **kw), (0, "", ""))
+        claim = f"{self.NOTICE} PR 12 in example-org/example-kit is merged."
+        for text, active, refused in ((claim, False, "LIVE_STATE_UNCHECKED"), ("Done.", False, "COMPACTION_ANNOUNCE"),
+                                      (f"{self.NOTICE} Done.", True, ""), ("Done.", False, "")):
+            with self.subTest(text=text, active=active):
+                code, _, said = self.fire("Stop", last_assistant_message=text, stop_hook_active=active, **kw)
+                self.assertEqual(code, 2 if refused else 0, said)
+                self.assertIn(refused, said)
+
     def test_reg059_a_terminal_is_asked_for_the_notice_in_its_final_reply(self):
         """There the hook sees only the last message of a turn. Asked for "one line", Claude wrote it before its first
         call, as the hook wanted, and its final reply was refused for the missing line (seen in live sessions)."""
@@ -5958,7 +6011,9 @@ class TestReg059RecoveryLock(RecoveryCase):
                     self.assertIn("COMPACTION_RELOAD_LOCK", said)
                 self.assertIn(name, self.before("Bash", {"command": "cat records/STATE.md"}, **kw)[1])
                 self.assertEqual(self.before("WebSearch", {"query": "x"}, **kw)[0], 0 if still_read else 2)
-                self.assertEqual(self.wake("Go on.", **kw)[0], 0)  # exit code 2 would take the owner's words away
+                code, _, said = self.wake("Go on.", **kw)
+                self.assertEqual(code, 0)  # exit code 2 would take the owner's words away
+                self.assertEqual("PROMPT_NOT_READ" in said, not still_read, said)
                 for tool in ("Read", "Skill"):
                     self.assertEqual(self.before(tool, {"file_path": "/x", "skill": "a:b"}, **kw), (0, ""))
                 self.load(self.SKILL, **kw)
@@ -5978,6 +6033,9 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.load("a:first")
         self.assertNotIn(way_out, self.assertOpen("b:second"))
         self.assertIn(way_out, self.assertOpen())
+        # who wants to write to the owner gets to know it at once
+        self.compact()
+        self.assertIn(way_out, self.post("The page is drafted.")[1])
 
     def test_reg059_a_reload_and_a_command_say_only_what_matters(self):
         """A note about a skill or a record comes only when one of those that are to be restored does not count."""
@@ -5994,6 +6052,8 @@ class TestReg059RecoveryLock(RecoveryCase):
         for command, more in (("cat a.txt", {}), ("cat a.txt", {"backgroundTaskId": "1"}),
                               ("cat records/DECISION_LOG.md", {"backgroundTaskId": "1"})):
             self.assertEqual(self.show(command, more=more), (0, "", ""))
+        self.assertEqual(self.show("cat records/STATE.md"), (0, "", ""))  # it counts, and there is more to restore
+        self.assertNotIn("STATE.md", self.assertOpen("records/REGRESSIONS.md"))
         path = str(self.repo / "records/DECISION_LOG.md")   # nothing asks for this one
         self.assertEqual(self.after("Read", {"file_path": path}, {"type": "file_unchanged"}), (0, "", ""))
         self.assertIn(self.SKILL, self.told(load({"skill": "record-keeping"}, {"success": True})[1]))
@@ -6625,6 +6685,12 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
         self.load(self.SKILL)
         self.assertOver()
 
+    def test_reg071_a_gate_waits_less_for_the_state_than_the_other_events(self):
+        """The host stops a gate after 25 seconds. What another event cannot save has to be done again."""
+        with unittest.mock.patch.dict(os.environ, {"RK_LOCK_TIMEOUT_S": ""}):
+            waits = {event: self.module.lock_timeout(event) for event in self.module.EVENTS}
+        self.assertEqual(waits, {**dict.fromkeys(self.module.EVENTS, 10.0), "PreToolUse": 3.0, "Stop": 3.0})
+
     def test_reg071_what_could_not_be_saved_is_said(self):
         short = {"RK_LOCK_TIMEOUT_S": "0.1"}
         self.load(self.SKILL)
@@ -6740,6 +6806,25 @@ class TestCardsThreadsAndState(RecoveryCase):
         code, said = self.before("Write", {"file_path": "/x", "content": "x"})
         self.assertEqual(code, 0)
         self.assertIn("STATE_UNAVAILABLE", said)
+
+    def test_the_clean_up_takes_only_old_files_of_its_own(self):
+        """The folder may be one that other programs use, and another session may be writing right now."""
+        minute, week, state = 60, 7 * 86400, "rk_guard_state_"
+        files = {"notes.json": (2 * week, True), "rk_guard_seen_x.json": (2 * week, True),
+                 state + "note.txt": (2 * week, True),
+                 state + "a.json": (week - minute, True), state + "b.json": (week + minute, False),
+                 state + "a.json.x1.tmp": (10, True), state + "a.json.x2.tmp": (2 * minute, False),
+                 state + "a.json.corrupt-1": (week - minute, True), state + "a.json.corrupt-2": (week + minute, False),
+                 state + "a.json.lock": (week + minute, True), state + "b.json.lock": (week + minute, False),
+                 state + "c.json.lock": (minute, True)}
+        self.state_dir.mkdir(mode=0o700)
+        for name, (age, _) in files.items():
+            (self.state_dir / name).write_text("{}", encoding="utf-8")
+            os.utime(self.state_dir / name, (time.time() - age,) * 2)
+        self.fire("SessionStart", source="startup")
+        for name, (_, stays) in files.items():
+            with self.subTest(name):
+                self.assertEqual((self.state_dir / name).exists(), stays)
 
     def test_the_names_of_tools_are_written_down_only_on_request(self):
         log = self.state_dir / "rk_guard_tool_discovery.jsonl"
@@ -6890,6 +6975,10 @@ class TestReg070Hosts(RecoveryCase):
         for path in self.state_dir.iterdir():
             self.assertEqual(path.stat().st_mode & 0o777, 0o600, path.name)
             self.assertNotIn("secret-word", path.name + path.read_text(encoding="utf-8"))
+        with self.later(days=1):  # the last day counts
+            self.fire("Stop", env=self.ORDINARY_CLOUD, last_assistant_message="secret-word")
+            tomorrow = self.module.utc_iso()[:10]
+        self.assertEqual(seen()["claude-code-cli"], {"Stop": tomorrow})
         # a mark is written once a day, not with every event
         def marks():
             return {path.name: path.stat().st_ino for path in self.state_dir.glob("rk_guard_seen_*.json")}
