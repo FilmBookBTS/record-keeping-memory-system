@@ -94,19 +94,17 @@ def _fits(pattern, path):
 
 
 def _named(sh, c):
-    """What the words of C name wherever it may run: (files, patterns). A pattern is a list with one for each folder. A
-    word that only the shell will know names nothing."""
+    """What the words of C may name in one of the folders in which it may run: (files, patterns). A word that only the
+    shell will know names nothing."""
     files, patterns = set(), []
+    folders = [folder or os.sep for folder in c.folders]  # None: nobody knows it, but a whole path does not need it
     for k, word in enumerate(c.args[1:] + c.files, 1):
         place = len(c.args) - k
-        if None in c.folders:
-            break
         if place in c.loose:
             if c.loose[place]:
-                patterns.append([os.path.normpath(os.path.join(folder, c.loose[place])) for folder in c.folders])
-        elif sh.UNKNOWN not in word and sh.BRANCH not in word:
-            found = {os.path.realpath(os.path.join(folder, word)) for folder in c.folders}
-            files |= found if len(found) == 1 else set()
+                patterns += [os.path.normpath(os.path.join(folder, c.loose[place])) for folder in folders]
+        elif sh.UNKNOWN not in word:
+            files.update(os.path.realpath(os.path.join(folder, word)) for folder in folders)
     return files, patterns
 
 
@@ -117,15 +115,14 @@ def shown(sh, script, wanted, output):
     A name alone proves nothing: in `false && cat records/STATE.md` nobody reads it. So a line of the record must be in
     the output, one that no other file of the same call holds, unless it has no such line."""
     files, patterns = set(), []
-    for c in script.commands if script.sure else ():
+    for c in script.commands:
         if _on_screen(sh, c, script.commands):
             more = _named(sh, c)
             files |= more[0]
             patterns += more[1]
     paths = {name: os.path.realpath(path) for name, path in wanted.items()}
-    named = {name for name, path in paths.items()
-             if path in files or any(all(_fits(pattern, path) for pattern in each) for each in patterns)}
-    texts = {path: _lines(_text(path)) for path in files | {paths[name] for name in named}} if named else {}
+    named = {name for name, path in paths.items() if path in files or any(_fits(one, path) for one in patterns)}
+    texts = {path: _lines(_text(path)) for path in files | {paths[name] for name in named}}
     printed, back = _lines(output, True), set()
     for name in named:
         lines = texts[paths[name]]
@@ -154,9 +151,10 @@ def lost_text(skills, records):
 def lost_names(text):
     """The (skills, records) that TEXT names when it is that message, word for word, else two empty lists."""
     found = _LOST.fullmatch(text)
-    skills, records = ([name for name in ((found and found.group(group)) or "").split(", ") if name]
-                       for group in ("skills", "records"))
-    return (skills, records) if found and lost_text(skills, records) == text else ([], [])
+    if not found:
+        return [], []
+    skills, records = (found.group(group).split(", ") if found.group(group) else [] for group in ("skills", "records"))
+    return (skills, records) if lost_text(skills, records) == text else ([], [])
 
 
 # ---- the owner's own words
@@ -187,11 +185,11 @@ def owner_texts(prompt, projects):
         while block:
             prompt = prompt[block.end():]
             block = _EDITOR.match(prompt)
-        return [] if prompt.lstrip()[:1] in ("", "<") else [prompt]
+        return [] if prompt.lstrip().startswith("<") else [prompt]
     wake = _WAKE.match(prompt, _FILES.match(prompt).end())
-    if not wake or re.search("<!(?!--)", wake.group()):  # no event has a DOCTYPE
+    if not wake:
         return []
-    from xml.etree import ElementTree  # it is needed only here
+    from xml.etree import ElementTree  # needed only here; an entity cannot be defined behind the first tag
     try:
         root = ElementTree.fromstring(wake.group())
     except ElementTree.ParseError:
