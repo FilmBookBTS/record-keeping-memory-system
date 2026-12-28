@@ -277,7 +277,7 @@ class Reads:
         if not all(os.path.realpath(os.path.join(folder, path)) in places for folder in c.folders):
             return False
         if tool == "rk_validate.py":
-            return words[:1] in (["check"], ["version"], ["grammar"])
+            return words[:1] in (["check"], ["version"], ["grammar"], ["due"])
         if tool == "route_answer.py":
             i = self.sh.options(words, frozenset(("--root", "--now")), 0)[0]
             return words[i:i + 1] == ["status"] and not any(self.sh.UNKNOWN in word for word in words[:i])

@@ -136,7 +136,8 @@ class TestStage1ReproducibleStarter(Base):
                                                                "Scheduled task: trig_example_0001"), encoding="utf-8")
         self.append(repo / "records" / "ops" / "CHECK_LOG.md", (
             "\n```text\nCHECK 2026-12-15 09:00 UTC | run #1 | prev: none\nSOURCE: records@main:abc1234\n"
-            "OPEN: RK-01, RK-02 | PENDING DECISIONS: none\nRESULT: COMPLETE\nNEXT: 2026-12-18\n```\n"))
+            "OPEN: RK-01, RK-02 | PENDING DECISIONS: none\nLINT: rk_validate 1.0.3 PASS at 1a2b3c4\n"
+            "RESULT: COMPLETE\nNEXT: 2026-12-18\n```\n"))
         self.sums(repo)
         self.assertEqual(self.check(repo, now="2026-12-19T12:00Z").returncode, 0)
         r = self.check(repo, now="2026-12-20T12:00Z")
@@ -1166,6 +1167,10 @@ class TestReg062ScheduledCheck(Base):
         self.assertRegex(said, r"INFO  \w+: .*run #2, 2027-01-04 09:00 UTC, INCOMPLETE; "
                                r"run #3, 2027-01-07 09:00 UTC, INCOMPLETE")
         self.assertRegex(said, "ERROR CHECK_LOG_OVERDUE: .*3 days overdue")
+        # a long row of attempts is cut, and the line says so
+        self.write(repo, first, *(self.report(n, f"2027-01-0{n} 09:00", "INCOMPLETE") for n in range(2, 9)))
+        self.assertEqual(self.found(repo, "2027-01-08T10:00Z"), ["CHECK_LOG_OVERDUE"])
+        self.assertRegex(self.said.stdout, r"LATER_REPORTS: .*\(the last 5 of 7\): run #4, .*; run #8, ")
 
     def test_reg062_a_late_check_ends_the_delay_and_leaves_it_visible(self):
         repo = self.in_use(self.report(1, "2027-01-01 10:00"))
@@ -1185,7 +1190,7 @@ class TestReg062ScheduledCheck(Base):
                 far = self.report(2, "2027-01-05 09:00", NEXT=due)
                 self.write(repo, first, far)
                 self.assertEqual(self.found(repo, "2027-01-05T09:00Z"), ["CHECK_LOG_SCHEMA"])
-                self.assertRegex(self.said.stdout, f"run #2.*NEXT must be {word}")
+                self.assertRegex(self.said.stdout, f"run #2.*NEXT must be {word}.*log a new check")
                 # an older entry cannot be changed any more: it is no error, but it does not count
                 self.write(repo, first, far, self.report(3, "2027-01-06 09:00", "INCOMPLETE"))
                 self.assertEqual(self.found(repo, "2027-01-06T09:00Z"), [])
@@ -1206,6 +1211,7 @@ class TestReg062ScheduledCheck(Base):
             with self.subTest(lint):
                 self.write(repo, self.report(1, "2027-01-05 09:00", LINT=lint))
                 self.assertEqual(self.found(repo, now), ["CHECK_LOG_NONE", "CHECK_NOT_ACCEPTED"])
+                self.assertIn("no scheduled check was accepted since initialization", self.said.stdout)
                 self.assertIn("rk_validate <version> PASS at <commit>", self.said.stdout)
                 self.assertIn("no accepted check yet", self.said.stdout)
         for lint in (self.ACCEPTED, "rk_validate 1.0.12 PASS at " + "a" * 40, self.ACCEPTED + "; privacy_check PASS",
@@ -1281,7 +1287,8 @@ class TestReg062ScheduledCheck(Base):
                 ("another date", [self.report(1, "2027-01-02 10:00"), second], rewritten),
                 ("another LINT", [self.report(1, "2027-01-01 10:00", LINT=self.ACCEPTED + "!"), second], rewritten),
                 ("the last one gone", [first], rewritten),
-                ("other words around them", ["\nHow to read this log.\n", first.replace("```text", "```"),
+                ("other words around them", ["\nHow to read this log.\nNOTE: the newest one is the last.\n",
+                                             first.replace("```text", "```"),
                                              second.replace("\n", "  \n")], [])):
             with self.subTest(what):
                 self.write(repo, *reports)
@@ -1295,6 +1302,17 @@ class TestReg062ScheduledCheck(Base):
         for reports, found in (([first, second], []), ([second.replace("#2", "#1")], rewritten)):
             self.write(repo, *reports)
             self.assertEqual(self.found(repo, now, *base), found)
+        # and the log of a repository without settings, which had no rules, when it gets its settings
+        config = repo / "records" / "rk-config.json"
+        settings = config.read_text(encoding="utf-8")
+        config.unlink()
+        self.write(repo, first, second.replace("#2", "#5"))
+        self.commit(repo, "a legacy base")
+        config.write_text(settings, encoding="utf-8")
+        self.sums(repo)
+        self.assertEqual(self.found(repo, now, *base), ["CHECK_LOG_SCHEMA"])
+        self.write(repo, first, second)
+        self.assertEqual(self.found(repo, now, *base), [])
 
     def test_reg062_a_report_is_dated_when_it_is_written(self):
         """Reports for the days that were missed could be added later, with the dates of those days."""
@@ -1331,6 +1349,17 @@ class TestReg062ScheduledCheck(Base):
         self.ok(run(["git", "merge", "-q", "--no-edit", "main"], repo, day))
         for extra in (base, tree):
             self.assertEqual(self.found(repo, "2027-01-07T10:00Z", *extra), [])
+        # and when main got a report with the same number, this one takes the next number in the merge
+        self.ok(run(["git", "checkout", "-q", "main"], repo))
+        other, mine = self.report(2, "2027-01-04 09:00", LINT=passed), self.report(2, "2027-01-04 10:00", LINT=passed)
+        self.append(self.log, other)
+        self.commit_at(repo, "2027-01-04T09:05:00Z", "the other report")
+        self.ok(run(["git", "checkout", "-q", "claude/check"], repo))
+        self.assertEqual(run(["git", "merge", "-q", "--no-edit", "main"], repo, day).returncode, 1)
+        self.write(repo, self.report(1, "2027-01-01 10:00"), other, mine.replace("#2", "#3"))
+        self.commit_at(repo, "2027-01-05T09:00:00Z", "merge main")
+        for extra in (base, tree):
+            self.assertEqual(self.found(repo, "2027-01-07T10:00Z", *extra), [])
 
     def test_reg062_a_report_names_a_commit_that_exists(self):
         repo = self.in_use(self.report(1, "2027-01-01 10:00"))   # what the base has is not looked up
@@ -1350,6 +1379,29 @@ class TestReg062ScheduledCheck(Base):
         log.write_text(log.read_text(encoding="utf-8") + self.report(2, "2027-01-02 10:00"), encoding="utf-8")
         self.sums(shallow)
         self.assertEqual(self.found(shallow, "2027-01-04T11:00Z", "--compare-base", "HEAD"), ["SHALLOW_CLONE"])
+
+    def test_reg062_records_that_move_to_another_repository_bring_their_log(self):
+        """Their reports were written elsewhere, days ago, and name commits of the repository they come from."""
+        repo = self.in_use(self.report(1, "2027-01-01 10:00", LINT="rk_validate 1.0.3 PASS at 0123abc"),
+                           self.report(2, "2027-01-04 10:00", LINT="rk_validate 1.0.3 PASS at 0123abd"))
+        self.ok(run(["git", "rm", "-q", "-r", "--cached", "records"], repo))
+        self.ok(run(["git", "commit", "-q", "-m", "a repository without records"], repo))
+        base = self.ok(run(["git", "rev-parse", "HEAD"], repo)).stdout.strip()
+        self.commit_at(repo, "2027-01-06T08:00:00Z", "the records")
+        for now, found in (("2027-01-06T09:00Z", []), ("2027-01-09T09:00Z", ["CHECK_LOG_OVERDUE"])):
+            for extra in (("--compare-base", base), ("--snapshot", "tree:HEAD", "--compare-base", base)):
+                with self.subTest(now=now, extra=extra):
+                    self.assertEqual(self.found(repo, now, *extra), found)
+                    self.assertIn("last accepted check: run #2", self.said.stdout)
+        # the newest one is read as strictly as without a base, and what comes after the move as any other report
+        for lint, found in ((None, ["CHECK_NOT_ACCEPTED"]), ("rk_validate 1.0.3 PASS at 0123abe", [])):
+            self.write(repo, self.report(1, "2027-01-04 10:00", LINT=lint))
+            self.assertEqual(self.found(repo, "2027-01-05T00:00Z", "--compare-base", base), found)
+        self.commit(repo, "moved")
+        self.append(self.log, self.report(2, "2027-01-05 10:00", LINT="rk_validate 1.0.3 PASS at 0123abf"))
+        self.sums(repo)
+        self.assertEqual(self.found(repo, "2027-01-07T09:00Z", "--compare-base", "HEAD"),
+                         ["CHECK_LOG_BACKDATED", "CHECK_LOG_SCHEMA"])
 
     def test_reg062_a_check_is_due_after_66_hours(self):
         """The rule was words only: any report under 72 hours old put the next check off, also one that had failed. And
@@ -1498,13 +1550,14 @@ class TestKeptChecks(Base):
         clog = repo / "records" / "ops" / "CHECK_LOG.md"
         base = clog.read_text(encoding="utf-8")
         run1 = ("CHECK 2026-12-02 12:00 UTC | run #1 | prev: none\nSOURCE: records@main:a\nOPEN: RK-01\n"
-                "RESULT: COMPLETE\nNEXT: 2026-12-05\n")
+                "LINT: rk_validate 1.0.3 PASS at 1a2b3c4\nRESULT: COMPLETE\nNEXT: 2026-12-05\n")
         clog.write_text(base + "\n" + run1, encoding="utf-8")
         self.commit(repo, "stale main")
         self.ok(run(["git", "push", "-q", "-u", "origin", "main"], repo))
         self.ok(run(["git", "checkout", "-q", "-b", "claude/check-run"], repo))
         clog.write_text(base + "\n" + run1 + "CHECK 2026-12-10 12:00 UTC | run #2 | prev: 2026-12-02\n"
-                        "SOURCE: records@main:b\nRESULT: COMPLETE\nNEXT: 2026-12-13\n", encoding="utf-8")
+                        "SOURCE: records@main:b\nLINT: rk_validate 1.0.3 PASS at 1a2b3c4\n"
+                        "RESULT: COMPLETE\nNEXT: 2026-12-13\n", encoding="utf-8")
         self.commit(repo, "fresh check branch")
         self.ok(run(["git", "push", "-q", "-u", "origin", "claude/check-run"], repo))
         self.ok(run(["git", "checkout", "-q", "main"], repo))
@@ -2599,7 +2652,7 @@ Root IDs are `D-nn`; a workstream logs its own decisions as `<PREFIX>-Dnn` in it
 - `rk-config.json` — Schema version, minimum validator version and `initialized_utc` (set by `rk_validate.py init`).
 
 ## Subdirectories
-- `ops/` — `THREE_DAY_CHECK.md`, `CHECK_LOG.md`, `VARIANCE_LOG.md`.
+- `ops/` — `THREE_DAY_CHECK.md` (the check that is due every three days), `CHECK_LOG.md` (its reports), `VARIANCE_LOG.md`.
 - `evidence/` — `SCOPE`, `CAPTURE_MANIFEST.csv`.
 - `workstreams/<slug>/` — One isolated folder per workstream (`example-store`, `example-podcast`, etc.), registered with a unique ID prefix in `REGISTRY.md`.
 - `tools/` — Deterministic validation (`rk_validate.py` and its wrappers), privacy, indexing, and regression scripts.
@@ -2653,36 +2706,61 @@ No checks have run yet. Each scheduled check appends one block (inside a ```text
 - `CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: <previous run's date, or none>`
 - `SOURCE: records@<branch>:<sha>; open records PRs read: <list or none> | main merged: Y/N`
 - `NEW/CHANGED:`, `MIRROR:`, `OPEN: <ledger ids>`, `PENDING DECISIONS: <question ids>`, `STALE/RISK:`, `DREAMING:`,
-  `COVERAGE:`, `VARIANCES:`, `TASK: <scheduled task id or NONE>`, `LINT: <check results>`
-- `RESULT: COMPLETE` (every step ran) or `RESULT: INCOMPLETE` (say what did not run)
-- `NEXT: YYYY-MM-DD`
+  `COVERAGE: <the COVERAGE lines, or none>`, `VARIANCES:`, `TASK: <id of the scheduled task, BY HAND or NONE>`
+- `LINT: rk_validate <version> PASS at <commit>; first check: <codes or none>`
+- `RESULT: COMPLETE` (every step ran and the second check passed) or `RESULT: INCOMPLETE` (say what did not)
+- `NEXT: YYYY-MM-DD` (three days after this check, in UTC)
 
-`check_records.sh` validates every block and fails when the newest COMPLETE run's `NEXT` date is more than a day past.
-A completed run waiting on an unmerged PR branch is reported as pending, not accepted. Before
-`rk_validate.py init`, no deadline applies.
+The version is in the first line that `check_records.sh` prints, and `git rev-parse --short HEAD` gives the commit. A
+report counts as a check only with `RESULT: COMPLETE`, a `LINT:` line that begins as above, and the right `NEXT:` date.
+
+`check_records.sh` validates every block, and it fails when the last report that counts is five days old
+([the dates](THREE_DAY_CHECK.md#dates)). A completed run waiting on an unmerged PR branch is reported as pending, not
+accepted, for three days. The blocks that `main` has stay as they are: a pull request that changes, moves or removes one
+fails, and so does one with a new block that was written more than a day after its time. Before `rk_validate.py init`, no
+deadline applies.
 """,
     "ops/THREE_DAY_CHECK.md": """\
 # Three-Day Autonomous Records Check & Dreaming Audit
 
 Scheduled task: NONE (not yet asked)
 
-Replace the line above with your Cloud Scheduled Task ID once it exists. Until then, after you ask the owner, write
-`NONE (asked YYYY-MM-DD)`. `check_records.sh` fails when there is no task and the owner was not asked within 3 days
-(counted from `rk_validate.py init` until the first ask). Before initialization, no deadline applies.
+Put one of these in the place of `NONE (not yet asked)`:
 
-- **Repository:** `your-org/your-project-records` (Branch Protection enabled on `main`).
-- **Schedule:** Daily at `09:07` local time (avoids top-of-hour jitter). Skip cleanly if the newest `CHECK_LOG.md` entry across all branches is `<72h` old.
+- The id of the Cloud Scheduled Task that starts this check. The validator reads this line and cannot see whether the
+  task exists or is switched on, so it says "declared, not verified". When reports stay away, look at the task itself.
+- `BY HAND`, when nothing starts the check for you, for instance on a plan without scheduled tasks. Then you ask Claude
+  for it, or follow the procedure yourself. The dates below stay the same.
+- `NONE (asked YYYY-MM-DD)`, when you have asked the owner. This lasts for 3 days, until the answer is there.
+
+A placeholder such as `TBD`, `yes` or `paused` counts as `NONE`.
+
+## Dates
+
+- A check is due three days after the last accepted one, and overdue five days after it (days in UTC). From then on
+  `check_records.sh` fails until a new report is accepted. So up to five days can lie between two accepted checks.
+- The clocks start with `python3 -I records/tools/rk_validate.py init`. Within 3 days after it, the line above needs an
+  answer and the first check has to run; one day later `check_records.sh` fails. Before that, no deadline applies.
+- A report counts when it is merged and has the form that [CHECK_LOG.md](CHECK_LOG.md) asks for. While a complete report
+  waits in an open pull request, `check_records.sh` only warns, until three days after its check.
+
+## Procedure
+
+- **Repository:** `your-org/your-project-records` (Branch Protection enabled on `main`). Without GitHub, leave out `git fetch`, `--compare-base origin/main` and the pull request.
+- **Schedule:** Daily at `09:07` local time (avoids top-of-hour jitter). On most days no check is due, and the run ends with step 1.
 - **Safety:** Read-only toward production systems, live websites and external services: it inspects them and changes nothing there. Its only writes are to this records repository, and only on a `claude/` branch: the `CHECK_LOG.md` entry, any report it writes, and `SHA256SUMS`, proposed through a pull request. It stops at "ready" (PR opened) and never merges or publishes without explicit owner approval.
 
-## Procedure (Run Every >=72h)
-1. **Freshness & Integrity:** Run `bash records/tools/check_records.sh` (with `CHECK_BRANCHES=1`) and `python3 -I records/tools/privacy_check.py`.
-2. **Test Suite:** Run `python3 -I records/tools/tests/test_starter_tools.py`.
-3. **Offline Dreaming Audit (Memory Consolidation):**
+1. **Is a check due?** Run `git fetch --prune origin`, then `python3 -I records/tools/rk_validate.py due`. When it says `SKIP`, stop here and write nothing: the last complete check is less than 66 hours old, on `main` or in an open pull request. A check that was not complete is repeated the next day.
+2. **Branch:** When a report waits in an open pull request, go on in its branch and merge `origin/main` into it. Otherwise start a new `claude/` branch from `origin/main`.
+3. **First Check:** Run `bash records/tools/check_records.sh` (with `CHECK_BRANCHES=1`), `python3 -I records/tools/privacy_check.py` and `python3 -I records/tools/tests/test_starter_tools.py`. Note the code of every `ERROR` and `WARN`, and the `COVERAGE` lines. An overdue log is an error at this point, and step 5 ends it: go on.
+4. **Offline Dreaming Audit (Memory Consolidation):**
    - Scan `records/workstreams/*/STATE.md` (flag any `STATE.md` exceeding `2 KB` for pruning).
    - Flag stale `Open` ledger rows, unanswered `QID`s older than 7 days, or unlogged variances.
    - Check `records/REGRESSIONS.md` and `records/workstreams/*/REGRESSIONS.md` for duplicate or unverified rules.
-4. **Log & PR:** Append a `CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: ...` block ending in `RESULT: COMPLETE` (or `INCOMPLETE`) and `NEXT: YYYY-MM-DD` to `records/ops/CHECK_LOG.md` (format in that file), run `bash records/tools/refresh_sums.sh`, and open a PR on a `claude/` branch.
-5. **External Mirror (<=3 MB files only):** Optionally mirror changed `records/` reports/CSVs to `CloudDrive/Project-Chat-Records/_backups/checks/YYYY-MM-DD/`; never delete or overwrite; list files >3 MB as GitHub-only.
+5. **Report:** Append a report to `records/ops/CHECK_LOG.md` in the form that the file asks for, worded as it will read when step 6 passes. It has the time at which this run began, in UTC, and the findings of step 3. Leave every older report as it is, and write none for a day that was missed.
+6. **Second Check:** Run `bash records/tools/refresh_sums.sh`, then `bash records/tools/check_records.sh --compare-base origin/main`. The report keeps `RESULT: COMPLETE` only when this ends with `PASS` and every step before it ran. Otherwise change it to `RESULT: INCOMPLETE`, write `FAIL` and the codes into its `LINT:` line, say what did not run, and refresh the sums again.
+7. **Pull Request:** Commit on the `claude/` branch and open a pull request, or push to the one from step 2. rk-guard refuses the commit while the records fail, for instance when the log is overdue and this check is not complete. Then no report is saved, so tell the owner what failed.
+8. **External Mirror (<=3 MB files only):** Optionally mirror changed `records/` reports/CSVs to `CloudDrive/Project-Chat-Records/_backups/checks/YYYY-MM-DD/`; never delete or overwrite; list files >3 MB as GitHub-only.
 """,
     "ops/VARIANCE_LOG.md": """\
 # Variance Log (Append-Only HALT & Exception Record)

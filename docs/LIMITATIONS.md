@@ -230,6 +230,41 @@ pull request's own copies and their tests. So a pull request cannot make records
 
 ---
 
+## The scheduled check of the records (`REG-062`)
+
+[THREE_DAY_CHECK.md](../starter-template/records/ops/THREE_DAY_CHECK.md) says when the check is due and how it is done.
+`check_records.sh` reports four facts, each on a line of its own: what the `Scheduled task:` line says (`SCHEDULE`), the
+last accepted check (`LAST_CHECK`), what was tried after it (`LATER_REPORTS`) and how late the next one is
+(`CHECK_LOG_OVERDUE`).
+
+- **What counts.** A report counts when it says `RESULT: COMPLETE`, when its `LINT:` line names the version of
+  `rk_validate.py` that passed and the commit it looked at, and when its `NEXT:` date is three days after the check.
+- **Up to five days can lie between two accepted checks** before anything fails, because the day after the due date is
+  free. So this is no proof of a check every 72 hours.
+- **A report that waits in an open pull request** turns the error into a warning, until three days after its check. The
+  validator sees the branches that the clone has fetched from `origin`.
+- **Reports stay as they are.** Compared with `main`, a report that is changed, moved or gone fails, and so does a new one
+  that was written more than a day after its time.
+- **Nobody is locked out.** An old report that breaks a rule is no error, it only does not count. A new check ends the
+  delay, and the line `LAST_CHECK` shows how long it was.
+
+**What it does not do.**
+
+- The validator reads files. Only the platform that runs a scheduled task knows whether it exists, is switched on and ran.
+- A report says what its writer put in. The validator checks its form, its dates and that the commit exists, and cannot
+  see whether the check ran.
+- When a report was written comes from its commit, and Git lets anyone set that time. In a shallow clone, or without a
+  base to compare with, it is not looked up.
+- Records that move into a repository that had none bring their log along. How it was written there cannot be looked up,
+  so only the form of the newest report is checked.
+- When a check fails while the last accepted one is overdue, its report cannot be committed either, because the records
+  fail. Then only Claude's message to the owner tells of it.
+- In a repository without `rk-config.json`, only checksums and secrets can fail the check, and no report counts.
+- Reports that were written for 1.0.3 have no such `LINT:` line. A repository in use logs one check in the new form before
+  it takes the new tools, or their pull request fails.
+
+---
+
 ## Question ids (`REG-066`)
 
 `rk_validate.py` holds the one rule. The id of a workstream's question is `<PREFIX>-Qnn`, such as `ST-Q1`. The prefix is

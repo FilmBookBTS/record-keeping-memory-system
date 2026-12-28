@@ -13,7 +13,7 @@
 - `rk-config.json` — Schema version, minimum validator version and `initialized_utc` (set by `rk_validate.py init`).
 
 ## Subdirectories
-- `ops/` — `THREE_DAY_CHECK.md`, `CHECK_LOG.md`, `VARIANCE_LOG.md`.
+- `ops/` — `THREE_DAY_CHECK.md` (the check that is due every three days), `CHECK_LOG.md` (its reports), `VARIANCE_LOG.md`.
 - `evidence/` — `SCOPE`, `CAPTURE_MANIFEST.csv`.
 - `workstreams/<slug>/` — One isolated folder per workstream (`example-store`, `example-podcast`, etc.), registered with a unique ID prefix in `REGISTRY.md`.
 - `tools/` — Deterministic validation (`rk_validate.py` and its wrappers), privacy, indexing, and regression scripts.

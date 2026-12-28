@@ -71,13 +71,20 @@ Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
 3. *(Needed for the Coordinator's reply gates when it has no local repo clone)* Upload a tiny project file
    named `rk_enabled.json` containing `{"enabled": true}`. Without it, a `records/` folder or
    `RK_GUARD_ENABLED=1`, no reply is checked; the SessionStart message says so.
-4. Set up one **Cloud Scheduled Task** at `claude.ai/code/routines`:
-   - **Schedule:** Daily at `09:07` (skips cleanly unless `CHECK_LOG.md` is >=72h old)
+4. Decide who starts the check of the records. It is due every three days
+   ([the dates and the procedure](../starter-template/records/ops/THREE_DAY_CHECK.md)). Without scheduled tasks, write
+   `BY HAND` on the `Scheduled task:` line of `records/ops/THREE_DAY_CHECK.md` via PR, and give Claude the prompt below
+   yourself. Otherwise set up one **Cloud Scheduled Task** at `claude.ai/code/routines`:
+   - **Schedule:** Daily at `09:07` (on most days no check is due, and it stops at its first step)
    - **Repository:** your private records repo
    - **Environment:** `Default`
    - **Connectors:** only your external Drive connector (if mirroring <=3 MB check reports), or none
    - **Prompt:** `"Follow records/ops/THREE_DAY_CHECK.md exactly. Inspect live websites and external services read-only and change nothing there. Write only to this records repository, on a claude/ branch, and open a PR; never merge without explicit owner approval."`
    - Record the returned Task ID on the `Scheduled task:` line of `records/ops/THREE_DAY_CHECK.md` via PR.
+5. Have the first check done right away, with the same prompt, and merge its pull request. From four days after
+   `rk_validate.py init`, `verify-records` fails when the `Scheduled task:` line has no answer or no check is accepted yet.
+   Later it fails whenever the last accepted check is five days old. The error says what to do
+   ([what counts as a check](LIMITATIONS.md#the-scheduled-check-of-the-records-reg-062)).
 
 ### Step D — 60-Second `"go"` Isolation Smoke Test
 1. Tell your Coordinator to create two test threads (`pod-test` bound to `example-podcast`,

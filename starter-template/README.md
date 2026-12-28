@@ -10,7 +10,7 @@
 - `records/REGISTRY.md` — One-line index of all active workstream threads.
 - `records/REGRESSIONS.md` — **Tier 1** system & coordination regressions (mapped 1-to-1 to automated tests).
 - `records/workstreams/<slug>/` — One isolated folder per project/workstream (`example-store`, `example-podcast`, etc.), each with its own `STATE.md`, `REGRESSIONS.md` (**Tier 2** workstream invariants), `WORK_LEDGER.csv`, `DECISION_LOG.md`, `QUESTION_ROUTING.csv`, and `EXTERNAL_HASHES.tsv`.
-- `records/ops/` — `THREE_DAY_CHECK.md` (Cloud Scheduled Task + offline Dreaming audit), `CHECK_LOG.md`, and `VARIANCE_LOG.md`.
+- `records/ops/` — `THREE_DAY_CHECK.md` (the records check that is due every three days: its dates, its procedure and who starts it, a Cloud Scheduled Task or you), `CHECK_LOG.md` (its reports, append-only), and `VARIANCE_LOG.md`.
 - `records/evidence/` — `SCOPE` and `CAPTURE_MANIFEST.csv` (raw backup coverage metadata; raw full-body JSONL logs stay in private cloud storage, never in Git).
 - `records/tools/` — Deterministic Layer-3 scripts and automated tests (`tests/test_starter_tools.py`). `rk_validate.py` is the one canonical validator (Python 3.8+ standard library, the same file rk-guard ships); `check_records.sh`, `refresh_sums.sh`, `build_index.sh` and `mark_superseded.sh` are thin wrappers around it. `ask_once_check.sh` is the pre-ask check (a one-line wrapper around `ask_once.py`: per-source coverage, exit 3 when incomplete, `INDEX_MAX_AGE_MIN`); `route_answer.py` moves an owner answer through its lifecycle in `QUESTION_ROUTING.csv` and `ROUTING_EVENTS.csv` and keeps the workstream's `STATE.md` count; `owner_message_index.py` builds the verified owner-message index. Also `privacy_check.py` and `diff_to_regression.py`.
 - `records/rk-config.json` — schema version, minimum validator version and `initialized_utc` (empty until you initialize).
@@ -18,11 +18,12 @@
 
 ## Start
 This starter ships uninitialized: no owner decisions, no check runs and no deadlines. When you adopt it, replace the
-example workstreams in `records/REGISTRY.md`, then start the clocks (ask the owner about a scheduled check and run
-the first check within 3 days):
+example workstreams in `records/REGISTRY.md`, then start the clocks:
 ```bash
 python3 -I records/tools/rk_validate.py init
 ```
+Within 3 days after that, say on the `Scheduled task:` line of `records/ops/THREE_DAY_CHECK.md` what starts the records
+check (`BY HAND` when nothing does), and have the first check done. A day later `check_records.sh` fails without them.
 
 ## Quick Verify
 ```bash

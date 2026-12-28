@@ -107,6 +107,16 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   and an empty or later `initialized_utc` started every deadline again. Compared with `main`, both are errors now. A
   settings file that holds something else than settings is named; it ended the check with a Python error.
 - **The privacy check reads every file that Git keeps** (`REG-078`), also in `node_modules`, `.venv` and `__pycache__`.
+- **A scheduled check counts only when it passed** (`REG-062`): any words but `NONE` were taken for a scheduled task, "TBD"
+  and "paused" too, and any report that said COMPLETE for a complete check. A `NEXT:` date a month ahead, a report on a
+  branch that nobody merged or a deleted log kept an overdue check quiet, and reports could be changed, or added later
+  with the dates of missed days. Now a placeholder counts as `NONE`, and `BY HAND` is an answer for people without
+  scheduled tasks. A report counts when its `LINT:` line names the version and the commit that passed and its `NEXT:` is
+  three days after the check. A report that waits in a pull request counts for three days, the log is append-only, and a
+  report is written within a day of its check. The result shows what is scheduled, the last accepted check, later attempts
+  and the delay. `rk_validate.py due` says whether a check has to run, so a daily task does not come a day late, and a
+  check that failed is repeated the next day. A repository in use logs one check in the new form before it takes the new
+  tools ([what counts](docs/LIMITATIONS.md#the-scheduled-check-of-the-records-reg-062)).
 - **The same files on Windows** (`REG-075`, `REG-076`): Git for Windows writes other line ends into text files by default.
   An installed copy was not the released one there, and a clone of a records repository failed its own checks. This
   repository and the starter now have a `.gitattributes` that prevents it. Copy the starter's into a records repository

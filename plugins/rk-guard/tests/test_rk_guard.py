@@ -6205,8 +6205,8 @@ class TestReg059ReadingCommands(RecoveryCase):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def test_reg059_commands_that_only_read_pass(self):
-        before = self.seen(self.repo)
-        for command in [*self.READS, f"python3 -I '{self.VALIDATOR}' version"]:
+        before, validator = self.seen(self.repo), f"python3 -I '{self.VALIDATOR}' "
+        for command in [*self.READS, *(validator + word for word in ("version", "due", "grammar"))]:
             with self.subTest(command=command):
                 self.assertEqual(self.before("Bash", {"command": command}), (0, ""))
                 self.really(command, self.repo)

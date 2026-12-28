@@ -697,6 +697,7 @@ class RecordsRepository(unittest.TestCase):
         edit(records / "ops/THREE_DAY_CHECK.md", ("Scheduled task: NONE (not yet asked)", "Scheduled task: task-tea-1"))
         edit(records / "ops/CHECK_LOG.md", add="\n```text\nCHECK 2027-02-09 09:00 UTC | run #1 | prev: none\n"
                                                "SOURCE: records@main:abc1234\nOPEN: RK-04, TEA-01\n"
+                                               "LINT: rk_validate 1.0.3 PASS at 1a2b3c4\n"
                                                "RESULT: COMPLETE\nNEXT: 2027-02-12\n```\n")
         (records / "SEARCH_ALIASES.tsv").write_text("# subject\taliases\nsupplier\tAssam\n", encoding="utf-8")
         (records / "tools/sources.conf").write_text("uploads none this project has no uploads\n", encoding="utf-8")
