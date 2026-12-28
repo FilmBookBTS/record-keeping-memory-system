@@ -5919,6 +5919,25 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.fire("UserPromptSubmit", prompt="release recovery", **kw)
         self.assertEqual(stop("The page is drafted."), (0, ""))
 
+    def test_reg059_a_terminal_is_asked_for_the_notice_in_its_final_reply(self):
+        """There the hook sees only the last message of a turn. Asked for "one line", Claude wrote it before its first
+        call, as the hook wanted, and its final reply was refused for the missing line (seen in live sessions)."""
+        for name, env, where in (("terminal", self.LOCAL, " of your final reply"), ("projects", self.CLOUD, "")):
+            for early in (False, True):
+                with self.subTest(name, during_the_compaction=early):
+                    kw = {"sid": f"{name}-{early}", "env": env}
+                    self.load(self.SKILL, **kw)
+                    self.fire("PreCompact", trigger="auto", **kw)
+                    if early:
+                        self.load(self.SKILL, **kw)
+                        self.read(**kw)
+                    said = self.told(self.fire("SessionStart", source="compact", **kw)[1])
+                    self.assertIn(f" say in one line{where} that the context was compacted", said)
+                    self.assertEqual("nothing is outstanding" in said, early)
+                    if not early and env is self.LOCAL:
+                        said = self.fire("Stop", last_assistant_message="Done.", **kw)[2]
+                        self.assertIn(f" say in one line{where} that the context was compacted", said)
+
     def test_reg059_a_missing_part_of_the_hook_opens_nothing(self):
         """Without one of its files the hook still lets Claude load the skills and read the records with Read."""
         for name, still_read in (("rk_recovery.py", False), ("rk_reads.py", True)):
@@ -7524,6 +7543,51 @@ class TestReg068EveryFinding(RecoveryCase):
             said = self.post(" ".join(f"PR 1{n} in example-org/example-kit is merged." for n in range(count)))[1]
             self.assertIn(f"supports {count} claim(s): ", said)
             self.assertEqual(re.findall(r"And \d+ more\.", said), more)
+
+    AGAIN = "\nSettle this, then write your whole reply again, corrected: "
+
+    def test_reg068_a_refused_final_reply_is_to_be_written_again_as_a_whole(self):
+        """What Claude writes after a refusal takes the place of its reply, and `claude -p` prints nothing else. In
+        live sessions Claude only answered the refusal, and the owner's question stayed without an answer."""
+        self.write_done()
+        stop = lambda text: self.fire("Stop", env=self.LOCAL, last_assistant_message=text)[2]
+        said = stop(self.REPLY)
+        self.assertEqual(self.codes(said), self.SOFT)
+        self.assertEqual(said.count(self.AGAIN), 1)
+        self.assertGreater(said.index(self.AGAIN), said.rindex("RK_GUARD["))
+        # a message tool has sent nothing, so nothing takes its place
+        said = self.before("SendUserMessage", {"message": self.REPLY}, env=self.LOCAL)[1]
+        self.assertEqual(self.codes(said), self.SOFT)
+        self.assertNotIn(self.AGAIN, said)
+        # a recovery comes first, and the reply afterwards
+        self.load("retired:old-skill", env=self.LOCAL)
+        self.compact(env=self.LOCAL)
+        self.assertIn(self.AGAIN, stop("51"))
+        self.read(env=self.LOCAL)
+        # but who waits for the owner's answer has nothing to write again
+        lost = ('Context was compacted; I could not reload the skill retired:old-skill. Reply here with "release '
+                'recovery" to let me continue without it.')
+        self.assertEqual(stop(lost), "")
+        said = stop("51")
+        self.assertIn("Wait for their answer.", said)
+        self.assertNotIn(self.AGAIN, said)
+        # with nothing left but the notice, too
+        self.fire("UserPromptSubmit", env=self.LOCAL, prompt="Why?")
+        self.load("retired:old-skill", env=self.LOCAL)
+        said = stop("51")
+        self.assertEqual(self.codes(said), ["COMPACTION_ANNOUNCE"])
+        self.assertIn(self.AGAIN, said)
+        self.assertEqual(stop("The context was compacted. The answer is 51."), "")
+
+    def test_reg068_a_claim_that_cannot_be_looked_up_has_a_way_out(self):
+        """In a live session GitHub could not be read, and the refusal only said to read it."""
+        claim = "PR 12 in example-org/example-kit is merged"
+        said = self.post(f"{claim}.")[1]
+        self.assertEqual(self.codes(said), ["LIVE_STATE_UNCHECKED"])
+        self.assertIn("Where you cannot read it, say 'not checked yet' in each statement that you did not check, or "
+                      "right behind it.", said)
+        for text in (f"{claim}, not checked yet.", f"Sam's notes say that {claim} (not checked yet)."):
+            self.assertEqual(self.post(text), (0, ""), text)
 
     def test_reg068_completed_excuses_only_its_own_sentence(self):
         """Words such as "completed" anywhere in a reply switched the check of the DONE items off."""
