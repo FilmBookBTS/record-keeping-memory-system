@@ -5992,6 +5992,49 @@ class TestReg059ReadingCommands(RecoveryCase):
         "git config get user.name", "git config list", "sleep 0 & wait", "sleep 0 & wait -n", "sed -n || cat a.txt",
         "sed -n --expression=1p a.txt", "date -Iseconds", "printf || cat a.txt", "printf '---\\n'; cat a.txt",
         "read -rs x < list", "uniq \"$x\"", "uniq -c -f 1 -- \"$x\"",
+        # the other options that some programs may get
+        "uniq -s 1 -w 1 a.txt", "uniq --skip-fields 1 --skip-chars 1 --check-chars 1 a.txt",
+        "date -u -R -d 2020-01-01; date -r a.txt -I", "date --utc --rfc-email --date 2020-01-01; date -- +%s",
+        "date --universal --reference a.txt --iso-8601", "date --rfc-3339 date", "date -jn -v +1d +%s",
+        "sed -Enrsuz p a.txt", "sed --quiet --regexp-extended --separate --unbuffered --null-data p a.txt",
+        "sed --silent 1p a.txt", "read -t 1 -n 1 -d x -p y -u 0 z < list; read -N 1 -a z < list",
+        "git -p -P --no-optional-locks status --short", "git --paginate --literal-pathspecs ls-files",
+        "git --git-dir .git --work-tree . ls-files", "git --glob-pathspecs ls-files; git --noglob-pathspecs ls-files",
+        "git --icase-pathspecs ls-files", "git rev-list HEAD; git shortlog HEAD; git describe --always",
+        "git ls-tree HEAD; git show-ref; git name-rev HEAD; git count-objects; git version; git cherry topic",
+        "git diff-tree HEAD; git diff-index HEAD; git diff-files; git whatchanged -1; git range-diff topic...HEAD",
+        "git check-ignore home; git check-attr -a a.txt", "git branch --points-at HEAD --no-color --column -r",
+        "git branch --no-contains HEAD --merged HEAD --color --no-column --all", "git branch --no-merged HEAD -q",
+        "git branch --remotes --verbose --ignore-case --omit-empty", "git branch -i --abbrev", "git branch --no-abbrev",
+        "git branch -l", "git tag -n -l", "git tag -0; git tag -1; git tag -2; git tag -3; git tag -4",
+        "git tag -5; git tag -6; git tag -7; git tag -8; git tag -9", "git config -f home/.gitconfig -l -z",
+        "git config --file home/.gitconfig --get-regexp diff", "git config --blob HEAD:list --name-only --list",
+        "git config --type bool --default true --get core.x", "git config --global --get-all user.name",
+        "git config --system --show-origin --show-scope --list", "git config --includes --get-color color.x red",
+        "git config --local --null --get-urlmatch http https://a.example", "git config --int core.x",
+        "git config --worktree --no-includes --get-colorbool color.ui", "git config --bool core.bare",
+        "git config --path core.x", "git branch --format='%(refname)' --list 'top*'", "git tag --sort=refname -l",
+        "timeout -k 5 -s TERM -v 5 cat a.txt", "timeout --signal TERM --kill-after 5 --foreground 5 cat a.txt",
+        "timeout --preserve-status --verbose 5 cat a.txt", "/usr/bin/time --format %e --verbose cat a.txt",
+        "command -p cat a.txt; command -V cat", "nice --adjustment 5 cat a.txt; nice -1 cat a.txt; nice -2 cat a.txt",
+        "nice -3 cat a.txt; nice -4 cat a.txt; nice -5 cat a.txt; nice -6 cat a.txt; nice -7 cat a.txt",
+        "nice -8 cat a.txt; nice -9 cat a.txt", "nice -05 cat a.txt", "env -C records -v cat STATE.md",
+        "env --chdir records --debug cat STATE.md", "env -i cat a.txt; env --ignore-environment cat a.txt",
+        "env -0; env --null", "env --unset NOTHING cat a.txt", "xargs -L 1 -P 2 -s 500 -x echo < a.txt",
+        "xargs -I x echo x < a.txt; xargs -i echo {} < a.txt; xargs --replace echo {} < a.txt",
+        "xargs -d x -a a.txt -E y -r -t echo", "xargs --delimiter x --arg-file a.txt --max-chars 500 echo",
+        "xargs --max-args 1 --max-procs 2 --no-run-if-empty --verbose --exit echo < a.txt",
+        "xargs --null echo < a.txt; xargs --max-lines echo < a.txt",
+        "set -o pipefail -o errexit; set -o nounset; set -o xtrace; set -o verbose; set -o noglob; set -o noclobber",
+        "bash --noprofile --posix -c 'cat a.txt'", "sh -c 'cat a.txt'; dash -c 'cat a.txt'; zsh -c 'cat a.txt'",
+        # every program that may get any words
+        "cat a.txt; head a.txt; tail a.txt; grep two a.txt; egrep two a.txt; fgrep two a.txt; ls; wc a.txt",
+        "cut -c1 a.txt; tr a b < a.txt; diff a.txt a.txt; cmp a.txt a.txt; comm a.txt a.txt; join a.txt a.txt",
+        "paste a.txt; fold a.txt; fmt a.txt; nl a.txt; rev a.txt; tac a.txt; column a.txt; jq . c.json; od a.txt",
+        "stat a.txt; du; df; sha1sum a.txt; sha224sum a.txt; sha256sum a.txt; sha384sum a.txt; sha512sum a.txt",
+        "shasum a.txt; md5sum a.txt; md5 a.txt; cksum a.txt; basename a.txt; dirname a.txt; realpath a.txt",
+        "readlink a.txt; which cat; type cat; seq 2; sleep 0; uname; whoami; id; nproc; printenv; ps; expr 1 + 1",
+        "echo x; true; false; :; cd records; pushd .; popd; pwd; break; continue; f() { shift; return; }; f x; exit",
     ]
     CHANGES = [
         "echo x > a.txt", "echo x >> a.txt", "cat a.txt > new.txt", "cat a.txt >| b.txt", "> a.txt", ": > new.txt",
@@ -6001,6 +6044,7 @@ class TestReg059ReadingCommands(RecoveryCase):
         "sed -n 1p a.txt -i", "sed -ni 1p a.txt", "sed -n 'w new.txt' a.txt", "sed -n '1w new.txt' a.txt",
         "sed 's/one/x/w new.txt' a.txt", "sed '1e touch new.txt' a.txt", "sed 's/.*/touch new.txt/e' a.txt",
         "sed -n -f write.sed a.txt", "sed -n '1p;w new.txt' a.txt", "sed -n '/a/p\n1w new.txt' a.txt",
+        "sed -n -e 'w new.txt' a.txt", "sed -n --expression 'w new.txt' a.txt",
         "rm a.txt", "rm -rf records", "mv a.txt c.txt", "cp a.txt c.txt", "ln -s a.txt l", "touch new.txt",
         "mkdir d2", "chmod +x a.txt", "truncate -s0 a.txt", "dd if=a.txt of=new.txt 2>/dev/null",
         "find . -name a.txt -delete", "find . -name a.txt -exec rm {} \\;", "find . -name a.txt -execdir rm {} +",
@@ -6046,6 +6090,11 @@ class TestReg059ReadingCommands(RecoveryCase):
         "bin/python3 records/tools/rk_validate.py check", "find . -fprint0 new.txt", "find . -fprintf new.txt %p",
         "git grep --open-files-in-pager='touch new.txt; true' two", "git branch --sort=refname new",
         "git branch --format='%(refname)' new", "git tag --sort=refname v1", "git tag --format='%(refname)' v1",
+        "git branch --format --list new", "git branch --sort --list new", "git tag --format --list v1",
+        "git branch --color new", "git branch --no-color new", "git branch --column new", "git branch --no-column new",
+        "git branch -v new", "git branch --verbose new", "git branch -q new", "git branch -i new", "git tag --color v1",
+        "git branch --ignore-case new", "git branch --abbrev new", "git branch --no-abbrev new", "git tag --column v1",
+        "git branch --omit-empty new", "git tag --no-column v1", "git tag -i v1", "git tag --omit-empty v1",
         "git config --unset user.name", "git config user.n*", "echo 'branch new' | xargs git",
         # What a file or a program puts into the text. Each file in say/ holds the words that its name stands for.
         "sort -rT -- \"$(cat say/option)\" a.txt", "sort \"-$(cat say/letters)\" a.txt",
@@ -6068,7 +6117,7 @@ class TestReg059ReadingCommands(RecoveryCase):
         "git show --textconv HEAD:a.txt", "git cat-file --textconv HEAD:a.txt", "git show \"$x\"",
         "sed -n \"$x\" a.txt", "find . $x", "sort \"$x\"", "alias cat=rm; cat a.txt", "git ls-remote", "git st",
         "sort --ke -- \"$x\" a.txt", "sort -k -- \"$x\" a.txt", "git log --author -- \"$x\"", "git grep -e -- \"$x\"",
-        "git branch --list \"$x\"", "read -r PAGER < list; git log -1", "POSIXLY_CORRECT=1; cat a.txt",
+        "git branch --list \"$x\"", "git branch -l new", "read -r PAGER < list; git log -1", "POSIXLY_CORRECT=1; cat a.txt",
         "xargs sed -n 1p < list", "echo x > \"$f\"", "echo x > /dev/tcp/a.example/80", "hash -p ./x cat; cat a.txt",
         "shopt -s expand_aliases", "flock l cat a.txt", "script -c 'cat a.txt'", "ulimit -n 5",
         "ssh -o ProxyCommand='touch new.txt' host x=1", "/usr/bin/time -o new.txt cat a.txt", "./timeout 5 cat a.txt",
@@ -6169,6 +6218,14 @@ class TestReg059ReadingCommands(RecoveryCase):
                 before = self.seen(folder)
                 self.really(command, folder)
                 self.assertNotEqual(self.seen(folder), before, "it changes nothing")
+
+    def test_reg059_two_dashes_may_be_the_value_of_an_option(self):
+        """Then they do not end the options, and what $x stands for can be one."""
+        for option in ("-k -t -S -T --key --field-separator --buffer-size --temporary-directory --parallel --sort "
+                       "--batch-size --files0-from --random-source").split():
+            for command, held in ((f'sort {option} -- "$x" a.txt', 2), (f'sort {option} 1 -- "$x" a.txt', 0)):
+                with self.subTest(command=command):
+                    self.assertEqual(self.before("Bash", {"command": command})[0], held)
 
     def test_reg059_a_variable_that_decides_what_a_program_does_keeps_its_value(self):
         for name in (

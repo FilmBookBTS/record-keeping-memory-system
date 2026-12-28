@@ -111,11 +111,11 @@ _GIT_NAMES = {name: frozenset(options.split()) for name, options in _GIT_NAMES.i
 _GIT_VALUED = frozenset(_GIT_SHOWN.split()[:7])
 _GIT_LISTS = {"branch": _GIT_VALUED - {"--format", "--sort"} | {"--list"}}
 _GIT_LISTS["tag"] = _GIT_LISTS["branch"] | {"-l", "-n"}
-_CONFIG = frozenset("-f --file --blob --type --default --value --url".split())
+_CONFIG = frozenset("-f --file --blob --type --default".split())
 _CONFIG_READS = frozenset("--get --get-all --get-regexp --get-urlmatch --get-color --get-colorbool -l --list".split())
 _CONFIG_ALL = _CONFIG | _CONFIG_READS | frozenset(
     "--global --local --worktree --system --bool --int --path --null -z --name-only --show-origin --show-scope "
-    "--includes --no-includes --all --regexp --show-names --no-show-names".split())
+    "--includes --no-includes".split())
 
 
 class _Held(Exception):
