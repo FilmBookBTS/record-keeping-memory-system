@@ -204,6 +204,8 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 
 - What is not in the text: a script file (`bash release.sh`), a sourced file, `make`, `eval "$(cat file)"`, a `curl` config
   file, and code in another language (`python3 -c`).
+- A command that comes out of a `$(...)` which may print nothing or stop half-way:
+  `bash -c "$(test -f x && echo 'git push origin main')"`, or one that `set -e` or `set -u` ends early.
 - Aliases, functions and variables from the start files of your own shell, and aliases defined in `gh`.
 - Claude Code's `PowerShell` tool. On Windows without Git Bash it is the only shell, so nothing of this is checked there.
 - A program that pushes by itself (`jj git push`, a release tool), and command strings given to a program it does not
