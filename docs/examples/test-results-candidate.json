@@ -767,6 +767,14 @@
      "pass"
     ],
     [
+     "test_reg060_fixture_matches_the_template_examples",
+     "pass"
+    ],
+    [
+     "test_reg060_starter_suite_passes_on_an_adopted_copy",
+     "pass"
+    ],
+    [
      "test_reg080_skill_frontmatter_is_accepted_by_claude_ai",
      "pass"
     ],
@@ -784,6 +792,10 @@
     ],
     [
      "test_reg081_skills_use_only_the_fields_of_the_agent_skills_format",
+     "pass"
+    ],
+    [
+     "test_reg082_download_links_name_files_the_release_build_writes",
      "pass"
     ],
     [

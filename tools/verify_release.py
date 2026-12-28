@@ -5,8 +5,8 @@ Usage:
   python3 -I tools/verify_release.py --dist DIR [--python PATH ...] [--deny-file FILE] [--allow TEXT ...]
                                      [--positive-control DIR] [--report FILE]
 
-DIR holds what tools/build_release.py wrote: public-release.zip, rk-guard-<v>.zip, records-starter-<v>.zip,
-chat-edition-<v>.zip, one skill-<name>-<v>.zip per chat-edition skill, and SHA256SUMS. The checks:
+DIR holds what tools/build_release.py wrote: public-release.zip, rk-guard.zip, records-starter.zip,
+chat-edition.zip, one skill-<name>.zip per chat-edition skill, and SHA256SUMS. The checks:
 
  1. SHA256SUMS names exactly those seven ZIPs and every digest matches.
  2. Strict privacy scan of every ZIP: each file's full text, each file name and the ZIP metadata (archive and entry
@@ -364,10 +364,11 @@ def main(argv=None):
         say(actual == digest, f"SHA256SUMS: {name}")
         zips[name] = os.path.join(dist, name)
     names = sorted(zips)
-    prefixes = ["rk-guard-", "records-starter-", "chat-edition-"] + [f"skill-{s}-" for s in SKILLS]
-    say(len(names) == 1 + len(prefixes) and "public-release.zip" in names and
-        all(any(n.startswith(p) for n in names) for p in prefixes),
-        f"SHA256SUMS: names exactly the {1 + len(prefixes)} ZIPs ({', '.join(names)})")
+    expected = sorted(["public-release.zip", "rk-guard.zip", "records-starter.zip", "chat-edition.zip"] +
+                      [f"skill-{s}.zip" for s in SKILLS])   # no version in a name: pages link to the latest download
+    if not say(names == expected and len(sums) == len(expected),
+               f"SHA256SUMS: names exactly the {len(expected)} ZIPs ({', '.join(names)})"):
+        sys.exit(1)   # the checks below open these files by name
     on_disk = sorted(n for n in os.listdir(dist) if n.endswith(".zip"))
     say(on_disk == names, "SHA256SUMS: no other ZIP in the folder")
 
@@ -390,13 +391,12 @@ def main(argv=None):
     # 3. isolated tests
     scratch = tempfile.mkdtemp(prefix="rk_release_verify_")
     try:
-        rk = next(zips[n] for n in names if n.startswith("rk-guard-"))
+        rk, chat = zips["rk-guard.zip"], zips["chat-edition.zip"]
         check_rk_guard(rk, pythons, scratch)
-        check_starter(next(zips[n] for n in names if n.startswith("records-starter-")), pythons, scratch)
-        check_chat(next(zips[n] for n in names if n.startswith("chat-edition-")), rk, scratch)
+        check_starter(zips["records-starter.zip"], pythons, scratch)
+        check_chat(chat, rk, scratch)
         for skill in SKILLS:
-            check_skill_zip(next(zips[n] for n in names if n.startswith(f"skill-{skill}-")), skill,
-                            next(zips[n] for n in names if n.startswith("chat-edition-")))
+            check_skill_zip(zips[f"skill-{skill}.zip"], skill, chat)
         check_public(zips["public-release.zip"], dist, pythons, scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
