@@ -199,6 +199,14 @@ class TestDocsBuildWithoutArchive(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_every_row_of_a_table_has_the_cells_of_its_header(self):
+        """GitHub leaves out what goes beyond the header: the ledger did not show the tests of its later rows."""
+        for name in (f for f in repo_files() if f.endswith(".md")):
+            text = re.sub(r"^```.*?^```", "", (ROOT / name).read_text(encoding="utf-8"), flags=re.S | re.M)
+            for table in re.findall(r"(?:^\|.*\n)+", text + "\n", re.M):
+                sizes = {len(re.findall(r"(?<!\\)\|", row)) for row in table.splitlines()}
+                self.assertEqual(len(sizes), 1, f"{name}: {table[:100]}")
+
     def test_readme_test_counts_match_the_published_results(self):
         data = json.loads((ROOT / PUBLISHED).read_text(encoding="utf-8"))
         want = [(len(su["tests"]), len(su["tests"])) for su in data["suites"]]
