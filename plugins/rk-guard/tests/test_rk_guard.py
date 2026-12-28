@@ -2955,6 +2955,7 @@ SHELL_TEXTS = [
     "V=a; read -raV <<< 'b c'; git x $V", "V=a; wait -npV; git x $V",
     # a here-document of a function whose line holds another one
     "cat <<A; f() { cat <<B\nB\nA\n: '\nB\ngit x #'\n}; f", "<<A & f() (<<B\nB\nA\ncd a\nB\ngit x); f",
+    "for V in a b; do cat <<A\ncd a\nA\nbash <<B; done; git y\ngit x $V\nB",
 ]
 
 # In each of these the shell runs "git x" that stands in a value, as a word of a sum or by itself. No list of commands
@@ -3540,6 +3541,7 @@ class TestShellReader(unittest.TestCase):
                 f"echo() {{ eval \"$@\"; }}; echo ' {push}'", f"alias echo=eval\necho ' {push}'",
                 f"echo ' {push}'; $_",
                 f"echo ' {push}' | {{ bash; }}", f"{{ echo ' {push}'; }} | (cd a; sh)",
+                f"for V in a b; do cat <<A\none\nA\ncat <<B; done; {push}\ntwo\nB",
         ]:
             with self.subTest(kept=text):
                 self.assertIn(push, self.read(text).masked)
@@ -4299,7 +4301,6 @@ class TestReg067OneWayDoors(unittest.TestCase):
                 self.assertEqual(marker.exists(), asks)
 
 
-
 # ------------------------------------------------------------------------------- the commit gate (hooks/rk_commit.py)
 
 SMALL_SCAN = '''"""A small stand-in for the starter's privacy scan, with the same rules for folders, names and links."""
@@ -4645,6 +4646,9 @@ class TestReg058CommitGate(unittest.TestCase):
             f"echo x > {self.tmp}/link/docs/a.md; git commit -am x", "echo x > .git/index; git commit -m x",
             "echo '[core]' >> ~/.gitconfig; git commit -am x", "touch new.md; git add -A; git commit -m x",
             ("bash records/tools/refresh_sums.sh && git add -A && git commit -m x", "refresh_sums.sh runs"),
+            # a shell runs the words of a Python file: import os is a program on some machines, and writes a file
+            ("bash records/tools/rk_validate.py check; git commit -am x", "bash runs"),
+            ("python3 records/tools/check_records.sh; git commit -am x", "python3 runs"),
             f"'{sys.executable}' -I records/tools/rk_validate.py refresh-sums; git commit -am x",
             f"'{sys.executable}' -I '{self.validator}' refresh-sums; git commit -am x",
             "make | git commit -m x", "git commit -m \"$(make)\"", "git commit -m x $(make)",
