@@ -80,7 +80,7 @@ This system replaces prompt reminders and lossy summaries with **three determini
 
 ## See it work
 
-https://github.com/user-attachments/assets/736d4625-1d7f-4d34-99d7-86c330b98619
+https://github.com/user-attachments/assets/4c7a66b4-e7c3-4192-9260-2c93ee73cfed
 
 <p align="center"><sub>60-second walkthrough · <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest"><b>Download rk-guard 1.0.3 (Latest Release)</b></a> · <a href="#get-started"><b>Get started &amp; install guide ↓</b></a></sub></p>
 
