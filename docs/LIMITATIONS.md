@@ -142,8 +142,8 @@ final reply is refused, Claude is asked to write the whole reply again, because 
 the statement or question that they stand in or right behind, and for no other one: "The launch is still open (not
 checked yet)." or "The launch is still open. Not checked yet." A row of a table counts as one statement, and a heading
 goes by the list or the paragraph below it. The refusal quotes each statement that is left. For claims about live
-systems the words count [only in the same clause](#live-state-claims-reg-055). They are the way out where the system
-cannot be read, and the refusal names them.
+systems the words count [only in the same clause](#live-state-claims-reg-055), and the refusal does not suggest them:
+it asks for a read of the system or, where that is not possible, for a sentence that says so.
 
 **What the check does not do.**
 

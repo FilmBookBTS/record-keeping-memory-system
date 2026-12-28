@@ -5544,7 +5544,8 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.load(self.SKILL)
         self.state().write_text('{"compacted": fal', encoding="utf-8")
         with self.module.StateLock(self.state(), 1):  # who has the lock may be writing a new one: nothing is moved away
-            self.assertIn("STATE_CORRUPT", self.before("Read", {"file_path": "/x"}, env={"RK_LOCK_TIMEOUT_S": "0.1"})[1])
+            said = self.before("Read", {"file_path": "/x"}, env={"RK_LOCK_TIMEOUT_S": "0.1"})[1]
+            self.assertIn("STATE_CORRUPT", said)
             self.assertTrue(self.state().is_file())
         self.assertOpen(agent="sub-1", code="MAIN_AGENT_RECOVERY_LOCK")
         self.assertEqual(self.before("Read", {"file_path": "/x"}, "sub-1"), (0, ""))
@@ -7707,13 +7708,15 @@ class TestReg068EveryFinding(RecoveryCase):
         self.assertEqual(stop("The context was compacted. The answer is 51."), "")
 
     def test_reg068_a_claim_that_cannot_be_looked_up_has_a_way_out(self):
-        """In a live session GitHub could not be read, and the refusal only said to read it."""
+        """In a live session GitHub could not be read, and the refusal only said to read it. It asks for the plain
+        truth then, and still suggests no words that would excuse any claim (REG-055)."""
         claim = "PR 12 in example-org/example-kit is merged"
         said = self.post(f"{claim}.")[1]
         self.assertEqual(self.codes(said), ["LIVE_STATE_UNCHECKED"])
-        self.assertIn("Where you cannot read it, say 'not checked yet' in each statement that you did not check, or "
-                      "right behind it.", said)
-        for text in (f"{claim}, not checked yet.", f"Sam's notes say that {claim} (not checked yet)."):
+        self.assertIn("Where you cannot read it, leave the claim out and say that you could not read it.", said)
+        self.assertNotIn("not checked", said)
+        for text in (f"I could not read GitHub, so I do not know whether {claim}.",
+                     "I could not check the state of PR 12, because GitHub cannot be reached from here."):
             self.assertEqual(self.post(text), (0, ""), text)
 
     def test_reg068_completed_excuses_only_its_own_sentence(self):

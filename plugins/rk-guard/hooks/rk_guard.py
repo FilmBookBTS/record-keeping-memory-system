@@ -3524,8 +3524,8 @@ def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> 
             f"No live read in this session supports {len(unread)} claim(s): {listed}{more} Read the system itself with "
             f"one plain GET and nothing else on the line, for example gh api repos/OWNER/REPO/pulls/N --jq "
             f"'{PR_JQ}' or, for CI, gh api repos/OWNER/REPO/commits/SHA/check-runs --jq '{CI_JQ}'. Then say what "
-            f"the read shows. Records, threads and chat posts are history and never count. Where you cannot read it, "
-            f"{SAY_NOT_CHECKED}."))
+            "the read shows. Records, threads and chat posts are history and never count. Where you cannot read it, "
+            "leave the claim out and say that you could not read it."))
     return found + status_findings(text, cwd, st, scope)
 
 
