@@ -6912,31 +6912,66 @@ class TestReg068EveryFinding(RecoveryCase):
         "ST-04 is still open, which I have not checked yet.": [],
         "ST-04 is still open (not checked yet, going by STATE.md).": [],
         "ST-04 is still open, according to STATE.md, not checked yet.": [],
+        "ST-04 is still open (SOURCE: STATE.md, not checked yet).": [],
         "**ST-04:** **still open** (**not checked yet**)": [],
+        "ST-04 is still open, _not checked yet_.": [],
+        "__The next steps here__\n\n- Set the price (__not checked yet__)": [],
         "ST-04 is still open. Not checked yet.": [],
+        "ST-04 is still open. **Not checked yet.**": [],
+        "ST-04 is still open (see the note). Not checked yet.": [],
+        "ST-04 is still open. This is from memory. Not checked yet.": [],
         "ST-04 is still open and outstanding (not checked yet).": [],
+        "The launch (not checked yet) is still open.": [],
+        "The launch, which I have not checked yet, is still open.": [],
+        "ST-04 is still open (not checked yet in this session).": [],
+        "ST-04 is still open (from memory, not checked yet).": [],
+        "ST-04 and ST-05 are still open (both not checked yet).": [],
+        "ST-04 is still open, e.g. the logo (not checked yet).": [],
+        "ST-04 is still open and late (not checked yet).": [],
+        "ST-04 is still open and has a price that was wrong, not checked yet.": [],
+        "The copy is still open and has no date and needs a photo (not checked yet).": [],
         "I have not checked yet whether ST-04 is still open.": [],
         "I have not checked yet whether ST-04 is still open or whether the launch is still pending.": [],
+        "I have not checked yet (whether ST-04 is still open).": [],
         "ST-04 is still open (not checked yet) and ST-05 is still pending (not checked yet).": [],
         "| ST-04 | still open | not checked yet |\n| ST-05 | still pending | not checked yet |": [],
+        "## Current status\n\n| Part | State | Who |\n|---|---|---|\n| ST-04 | still open (not checked yet) | Kim |\n"
+        "| ST-05 | still pending | not checked yet |": [],
         # a statement that goes on behind a comma, a colon or "and"
         "Current status and next steps: not checked yet.": [],
+        "Current status, launch date: not checked yet.": [],
         "Current status: ST-04 is still open (not checked yet).": [],
         "Next step: publish the site (not checked yet).": [],
         "Next steps: upload the logo and set the price (not checked yet).": [],
         "Please finish the copy, the banner and the photos, not checked yet.": [],
         "You need to upload the logo and set the price (not checked yet).": [],
+        "You need to upload the logo and do the photos (not checked yet).": [],
         "These are still open: the copy, the banner (not checked yet).": [],
         # a question as a whole
         "Is the launch date fixed by now? Not checked yet.": [],
         "Is the copy still open or done by now? Not checked yet.": [],
+        "Is ST-04 still open, or do we wait until the copy is done? Not checked yet.": [],
+        "The launch (not checked yet) is still open today?": [],
         "Should I publish the site tomorrow (not checked yet)?": [],
         "Is the price right, and is the copy done? (Not checked yet.)": [],
         # a heading whose whole list has the words
         "Next steps:\n1. Upload the logo and the banner (not checked yet)\n2. Set the price, not checked yet": [],
+        "Next steps\n- Set the price (not checked yet)": [],
+        "Next steps (not checked yet):\n- Set the price (not checked yet)": [],
+        "Next steps for the shop:\n- Set the price (not checked yet)": [],
+        "## What is still open?\n- The price (not checked yet)": [],
+        "## Next steps\n\n\nThe price comes first (not checked yet).": [],
+        "## Next steps\n\n***\n\n- Set the price (not checked yet)": [],
+        "## Next steps for the shop\n- Set the price (not checked yet)\n\n## The rest\n- Upload the logo": [],
         "## Current status\n\n- ST-04: still open (not checked yet)\n- ST-05: still pending (not checked yet)\n\n"
         "The rest is in the folder.": [],
-        # the question mark in an address asks nothing
+        "## Next steps for the shop\n\n- Set the price (not checked yet)": [],
+        "**Next steps for the shop**\n\n- Set the price (not checked yet)": [],
+        # a quoted line and code say nothing, and the question mark in an address asks nothing
+        "> What is the current status?\n\nThe launch date is not checked yet.": [],
+        "The launch date is not checked yet. To see it:\n```\ncat a b ? # next steps\n```\nThe copy is done.": [],
+        "The launch date is not checked yet. To see it:\n```\ncat a b ? # next steps": [],
+        "The pattern `a ? b` fits. ST-04 is still open (not checked yet).": [],
         "The page https://example.com/?p=4 loads. ST-04 is still open (not checked yet).": [],
 
         # the words belong to something else
@@ -6944,8 +6979,29 @@ class TestReg068EveryFinding(RecoveryCase):
         "ST-04 is still open, the launch date is not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open and the texts are not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open, launch date: not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open, launch date not checked yet, not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open, launch date not checked yet, the photos, not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open, the launch date, not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open; launch date, not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open, the launch date (not checked yet) is 5 May.": ["ST-04 is still open"],
+        "The launch (not checked yet) is still open, ST-05 is still pending.": ["ST-05 is still pending"],
+        "The launch is still pending, next steps: not checked yet.": ["The launch is still pending"],
+        "According to STATE.md ST-04 is still open. The price is not checked yet.":
+            ["According to STATE.md ST-04 is still open"],
+        "According to STATE.md ST-04 is still open, the price is not checked yet.":
+            ["According to STATE.md ST-04 is still open"],
+        "The next step: both of them. The price is not checked yet.": ["The next step: both of them"],
+        "The price is not checked yet; still open: the launch and the copy.": ["still open: the launch and the copy"],
+        "The price is not checked yet; what is still open is the copy.": ["what is still open is the copy"],
+        "Please finish the copy, the launch (not checked yet) is still open.": ["Please finish the copy"],
+        "Next steps: set the price (not checked yet), upload the logo.": ["Next steps"],
+        "ST-04 is still open\nThe price is not checked yet": ["ST-04 is still open"],
+        "ST-04 is still open\n\nThe price is not checked yet": ["ST-04 is still open"],
+        "ST-04 is still open\n| Part | State |\n|---|---|\n| ST-05 | not checked yet |": ["ST-04 is still open"],
+        "| ST-04 is still open | the price is not checked yet |": ["ST-04 is still open"],
+        "ST-04 is `still open`. The price is not checked yet.": ["ST-04 is `still open"],
+        "The price is not checked yet. To see it:\n```\ncat a\n```\nST-04 is still open.": ["ST-04 is still open"],
+        "The price of my_shop is still open. ST-05 is not checked yet.": ["The price of my_shop is still open"],
         "Next steps: upload the logo; the price is not checked yet.": ["Next steps: upload the logo"],
         "Current status: the copy is done, launch date: not checked yet.": ["Current status: the copy is done"],
         "Next steps: ST-04: upload the logo, ST-05: set the price (not checked yet).":
@@ -6954,27 +7010,84 @@ class TestReg068EveryFinding(RecoveryCase):
         "ST-04 is still open and ST-05 is still pending, not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open and ST-05 is still pending. Not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open. ST-05 is still pending. Not checked yet.": ["ST-04 is still open"],
+        "The launch is still open and prices are still pending, not checked yet.": ["The launch is still open"],
+        "Please finish the copy, please upload the logo, not checked yet.": ["Please finish the copy"],
+        "Please finish the copy, ST-05, the old one, is still open (not checked yet).":
+            ["Please finish the copy, ST-05"],
         "Current status: ST-04 is done, ST-05 is still pending (not checked yet).": ["Current status: ST-04 is done"],
         # words in front, or as the heading of something else, excuse nothing
         "Not checked yet: ST-04 is still open.": ["ST-04 is still open"],
         "Not checked yet, ST-04 is still open.": ["ST-04 is still open"],
+        "The launch is still pending. Not checked yet, ST-04 is still open.":
+            ["The launch is still pending", "ST-04 is still open"],
+        "ST-04 is still open, not checked yet: the launch date.": ["ST-04 is still open"],
         "ST-04 is still open. Not checked yet: the launch date.": ["ST-04 is still open"],
         "ST-04 is still open.\n\nNot checked yet:\n- the launch date": ["ST-04 is still open"],
+        "ST-04 is still open. Not checked yet:\n- the launch date": ["ST-04 is still open"],
         "ST-04 is still open.\n\n## Not checked yet\n- the launch date": ["ST-04 is still open"],
         "Current status (not checked yet):\n- ST-05: still pending": ["ST-05: still pending"],
         # a heading above a list of which only a part has the words
         "Next steps:\n1. Upload the logo\n2. Set the price (not checked yet)": ["Next steps"],
         "## Next steps\n\n- Set the price (not checked yet)\n- Upload the logo": ["Next steps"],
+        "## Next steps\n\n- Set the price (not checked yet)\n\n- Upload the logo": ["Next steps"],
+        "## Next steps\n\n***\n\nUpload the logo. The price is not checked yet.": ["Next steps"],
+        "## Next steps\n\nBoth of them.\n\nThe price is not checked yet.": ["Next steps"],
+        "Next steps:\n- In the shop set the price\n- Upload the logo (not checked yet)": ["Next steps"],
+        "ST-04:\n- still open\n- late (not checked yet)": ["still open"],
+        "ST-04 is _still open_. ST-05 is still pending in my_shop (not checked yet).": ["ST-04 is *still open"],
         # questions
         "Should I publish the site tomorrow? The launch date is not checked yet.":
             ["Should I publish the site tomorrow?"],
         "Should I publish (see the note)? The launch date: not checked yet.": ["Should I publish (see the note)?"],
         "Is ST-04 done by now? Is ST-05 done by now? Not checked yet.": ["Is ST-04 done by now?"],
         "ST-04 is still open, should I publish the site? Not checked yet.": ["ST-04 is still open"],
+        "The price is not checked yet, is ST-04 still open?": ["is ST-04 still open?"],
+        "The price of the logo is not checked yet, is that all?": ["is that all?"],
+        "ST-02 is still open, not checked yet, is ST-03 done by now?": ["is ST-03 done by now?"],
+        "The launch (not checked yet) is still open, is that a problem?": ["is that a problem?"],
+        "The launch has been late and is still open, can you send me the logo? Not checked yet.":
+            ["The launch has been late and is still open"],
+        "Please finish the copy and the banner, can you send me the logo? Not checked yet.":
+            ["Please finish the copy and the banner"],
+        "Is that all? The price of the logo is not checked yet.": ["Is that all?"],
         # without the words
         "ST-04 is still open and ST-05 is still pending. The copy is done. Where is the logo?":
             ["ST-04 is still open and ST-05 is still pending", "Where is the logo?"],
     }
+    VERBS = ("is are was were has have had does do did must should would could need needs will can may might remain "
+             "remains cannot can't won't isn't hasn\u2019t").split()
+    # The words that the rule knows, in a text where each of them decides, what is left of it, and a word for which it
+    # comes out the other way.
+    WORDS = (
+        ("ST-04 is still open{}prices are not checked yet.", ["ST-04 is still open"], " as ",
+         (", ", "; ", " (", " | ", " \u2013 ", "\u2014", " - ", " -- ", ". ", "\n", *(
+             f" {word} " for word in "and or then so but while because since although though".split()))),
+        ("ST-04 is still open, {} not checked yet.", [], "prices",
+         ("and", "but", "so", "still", "also", "status", "this is", "that is", "it was", "which i have", "which we have",
+          "both", "all of them", "these are", "those were", "they are", "it has", "today", "source: STATE.md,",
+          "per STATE.md", "according to STATE.md", "going by STATE.md", "as of 5 May", "from memory", "by hand",
+          "in this session", "on GitHub", "since Monday", "against GitHub", "with GitHub", "from the records",
+          "from my notes", "from our notes")),
+        ("ST-04 is still open, prices {} late, not checked yet.", ["ST-04 is still open"], "too", VERBS),
+        ("The texts (not checked yet) {} outstanding.", [], "quite", ["still", *VERBS]),
+        ("ST-04 is still open, which {} late, not checked yet.", [], "one is",
+         ["still is", "i think is", "we know is", *VERBS]),
+        ("ST-04 is still open, {} is late, not checked yet.", [], "Kim", ("which", "who")),
+        ("The texts (not checked yet) {} are outstanding.", [], "two", ("which", "that", "who")),
+        ("The logo (not checked yet) is {} outstanding?", ["is {} outstanding?"], "now",
+         "i you we they he she it there".split()),
+        ("ST-04 is still open, {} logo, not checked yet.", ["ST-04 is still open"], "late",
+         "the a an our my your its their this that these those 5 Shop".split()),
+        ("{} the outstanding copy, the banner, not checked yet.", [], "Kim finished",
+         ("Please finish", "You need to finish", "Kim needs to finish", "Kim has to finish", "We have to finish",
+          "Kim should finish", "Kim must finish", "The next step is", "The next steps are", "The current status of",
+          "Here is where we are with", "All 5 threads are about")),
+        ("I have not checked yet whether ST-04 is late and {} prices are still open.", [], "all",
+         "whether if what which who when where how why".split()),
+        ("{}\n- Set the price (not checked yet)", [], "Kim has the next steps",
+         ("Next steps", "The next steps", "Our next steps", "Your next steps", "My next steps", "Here are the next steps",
+          "Here is the current status", "Current status and next steps")),
+    )
 
     def codes(self, said):
         return re.findall(r"^RK_GUARD\[(\w+)\]: ", said, re.M)
@@ -7033,7 +7146,8 @@ class TestReg068EveryFinding(RecoveryCase):
                 rc, said = self.before(tool, {"text": text}, **kw)
                 self.assertEqual((rc, self.codes(said)), (2, ["COMPACTION_ANNOUNCE", "UNCHECKED_STATUS_OR_QUESTION"]))
         kw = {"sid": "mcp__hearthbot__post_message"}
-        self.assertEqual(self.post("The context was compacted. The launch is still pending (not checked yet).", **kw)[0], 0)
+        both = "The context was compacted. The launch is still pending (not checked yet)."
+        self.assertEqual(self.post(both, **kw)[0], 0)
         self.assertEqual(self.codes(self.post(text, **kw)[1]), ["UNCHECKED_STATUS_OR_QUESTION"])
 
     def test_reg068_not_checked_yet_excuses_its_own_statement(self):
@@ -7044,6 +7158,29 @@ class TestReg068EveryFinding(RecoveryCase):
                 self.assertEqual(self.codes(said), ["UNCHECKED_STATUS_OR_QUESTION"] * bool(left))
                 # without the words each of them is a statement that needs a source
                 self.assertEqual(self.post(text.replace("ot checked yet", "ow or later"), sid=f"w{number}")[0], 2)
+
+    def test_reg068_each_word_that_the_rule_knows_decides(self):
+        for text, left, other, words in self.WORDS:
+            for word in (other, *words):
+                with self.subTest(text=text.format(word)):
+                    said = self.post(text.format(word), sid=text.format(word))[1]
+                    found = re.findall(r'\(\d+\) "(.*?)"', said)
+                    if word == other:
+                        self.assertNotEqual(found, [part.format(word) for part in left])
+                    else:
+                        self.assertEqual(found, [part.format(word) for part in left])
+
+    def test_reg068_long_replies_are_read_in_time(self):
+        """Repetitions for which a pattern can need a time that doubles with each one, or grows with their square."""
+        for piece, count in (("in this this ", 16), ("in the our ", 5000), ("which is not checked yet, ", 2500),
+                             ("(a) ", 15000), ("is late, ", 7000), ("a: ", 20000), ("a. ", 20000), ("__a ", 15000),
+                             ("- a\n\n", 12000), ("> a\n", 15000)):
+            with self.subTest(piece):
+                began = time.process_time()
+                said = self.module.status_findings(
+                    f"ST-04 is still open, {piece * count}x y, not checked yet. Is it?", str(self.repo), {}, None)
+                self.assertLess(time.process_time() - began, 4)
+                self.assertIn("Is it?", said[0][1])
 
     def test_reg068_the_words_are_no_source_for_the_rest(self):
         text, source = "The launch is still pending. The price is not checked yet.", "SOURCE: records@main:0a1b2c3\n"
