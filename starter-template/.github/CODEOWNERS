@@ -1,0 +1,10 @@
+# Who has to look at a change of the files that do the checking. A pull request can take a step out of the workflow
+# or change the tools, and only a person notices that.
+#
+# 1. Write your GitHub name in place of YOUR_GITHUB_NAME. GitHub skips the lines until then.
+# 2. Make it binding in the ruleset of the main branch: require a pull request, and a review from code owners.
+#    Without that, GitHub only asks for the review.
+# Nobody can approve a pull request of their own, so this needs a second account that opens the pull requests.
+/records/tools/ @YOUR_GITHUB_NAME
+/.github/ @YOUR_GITHUB_NAME
+/REVIEW.md @YOUR_GITHUB_NAME

@@ -38,7 +38,12 @@ Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
 2. Enable a **Branch Protection Ruleset** on `main`:
    - Restrict deletions & block force pushes
    - Require a pull request before merging
-   - Require status check **`verify-records`** to pass
+   - Require status check **`verify-records`** to pass, and branches to be up to date before merging
+   - When a second account opens pull requests, such as a bot: put your GitHub name into `.github/CODEOWNERS` and
+     require a review from code owners. Then you see every change of the files that check.
+
+   For a private repository GitHub has rulesets and code owners only in its paid plans. With GitHub Free the check
+   runs on every pull request, but a merge does not wait for it: look at the result yourself.
 3. Start the records' clocks once (the starter ships uninitialized, with no deadlines), then verify locally (or via GitHub Actions CI):
    ```bash
    python3 -I records/tools/rk_validate.py init
@@ -56,6 +61,9 @@ Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
    When Claude does this, `refresh_sums.sh` and the commit are two calls. The hook checks what a commit will hold before
    the call runs, so it refuses a commit behind a command that changes files
    ([what it checks](LIMITATIONS.md#commits-reg-058)).
+4. Send new tools (`records/tools/`) and changed records in separate pull requests. `verify-records` runs the tools
+   of `main` first and the pull request's own afterwards, and it refuses a pull request that changes both
+   ([why](LIMITATIONS.md#the-records-check-on-github-reg-061)).
 
 ### Step C — Create Your Claude Project & Scheduled Audit (3 minutes)
 1. Create one Project in Claude Code Projects Beta connected to your private records repo.
@@ -93,7 +101,7 @@ Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
    code on `main` (`REG-075`). A plugin that is installed on claude.ai comes to Claude Code by itself, so use one of the
    two ways, not both.
 2. Make your private records repository from the **whole** starter, not only `records/` (Codex `RK-079`):
-   `records/`, `.github/workflows/records-ci.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `REVIEW.md`, `.gitignore` and
+   `records/`, `.github/` (the workflow, `CODEOWNERS` and the pull request template), `REVIEW.md`, `.gitignore` and
    `.gitattributes`. Unzip `records-starter-1.0.3.zip` at the repository root, or copy those paths from
    [`starter-template/`](../starter-template/). Then run `python3 -I records/tools/rk_validate.py init`.
    - **Windows:** Git for Windows changes the line ends of text files unless `.gitattributes` forbids it, and then every

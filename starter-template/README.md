@@ -4,7 +4,8 @@
 
 ## Layout
 - `REVIEW.md` — Tamper-proof review rubric read from `main` (max 3 review rounds).
-- `.github/workflows/records-ci.yml` — Full-history (`fetch-depth: 0`) CI running `check_records.sh`, `privacy_check.py`, and the automated tool test suite.
+- `.github/workflows/records-ci.yml` — Full-history (`fetch-depth: 0`) CI running `check_records.sh`, `privacy_check.py`, and the automated tool test suite. On a pull request the tools of `main` check it first, so it cannot pass by changing the tools. Send new tools and changed records in separate pull requests.
+- `.github/CODEOWNERS` — Who has to review a change of the tools, the workflow or `REVIEW.md`. Put your GitHub name in.
 - `.gitattributes` — Keeps every clone byte for byte the same. Without it, Git for Windows changes the line ends and the checks fail there.
 - `records/REGISTRY.md` — One-line index of all active workstream threads.
 - `records/REGRESSIONS.md` — **Tier 1** system & coordination regressions (mapped 1-to-1 to automated tests).

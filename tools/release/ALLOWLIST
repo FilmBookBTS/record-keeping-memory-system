@@ -61,6 +61,7 @@
 + plugins/rk-guard/tests/test_rk_guard.py
 + plugins/rk-guard/validator/rk_validate.py
 + starter-template/.gitattributes
++ starter-template/.github/CODEOWNERS
 + starter-template/.github/PULL_REQUEST_TEMPLATE.md
 + starter-template/.github/workflows/records-ci.yml
 + starter-template/.gitignore

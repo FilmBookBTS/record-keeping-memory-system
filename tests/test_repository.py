@@ -999,7 +999,7 @@ class TestReg061RecordsCI(RecordsRepository):
             encoding="utf-8").splitlines() if line and not line.startswith("#")]
         paths = {path for path, *_ in owners}
         self.assertEqual(paths, {"/records/tools/", "/.github/", "/REVIEW.md"})
-        # an account name has no underscore, so nobody owns a new repository's files by accident
+        # no account can have this name, so nobody owns the files of a new repository by accident
         self.assertEqual({tuple(names) for _, *names in owners}, {("@YOUR_GITHUB_NAME",)})
         review = (ROOT / "starter-template/REVIEW.md").read_text(encoding="utf-8")
         for name in ("`records/tools/`", "`.github/`"):

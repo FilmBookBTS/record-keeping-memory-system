@@ -17,3 +17,4 @@
 5. **Privacy & Source Authority:** Confirm `privacy_check.py` passes (no raw transcripts, secrets, PII, or binaries) and no unpromoted candidate package is silently marked controlling.
 6. **Cross-Workstream Isolation:** A PR for `<slug>` MUST NOT modify `records/workstreams/<other-slug>/`.
 7. **Integrity:** `records/SHA256SUMS` matches all tracked record files and CI (`verify-records`) is green.
+8. **The Checks Themselves (REG-061):** A pull request can change what judges it, and CI cannot stop that. Read every line of a change in `records/tools/`, `.github/` or this file. `verify-records` must still run every step, first of all the one with the tools of `main`. New tools come in a pull request without records, and their files are those of an rk-guard release.
