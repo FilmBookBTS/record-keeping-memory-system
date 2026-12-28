@@ -3709,9 +3709,10 @@ class TestReg067OneWayDoors(unittest.TestCase):
                 found = reader.Call(text, str(self.tmp / folder), self.env).doors()
                 self.assertEqual(sorted({d.kind for d in found}), sorted(want), [d.what for d in found])
 
-    def hook(self, command, folder="topic", **env):
+    def hook(self, command, folder="topic", tool="Bash", **env):
         return run_hook({"hook_event_name": "PreToolUse", "session_id": "doors", "cwd": str(self.tmp / folder),
-                         "tool_name": "Bash", "tool_input": {"command": command}}, str(self.tmp / folder),
+                         "tool_name": tool, "tool_input": command if isinstance(command, dict) else
+                         {"command": command}}, str(self.tmp / folder),
                         {"RK_STATE_DIR": str(self.tmp / "state"), **self.env, **env})
 
     # ---- pushes
@@ -4269,6 +4270,17 @@ class TestReg067OneWayDoors(unittest.TestCase):
                                        "tool_input": {"command": command}},
                                       str(self.tmp / "topic"), {"RK_STATE_DIR": str(self.tmp / "state"), **self.env})
                 self.assertEqual(rc, want, err)
+
+    def test_reg067_the_command_of_a_watch_is_read_too(self):
+        """The Monitor tool runs a command in the background, in the same shell as Bash."""
+        for given, want in (({"command": "git push origin main"}, "ONE_WAY_DOOR_PUSH"),
+                            ({"command": "until gh pr merge 3; do sleep 30; done"}, "ONE_WAY_DOOR_MERGE"),
+                            ({"command": "git push -u origin topic"}, ""), ({"command": "tail -f build.log"}, ""),
+                            ({"ws": {"url": "wss://example.invalid/x"}}, "")):
+            with self.subTest(given=given):
+                rc, _, err = self.hook({"description": "x", "timeout_ms": 5000, **given}, tool="Monitor")
+                self.assertEqual(rc, 2 if want else 0, err)
+                self.assertIn(want, err)
 
     def test_reg067_what_zsh_reads_differently_counts_too(self):
         """On macOS the calls run in zsh. There $X without quotes stays one word, and the first word of a list has the
@@ -4843,9 +4855,9 @@ class TestReg058CommitGate(unittest.TestCase):
         self.assertRegex(got, "^(?:COMMIT_NOT_CHECKED|RECORDS_CHECK_INCOMPLETE): ")
         self.assertLess(time.monotonic() - start, 8)
 
-    def hook(self, text, folder, **env):
+    def hook(self, text, folder, tool="Bash", **env):
         return run_hook({"hook_event_name": "PreToolUse", "session_id": "commit", "cwd": str(folder),
-                         "tool_name": "Bash", "tool_input": {"command": text}}, str(folder),
+                         "tool_name": tool, "tool_input": {"command": text}}, str(folder),
                         {"RK_STATE_DIR": str(self.tmp / "state"), **self.env, **env})
 
     def test_reg058_the_hook_runs_the_gate(self):
@@ -4858,6 +4870,9 @@ class TestReg058CommitGate(unittest.TestCase):
                 self.assertIn(f"RK_GUARD[{code}]: git commit blocked", err)
                 self.assertNotIn("s3cr3t", err)
                 self.assertEqual(self.hook(text, place / "kit", RK_GUARD_MODE="observe")[0], 0)
+                rc, _, err = self.hook(text, place / "kit", tool="Monitor")  # it runs a command like Bash
+                self.assertEqual(rc, 2, err)
+                self.assertIn(code, err)
         self.assertEqual(self.hook("git commit --allow-empty -m x", place / "kit")[0], 0)
         self.assertEqual(self.hook("make && git commit -m x", place / "plain")[0], 0)
 
@@ -5187,6 +5202,7 @@ class TestReg073WorkstreamFolders(unittest.TestCase):
             yield "Bash", {"command": f"ls {folder} && git status"}
             yield "Bash", {"command": f"cd {folder}; ls"}
             yield "Bash", {"command": f"grep -r x {folder}*"}
+            yield "Monitor", {"command": f"tail -f {folder}/STATE.md", "description": "x"}
 
         for tool, given in calls(self.PODCAST):
             with self.subTest(tool=tool, given=given):
@@ -5444,6 +5460,23 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.assertIn("report", said)
         self.assertNotIn("release recovery", said)
 
+    def test_reg059_an_agent_can_always_hand_in_its_report(self):
+        """An agent that cannot go on is told to stop and to say so in its report. That report may be a tool call."""
+        reports = (("SubagentHandback", {"message": "The build is still red."}), ("StructuredOutput", {"done": False}))
+        self.load(self.SKILL)
+        self.load("other:skill", agent="sub-1")
+        self.fire("PreCompact", "sub-1", trigger="auto")
+        self.assertOpen("other:skill", agent="sub-1")
+        for tool, given in reports:
+            self.assertEqual(self.before(tool, given, "sub-1"), (0, ""), tool)
+        self.compact()
+        for agent in ("sub-1", "sub-2"):
+            self.assertOpen(agent=agent, code="LOCK")
+            for tool, given in reports:
+                self.assertEqual(self.before(tool, given, agent), (0, ""), f"{tool} of {agent}")
+        # of the main agent it is the answer to the owner, or to the program that asked
+        self.assertEqual(self.before(*reports[1])[0], 2)
+
     def test_reg059_every_tool_starts_the_hook_exactly_once(self):
         hooks = json.loads((HOOK_SCRIPT.parent / "hooks.json").read_text(encoding="utf-8"))["hooks"]
         names = sorted(self.module.HANDLED_TOOLS) + [
@@ -5458,6 +5491,9 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.assertEqual(rest, [first])
         self.assertEqual(first[0]["onFailure"], "block")
         self.assertEqual(first[0]["args"], hooks["UserPromptSubmit"][0]["hooks"][0]["args"])
+        # Claude Code also gives the command of a Monitor call, as a Bash call, to an entry that names Bash and leaves
+        # Monitor out. But entries with the same command run only once, and then the other entry takes its place.
+        self.assertRegex("Monitor", hooks["PreToolUse"][0]["matcher"])
 
     def test_reg059_nothing_open_leaves_no_trace(self):
         for event in (dict(event="PreToolUse", tool_name="Agent", tool_input={"prompt": "x"}),
@@ -5484,6 +5520,30 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.read()
         self.assertOver()
         self.assertOver("sub-1")
+
+    def test_reg059_a_state_of_another_form_counts_as_damaged(self):
+        """Another version of the hook may have written it. Then the recovery is asked for again, and no event fails."""
+        week_ago = time.time() - 8 * 86400
+        for k, wrong in enumerate((
+                {"needs_reload": 5}, {"needs_reload": "a:b"}, {"needs_reload": [1]}, {"needs_reload": None},
+                {"records_required": {"records/STATE.md": 1}}, {"records_required": [None]}, {"records_reread": 1},
+                {"records_root": 7}, {"active_skills": [["a:b"]]}, {"active_skills": "a:b"}, {"compacted": "no"},
+                {"soft_blocks": []}, {"live_facts": 1}, {"generation": "x"}, {"updated_utc": 5},
+                {"unresolved_exceptions": 0}, {"workstreams_read": 0}, {"recovery_why": None})):
+            with self.subTest(wrong=wrong):
+                kw = {"sid": f"other-{k}"}
+                path = self.state(**kw)
+                self.load(self.SKILL, **kw)
+                self.compact(**kw)
+                damaged = json.dumps({**json.loads(path.read_text(encoding="utf-8")), **wrong})
+                path.write_text(damaged, encoding="utf-8")
+                os.utime(path, (week_ago, week_ago))
+                self.assertEqual(self.fire("SessionStart", sid="new", source="startup")[0], 0)  # it clears up
+                path.write_text(damaged, encoding="utf-8")
+                self.assertOpen(agent="sub-1", code="MAIN_AGENT_RECOVERY_LOCK", **kw)
+                self.assertIn("STATE_CORRUPT", self.assertOpen("records/STATE.md", **kw))
+                self.read(**kw)
+                self.assertOver(**kw)
 
     def test_reg059_an_open_recovery_does_not_run_out(self):
         """A session that goes on after more than a week is still where it was; a finished one is forgotten."""
@@ -6057,7 +6117,6 @@ class TestReg059ReadingCommands(RecoveryCase):
                 self.assertNotIn("secret", said.lower())
 
 
-
 # ----------------------------------------------------------------- REG-071: one compaction asks for one recovery
 
 class TestReg071OneRecoveryPerCompaction(RecoveryCase):
@@ -6351,6 +6410,11 @@ class TestReg070Hosts(RecoveryCase):
         for path in self.state_dir.iterdir():
             self.assertEqual(path.stat().st_mode & 0o777, 0o600, path.name)
             self.assertNotIn("secret-word", path.name + path.read_text(encoding="utf-8"))
+        (self.tmp / "file").write_text("x", encoding="utf-8")
+        with unittest.mock.patch.dict(self.env, RK_STATE_DIR=str(self.tmp / "file" / "state")):  # it cannot be made
+            self.module.DIAGNOSTICS.clear()
+            self.assertEqual(seen(), {})
+            self.assertEqual([code for code, _ in self.module.DIAGNOSTICS], ["STATE_UNAVAILABLE"])
 
 
 class TestReg074RecordsFolder(RecoveryCase):
@@ -6391,6 +6455,17 @@ class TestReg074RecordsFolder(RecoveryCase):
         other.mkdir()
         (other / "REGISTRY.md").write_text("# Registry\n", encoding="utf-8")
         self.assertIn("re-read records/REGISTRY.md", self.compact(sid="other", cwd=other.parent, env=started))
+
+    def test_reg074_a_folder_that_cannot_be_looked_into_is_passed_over(self):
+        """The shell can be in a folder although one above it is closed. No call may fail because of that."""
+        real = os.stat
+
+        def stat(path, *args, **kw):
+            if str(path).startswith(str(self.tmp / ".git")):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kw)
+        with unittest.mock.patch.object(os, "stat", stat):
+            self.check(True, sid="closed", cwd=self.tmp / "elsewhere", env={"CLAUDE_PROJECT_DIR": str(self.repo)})
 
     def test_reg074_a_folder_above_the_repository_does_not_count(self):
         (self.tmp / "records").mkdir()
