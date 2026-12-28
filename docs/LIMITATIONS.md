@@ -196,6 +196,40 @@ the reader cannot follow.
 
 ---
 
+## The records check on GitHub (`REG-061`)
+
+`verify-records` judges a pull request twice. Its first step takes `rk_validate.py` and `privacy_check.py` from the
+branch that the pull request goes to and runs them on the files that a merge would give. The steps behind it run the
+pull request's own copies and their tests. So a pull request cannot make records that fail pass by changing a check.
+
+- **Tools and records go in separate pull requests.** One that changes both is refused, because the tools of `main` would
+  judge records that follow newer rules. Records that the new tools refuse are put right first; records that only the new
+  tools accept come after the tools. `SHA256SUMS` may change with either.
+- **Settings stay** (`REG-077`). Compared with `main`, a pull request cannot delete `rk-config.json`, which would turn most
+  errors into advice, and it cannot empty `initialized_utc` or set it later, which would start every deadline again.
+- **Every file that Git keeps is read** (`REG-078`), also one in `node_modules`, `.venv` or `__pycache__`.
+- **What did not run is named.** A `COVERAGE` line stands for checks that a run left out: `NO_BASE` when there is nothing to
+  compare with, `OTHER_BRANCHES` without a Git repository or when they are switched off, `COMMITTED_FILES` when Git cannot
+  list its files, and on GitHub a tool that `main` does not have yet.
+
+**What it does not do.**
+
+- A pull request can take the first step out of the workflow, because GitHub runs the workflow file of the pull request. A
+  required check goes by the name of the job, not by what the job does. So a person has to read every change of `.github/`
+  and `records/tools/` (point 8 of the starter's `REVIEW.md`).
+- `.github/CODEOWNERS` makes GitHub ask that person. It binds only when the ruleset requires a review from code owners.
+  Nobody can approve a pull request of their own, so it helps only when a second account opens them.
+- For private repositories GitHub has rulesets and code owners only in its paid plans. With GitHub Free a merge does not
+  wait for the check.
+- Only their own tests and the reviewer judge new tools. The pull request that brings the tools in has only its own copies.
+- When the tools on `main` do not work at all, no pull request passes. The one that repairs them has to take the first step
+  out, and the next one puts it back.
+- Compared with `main`, only rows of the evidence, the question routing, its receipts and the variance log are missed when
+  they are gone. A row of a decision log, a ledger, a regression log or `SEARCH_ALIASES.tsv` can go without an error,
+  unless another record names it. The reviewer has to see that.
+
+---
+
 ## Question ids (`REG-066`)
 
 `rk_validate.py` holds the one rule. The id of a workstream's question is `<PREFIX>-Qnn`, such as `ST-Q1`. The prefix is

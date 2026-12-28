@@ -1575,6 +1575,7 @@ def _clean_reply(text: str) -> str:
     text = re.sub(r"```.*?(?:```|\Z)", "\n", text, flags=re.S)
     lines = (" ".join(ln.split()) for ln in text.splitlines())
     text = _bounded("\n".join(ln for ln in lines if ln and not ln.startswith(">")))
+    text = re.sub(r"\bPRE-ASK CHECK RUN\b", "", text, flags=re.I)  # of ask_once_check.sh, no check run of CI (REG-079)
     text = re.sub(r"!?\[([^\[\]\n]{0,300})\]\(([^()\n]{0,600})\)", _link_words, text)
     text = _GH_URL_RE.sub(_url_words, text)
     text = re.sub(r"\b(?:squash|auto|rebase)-(?=merged\b)", "", text, flags=re.I)
@@ -2902,6 +2903,11 @@ def recovery_obligations(st: dict, announce: bool = False, cwd: str = "") -> lis
     return out
 
 
+def because(st: dict) -> str:
+    """Why a recovery asks for everything, with a space behind it, or nothing."""
+    return f"{st['recovery_why']} ".lstrip()
+
+
 def maybe_finish_recovery(st: dict) -> None:
     if st.get("compacted") and not any(outstanding(st)):
         st["compacted"] = False
@@ -3017,11 +3023,9 @@ def check_recovery(tool: str, ti: dict, cwd: str, home: str, st: dict, mode: str
         return 0
     what = may_change(tool, ti, cwd, home, read)
     if what and due and tool not in POST_MSG_TOOLS | DECISION_TOOLS:
-        why = st.get("recovery_why") or ""
         return hold_back("COMPACTION_RELOAD_LOCK",
-                         f"Compaction occurred; recovery is incomplete: {'; '.join(due)}. {why}{' ' * bool(why)}Until "
-                         f"then only calls that read may run, and this one may change something: {what}.",
-                         st, mode, ev_meta)
+                         f"Compaction occurred; recovery is incomplete: {'; '.join(due)}. {because(st)}Until then only "
+                         f"calls that read may run, and this one may change something: {what}.", st, mode, ev_meta)
     if what and main_waits:
         return block_or_observe(
             mode, "MAIN_AGENT_RECOVERY_LOCK",
@@ -3130,8 +3134,7 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
         st["compaction_announced"] = True
     due = recovery_obligations(st, announce=True, cwd=cwd)
     if any(outstanding(st)):
-        why = st.get("recovery_why") or ""
-        todo = (f"{why}{' ' * bool(why)}Outstanding: {'; '.join(due)}. Until the skills are reloaded and the records "
+        todo = (f"{because(st)}Outstanding: {'; '.join(due)}. Until the skills are reloaded and the records "
                 "re-read, only calls that read may run, in every agent of this session, and the only message to the "
                 f"owner is the notice \"{NOTICE_EXAMPLE}\" When one of them cannot be loaded or read, ")
         todo += ("tell the owner with the message that rk-guard then gives you; their answer \"release recovery\" ends "
@@ -3404,11 +3407,10 @@ def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, sh
         if says_what_is_lost(text, st) and not st.get("lost_sent") and ev_meta["agent_id"] == "main":
             return 0  # word for word a text of rk_recovery.py: there is nothing in it for the other gates
         if not is_compaction_notice(text, st):
-            why = st.get("recovery_why") or ""
             return hold_back(
                 "COMPACTION_MESSAGE_LOCK",
                 "Compaction occurred; recovery is incomplete: "
-                f"{'; '.join(recovery_obligations(st, announce=True, cwd=shell))}. {why}{' ' * bool(why)}"
+                f"{'; '.join(recovery_obligations(st, announce=True, cwd=shell))}. {because(st)}"
                 "Until the skills are reloaded and the records re-read, the only message that may go to the owner "
                 f"is a standalone recovery notice of one line (at most {NOTICE_MAX_CHARS} characters) that announces "
                 "the compaction and the reload or re-read and nothing else, for example: "
@@ -3440,9 +3442,9 @@ def asked_for(text: str) -> str:
     also says of something that it is done, only the sentences that ask and do not say so (REG-068)."""
     asks, done = [re.compile(rf"\b(?:{words})\b", re.I) for words in (
         "please|you need to|still need to|finish|complete|run|do", "already done|marked done|completed")]
-    if not asks.search(text) or not done.search(text):
-        return text if asks.search(text) else ""
-    return "\n".join(s for s in re.split(r"(?<=[.!?;])\s+|\n+", text) if asks.search(s) and not done.search(s))
+    if done.search(text):
+        return "\n".join(s for s in re.split(r"(?<=[.!?;])\s+|\n+", text) if asks.search(s) and not done.search(s))
+    return text if asks.search(text) else ""
 
 
 def in_short(items: list, most: int = 4) -> str:
@@ -3472,8 +3474,8 @@ def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> 
                 f"(08_MINIMAL_OPERATIONAL_PROTOCOL).{unread}", True))
 
     # Gate 2C: Anti-T1 DONE check (RK-037): structured item IDs block; ambiguous wording is advisory only
-    scope, asked = resolve_workstream_scope(cwd, st, shell), asked_for(text)
-    blocking, advisory = match_done_items(asked, cwd, scope) if asked else ([], [])
+    scope = resolve_workstream_scope(cwd, st, shell)
+    blocking, advisory = match_done_items(asked_for(text), cwd, scope)
     if blocking:
         found.append((
             "DONE_ITEM_REASK",
@@ -3658,7 +3660,7 @@ def status_findings(text: str, cwd: str, st: dict, scope: str | None) -> list:
 
     if has_records_dir(cwd):
         fresh_check = is_fresh(st.get("last_check_utc"))
-        if fresh_check and scope and st.get("last_check_scope") not in (scope, "shared", None):
+        if scope and st.get("last_check_scope") not in (scope, "shared"):
             fresh_check = False  # RK-036: a check of another workstream says nothing about this one
         if not fresh_check or not SOURCE_CITATION_RE.search(text):
             return [("UNCHECKED_STATUS_OR_QUESTION",

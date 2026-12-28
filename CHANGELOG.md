@@ -84,6 +84,8 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   same text twice; the third attempt passes when nothing hard is left. "not checked yet" excuses the statement or
   question that it stands in or right behind, and the refusal quotes the ones that are left
   ([what it covers](docs/LIMITATIONS.md#several-findings-in-one-reply-reg-068)).
+- **Quoting rk-guard's own line is no claim about CI** (`REG-079`): the records gate asks for the `PRE-ASK CHECK RUN` line
+  as a source, and the live-state gate then took "still pending" in the next sentence for a check run on GitHub.
 - **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing
   showed it. The build is the SHA-256 of a list of the files that decide what the plugin does. The hook tells it to
   Claude at the start of a session, and `rk_guard.py --compat` prints it. A release carries the list as `FILES.sha256`,
@@ -95,6 +97,16 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   build is refused. One recording is enough; it took two.
 - **The marketplace installs the release** (`REG-075`): the entry led to the plugin's folder on `main`, so the two install
   commands gave a copy that said 1.0.3 and held unreleased code. It now takes the plugin from the tag of the release.
+- **The tools of `main` check a pull request with records first** (`REG-061`): the starter's check on GitHub ran only the
+  pull request's own copies of the tools, so a pull request that made one of them always say yes passed with records that
+  fail. A new first step runs the validator and the privacy check of `main` on it. A pull request that changes the tools
+  and the records is refused: send two. The starter has a `CODEOWNERS` file for the files that check, and every check that
+  did not run is named on a `COVERAGE` line. A repository made earlier needs the new workflow
+  ([what it does and what it cannot do](docs/LIMITATIONS.md#the-records-check-on-github-reg-061)).
+- **The settings of the records cannot be taken away** (`REG-077`): without `rk-config.json` most errors were only advice,
+  and an empty or later `initialized_utc` started every deadline again. Compared with `main`, both are errors now. A
+  settings file that holds something else than settings is named; it ended the check with a Python error.
+- **The privacy check reads every file that Git keeps** (`REG-078`), also in `node_modules`, `.venv` and `__pycache__`.
 - **The same files on Windows** (`REG-075`, `REG-076`): Git for Windows writes other line ends into text files by default.
   An installed copy was not the released one there, and a clone of a records repository failed its own checks. This
   repository and the starter now have a `.gitattributes` that prevents it. Copy the starter's into a records repository

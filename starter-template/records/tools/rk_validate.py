@@ -676,7 +676,7 @@ class Checker:
     def started(config):
         """The date that initialized_utc has in the text of a config, or None."""
         try:
-            date = parse_utc(str(json.loads(config or "")["initialized_utc"]))
+            date = parse_utc(str(json.loads(config)["initialized_utc"]))
         except (ValueError, KeyError, TypeError):
             return None
         return date and date[0]
@@ -700,6 +700,9 @@ class Checker:
             cfg = json.loads(t)
         except ValueError as e:
             self.E("BAD_CONFIG", f"{CONFIG}: not valid JSON ({e})")
+            return
+        if not isinstance(cfg, dict):
+            self.E("BAD_CONFIG", f"{CONFIG}: not a JSON object with settings")
             return
         self.config = cfg
         sv = cfg.get("schema_version")

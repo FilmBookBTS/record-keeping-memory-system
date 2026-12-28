@@ -68,7 +68,7 @@ def kept_by_git(root: Path) -> list[str] | None:
         return None
     if r.returncode:
         return None
-    names = [os.fsdecode(name) for name in r.stdout.split(b"\0") if name]
+    names = map(os.fsdecode, r.stdout.split(b"\0"))
     return [name for name in names if (root / name).is_symlink() or (root / name).is_file()]
 
 
