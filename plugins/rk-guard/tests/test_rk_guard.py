@@ -6084,7 +6084,7 @@ class TestReg059ReadingCommands(RecoveryCase):
         "env --unset=PATH cat a.txt", "unset PATH; cat a.txt", "set -a; cat a.txt", "set -o allexport; cat a.txt",
         "set +o history; cat a.txt", "set *; cat a.txt", "sleep 0 & wait -n \"$x\"; cat a.txt", "read -e x < list",
         "cat < /dev/udp/a.example/53", "git cat-file --filters HEAD:a.txt", "git config edit", "rg two \"$x\"",
-        "date $x", "xargs date < list", "sed -n s/[ab]/x/p a.txt", "sed -n s/[ab]/x/p s/[ab]/x/p",
+        "date $x", "date +$x", "xargs date < list", "sed -n s/[ab]/x/p a.txt", "sed -n s/[ab]/x/p s/[ab]/x/p",
         "sed -n \"/$(git branch --show-current)/p\" a.txt",
         # zsh, which runs the commands on a Mac
         "TRAPEXIT() { touch new.txt; }; cat a.txt", "chpwd() { touch new.txt; }; cd records", "path=./bin; cat a.txt",

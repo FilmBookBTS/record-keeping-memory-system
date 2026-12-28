@@ -604,7 +604,7 @@ def called(args):
     if name == "git":
         sub = GitCall(args).sub
         return "git " + sub if re.fullmatch("[a-z][a-z-]{1,20}", sub) else "a git command"
-    return name if re.fullmatch(r"[\w.+-]{1,40}", name) else "a program that only the shell will know"
+    return name if re.fullmatch(r"\[|[\w.+-]{1,40}", name) else "a program that only the shell will know"
 
 
 def join_folder(folder, path):

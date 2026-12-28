@@ -91,7 +91,7 @@ _GIT_FREE = frozenset((
     "status log show diff grep shortlog rev-list blame ls-files rev-parse describe cat-file ls-tree show-ref "
     "merge-base name-rev for-each-ref diff-tree diff-index diff-files check-ignore check-attr cherry range-diff "
     "whatchanged count-objects version").split())
-_GIT_RUNS = ("--ext", "--exe", "--ou", "--op", "--textc", "--fil")  # these write a file or run a program
+_GIT_RUNS = ("--ext", "--ou", "--op", "--textc", "--fil")  # these write a file or run a program
 # Options that take no value from the next word. Only behind one of these, or behind a name, -- ends the options.
 _GIT_FLAGS = re.compile(
     r"-\d+|-[pqsu]|--[\w-]+=.*|--(?:oneline|stat|numstat|shortstat|name-only|name-status|summary|raw|patch|no-patch"
@@ -211,15 +211,15 @@ class Reads:
         for option, value in got:
             if option not in valued | flags or self.sh.UNKNOWN in value:
                 raise held
-            if option in ("-u", "--unset") and name == "env":
+            if option in ("-u", "--unset"):  # of env
                 self.named(value)
-        if name.endswith("timeout") and i < len(words) and not _DURATION.fullmatch(words[i]):
+        if name.endswith("timeout") and not _DURATION.fullmatch("".join(words[i:i + 1])):
             raise held
 
     def for_shell(self, words):
         """Whether the options at the start of WORDS, those of a shell or of set, change nothing but these commands."""
         k = 0
-        while k < len(words) and words[k][:1] in ("-", "+") and words[k] not in ("-", "--"):
+        while k < len(words) and words[k][:1] in ("-", "+") and words[k] != "--":
             if words[k] not in _SHELL_WORDS:
                 if not _SHELL_LETTERS.fullmatch(words[k]):
                     return False
@@ -228,7 +228,7 @@ class Reads:
                     if k < len(words) and words[k] not in _SHELL_NAMES:
                         return False
             k += 1
-        return words[k:k + 1] == ["--"] or not words[k:] or self.sh.UNKNOWN not in words[k][:1]
+        return "".join(words[k:k + 1])[:1] != self.sh.UNKNOWN
 
     # ---- the commands
 
@@ -242,17 +242,16 @@ class Reads:
         for variable, value in c.env.items():
             if variable != "IFS" and not self.setting(variable, value):
                 raise _Held("the variable " + variable if _NAME.fullmatch(variable) else "a variable")
-        if c.away or not self.is_tool(c):
+        if not self.is_tool(c):
             rule = getattr(self, "run_" + {"[": "test", "typeset": "declare", "local": "declare"}.get(name, name), None)
-            if c.away or not self.known(c.args[0]) or name not in _FREE and not (rule and rule(c, words)):
+            if not self.known(c.args[0]) or name not in _FREE and not (rule and rule(c, words)):
                 raise _Held(self.sh.called(c.args))
 
     def hidden(self, c, words, k):
         """Whether word K of WORDS, the last ones of C, may turn out to be an option, or to be several words."""
         word, place = words[k], len(words) - k
         if place in c.loose:
-            pattern = c.loose[place]
-            return not pattern or pattern[0] in "-*?[+@!(" + self.sh.UNKNOWN
+            return (c.loose[place] or "-")[0] in "-*?[+@!(" + self.sh.UNKNOWN
         return word[:1] == self.sh.UNKNOWN or word[:1] == "-" and self.sh.UNKNOWN in word.partition("=")[0]
 
     def plain(self, c, words, takes=None):
@@ -291,10 +290,9 @@ class Reads:
         return self.plain(c, words, _takes(_SORT)) and not any(
             option == "-o" or option.startswith(("--o", "--co")) for option, _ in got)
 
-    def run_uniq(self, c, words):  # it writes to the second file that it gets
+    def run_uniq(self, c, words):  # it writes to the second file that it gets, and none of its options writes
         k = words.index("--") if "--" in words else len(words)
-        files = self.split(words[:k], _UNIQ)[0] + words[k + 1:]
-        return self.plain(c, words, _takes(_UNIQ)) and not c.loose and not c.open and len(files) < 2
+        return not c.loose and not c.open and len(self.split(words[:k], _UNIQ)[0] + words[k + 1:]) < 2
 
     def run_rg(self, c, words):
         return self.plain(c, words) and not any(word.startswith(("--pre", "--hostname-bin")) for word in words)
@@ -310,14 +308,15 @@ class Reads:
     def run_sed(self, c, words):
         files, got = self.split(words, _SED)
         scripts = [value for option, value in got if option in ("-e", "--expression")]
-        scripts = scripts or [files.pop(0) if files else "?"]
+        if not scripts:
+            scripts, files = files[:1], files[1:]
         return (self.plain(c, words, _takes(_SED)) and {option for option, _ in got} <= _SED_ALL
-                and all(c.args[-place] in files for place in c.loose)
+                and all(files.count(word) == words.count(word) for word in (c.args[-place] for place in c.loose))
                 and not any(self.sh.UNKNOWN in script or self.sh.BRANCH in script or not _prints(script)
                             for script in scripts))
 
     def run_test(self, _c, words):
-        return all(_NAME.fullmatch(b) for a, b in zip(words, words[1:]) if a in ("-v", "-R"))
+        return all(_NAME.fullmatch(b) for a, b in zip(words, words[1:]) if a == "-v")
 
     def run_printf(self, c, words):  # what %n changes stands in script.sets
         return not (words and self.hidden(c, words, 0)) and self.names(
@@ -332,12 +331,11 @@ class Reads:
     def run_wait(self, _c, words):
         return all(map(_JOB.fullmatch, words))
 
-    def run_set(self, _c, words):
-        return self.for_shell(words)
+    def run_set(self, c, words):
+        return self.for_shell([self.sh.UNKNOWN if self.hidden(c, words, k) else word for k, word in enumerate(words)])
 
     def run_unset(self, c, _words):
-        i, got = self.sh.options(c.args)
-        return {option for option, _ in got} <= {"-f", "-v"} and self.names(c.args[i:])
+        return self.names(c.args[self.sh.options(c.args)[0]:])
 
     def run_declare(self, c, _words, letters="aArxglup"):
         i, got = self.sh.options(c.args)
