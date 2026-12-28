@@ -39,7 +39,7 @@ Also:
 
 - The demo, the recorded test results, the README graphics and the walkthrough page are generated
   from invented data. After a change that affects them, run, from the repository root:
-  `python3 -I tools/record_results.py` (twice, so the recorded results include themselves),
+  `python3 -I tools/record_results.py` (it takes about five minutes; a change of the plugin needs a new record),
   `python3 -I tools/record_demo.py`, `python3 -I tools/readme_art.py` and
   `python3 -I tools/build_site.py`, and commit the output; each `--check` run must pass.
 - `tools/record_results.py` writes `docs/examples/test-results-candidate.json`. Never edit or regenerate the published
