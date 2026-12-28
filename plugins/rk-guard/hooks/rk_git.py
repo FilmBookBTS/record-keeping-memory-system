@@ -30,11 +30,15 @@ from urllib.parse import parse_qsl, unquote
 
 
 def load(name):
-    """A part of the hook, from the folder this file is in."""
+    """A part of the hook, from the folder this file is in. A compiled copy that was cut off does not count."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py")
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        code = spec.loader.get_code(name)
+    except Exception:
+        code = spec.loader.source_to_code(spec.loader.get_data(path), path)
+    exec(code, module.__dict__)
     return module
 
 

@@ -3,9 +3,9 @@
 
 Usage: python3 -I tests/bench_hooks.py [--runs 30] [--json]
 
-Each run starts a fresh `python3 rk_guard.py` process with a synthetic event, exactly as Claude Code does, in a
-throwaway records folder with a private state directory. The numbers include Python start-up and depend on the
-machine; report them with the machine they came from. Standard library only.
+Each run starts hooks/rk_start.sh with a synthetic event, as Claude Code does, in a throwaway records folder with a
+private state directory. That runs the hook with the python3 on the PATH. The numbers include Python start-up and depend
+on the machine; report them with the machine they came from. Standard library only.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import tempfile
 import time
 from pathlib import Path
 
-HOOK = Path(__file__).resolve().parent.parent / "hooks" / "rk_guard.py"
+START = Path(__file__).resolve().parent.parent / "hooks" / "rk_start.sh"
 
 
 def events(repo: Path) -> dict:
@@ -61,8 +61,8 @@ def measure(runs: int = 30) -> dict:
             times = []
             for i in range(runs + 3):
                 t0 = time.perf_counter()
-                subprocess.run([sys.executable, str(HOOK)], input=data, capture_output=True, text=True,
-                               cwd=str(repo), env=env, timeout=30)
+                subprocess.run(["sh", str(START), ev["hook_event_name"]], input=data, capture_output=True, text=True,
+                               cwd=str(repo), env=env, timeout=30, check=True)
                 if i >= 3:  # warm-up runs are not counted
                     times.append((time.perf_counter() - t0) * 1000.0)
             out[name] = {"median_ms": round(statistics.median(times), 1), "p95_ms": round(pct(times, 95), 1),

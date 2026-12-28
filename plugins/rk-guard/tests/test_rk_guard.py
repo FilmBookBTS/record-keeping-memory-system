@@ -5517,7 +5517,7 @@ class TestReg059RecoveryLock(RecoveryCase):
         first, *rest = [g["hooks"] for g in hooks["PreToolUse"]]
         self.assertEqual(rest, [first])
         self.assertEqual(first[0]["onFailure"], "block")
-        self.assertEqual(first[0]["args"], hooks["UserPromptSubmit"][0]["hooks"][0]["args"])
+        self.assertEqual(first[0]["command"].split()[:-1], hooks["Stop"][0]["hooks"][0]["command"].split()[:-1])
         # Claude Code also gives the command of a Monitor call, as a Bash call, to an entry that names Bash and leaves
         # Monitor out. But entries with the same command run only once, and then the other entry takes its place.
         self.assertRegex("Monitor", hooks["PreToolUse"][0]["matcher"])
@@ -7551,7 +7551,7 @@ class TestReg065Launcher(unittest.TestCase):
 
     PUSH = {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}}
     LOOK = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
-    OLD = ("import sys\nsys.version_info = (3, 7, 17, 'final', 0)\nsys.argv = sys.argv[1:]\n"
+    OLD = ("import sys\nsys.version_info = (3, 7, 17, 'final', 0)\nsys.argv = [a for a in sys.argv[1:] if a != '-3']\n"
            "name = sys.argv[0]\ncode = sys.argv[1] if name == '-c' else open(name).read()\n"
            "exec(compile(code, name, 'exec'), {'__name__': '__main__', '__file__': name})\n")
 
@@ -7603,9 +7603,10 @@ class TestReg065Launcher(unittest.TestCase):
                     self.assertEqual(entry.get("onFailure"), "block" if event == "PreToolUse" else None)
 
     def test_reg065_the_answer_is_the_one_of_the_hook(self):
-        self.program("python3", self.real)
+        starts = self.tmp / "starts"
+        self.program("python3", f"echo x >> {shlex.quote(str(starts))}\n{self.real}")
         for event, fields, code, word in (
-                ("SessionStart", {"source": "startup"}, 0, "[rk-guard] rk-guard "),
+                ("SessionStart", {"source": "startup"}, 0, ", build "),
                 ("PreToolUse", self.LOOK, 0, ""), ("PreToolUse", self.PUSH, 2, "RK_GUARD[ONE_WAY_DOOR_PUSH]"),
                 ("PostToolUse", {**self.LOOK, "tool_response": {"stdout": ""}}, 0, ""),
                 ("PreCompact", {"trigger": "manual"}, 0, "State saved"),
@@ -7613,7 +7614,9 @@ class TestReg065Launcher(unittest.TestCase):
                 ("UserPromptSubmit", {"prompt": "release recovery"}, 0, "recovery"),
                 ("Stop", {"last_assistant_message": "The next step is still open: should I publish?"}, 2, "RK_GUARD[")):
             with self.subTest(event=event, fields=fields):
+                starts.write_text("", encoding="utf-8")
                 answer = self.start(event, **fields)
+                self.assertEqual(starts.read_text(encoding="utf-8"), "x\n")  # an answer is not asked about again
                 self.assertEqual(answer, self.direct(event, **fields))
                 self.assertEqual(answer[0], code)
                 self.assertIn(word, answer[1] + answer[2])
@@ -7642,6 +7645,7 @@ class TestReg065Launcher(unittest.TestCase):
                     else:  # exit code 2 would erase the prompt, stop the compaction or send Claude back to work
                         self.assertEqual((code, out), (1, ""))
                         self.assertIn("Python 3.8", err)
+                        self.assertNotIn("Tell the owner", err)  # it is the owner who sees this one
                         self.assertEqual(err.count("\n"), 1)
 
     def test_reg065_a_switched_off_guard_blocks_nothing_without_a_python_either(self):
@@ -7708,9 +7712,15 @@ class TestReg065Launcher(unittest.TestCase):
         self.assertEqual(sorted(path.name.partition(".")[0] for path in found),
                          ["rk_build", "rk_commit", "rk_git", "rk_guard", "rk_reads", "rk_recovery", "rk_shell",
                           "rk_validate"])
-        for path in found:
-            path.write_bytes(path.read_bytes()[:path.stat().st_size // 2])
-        self.assertEqual(answers("second"), whole)
+        good = {path: path.read_bytes() for path in found}
+        for kind, damaged in (("cut off", lambda data: data[:len(data) // 2]), ("empty", lambda data: b""),
+                              ("zeros", lambda data: data[:16] + bytes(len(data) - 16)),
+                              ("no code", lambda data: data[:16] + marshal.dumps(5)),
+                              ("something else", lambda data: data[:16] + b"no marshal data" * 9)):
+            for path, data in good.items():
+                path.write_bytes(damaged(data))
+            with self.subTest(kind=kind):
+                self.assertEqual(answers(kind), whole)
 
 
 if __name__ == "__main__":

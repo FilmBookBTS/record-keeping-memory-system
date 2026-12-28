@@ -1,5 +1,5 @@
 {
-  "description": "Deterministic rk-guard 1.0.3 hooks (fail-closed PreToolUse, PostToolUse sync & observe-mode tool discovery, PreCompact + fresh/compact SessionStart boot, the owner's release of a recovery at UserPromptSubmit, Stop check of the final reply). PostToolUse and the first PreToolUse entry match only the tools a gate or tracker uses (rk_guard.HANDLED_TOOLS plus mcp__.*); the second PreToolUse entry matches every other tool, which waits only while a recovery after a compaction is open.",
+  "description": "Deterministic rk-guard 1.0.3 hooks (fail-closed PreToolUse, PostToolUse sync & observe-mode tool discovery, PreCompact + fresh/compact SessionStart boot, the owner's release of a recovery at UserPromptSubmit, Stop check of the final reply). PostToolUse and the first PreToolUse entry match only the tools a gate or tracker uses (rk_guard.HANDLED_TOOLS plus mcp__.*); the second PreToolUse entry matches every other tool, which waits only while a recovery after a compaction is open. rk_start.sh starts the hook with the first Python 3.8 or later.",
   "hooks": {
     "PreCompact": [
       {
@@ -7,10 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/rk_guard.py"
-            ],
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rk_start.sh\" PreCompact",
             "timeout": 15
           }
         ]
@@ -22,10 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/rk_guard.py"
-            ],
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rk_start.sh\" SessionStart",
             "timeout": 15
           }
         ]
@@ -36,10 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/rk_guard.py"
-            ],
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rk_start.sh\" UserPromptSubmit",
             "timeout": 15
           }
         ]
@@ -51,10 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/rk_guard.py"
-            ],
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rk_start.sh\" PostToolUse",
             "timeout": 15
           }
         ]
@@ -66,10 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/rk_guard.py"
-            ],
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rk_start.sh\" PreToolUse",
             "timeout": 25,
             "onFailure": "block"
           }
@@ -80,10 +65,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/rk_guard.py"
-            ],
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rk_start.sh\" PreToolUse",
             "timeout": 25,
             "onFailure": "block"
           }
@@ -95,10 +77,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/rk_guard.py"
-            ],
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rk_start.sh\" Stop",
             "timeout": 15
           }
         ]

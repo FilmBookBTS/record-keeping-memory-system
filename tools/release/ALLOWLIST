@@ -54,6 +54,8 @@
 + plugins/rk-guard/hooks/rk_reads.py
 + plugins/rk-guard/hooks/rk_recovery.py
 + plugins/rk-guard/hooks/rk_shell.py
++ plugins/rk-guard/hooks/rk_start.py
++ plugins/rk-guard/hooks/rk_start.sh
 + plugins/rk-guard/skills/record-keeping/SKILL.md
 + plugins/rk-guard/skills/roast/SKILL.md
 + plugins/rk-guard/skills/verify-facts/SKILL.md

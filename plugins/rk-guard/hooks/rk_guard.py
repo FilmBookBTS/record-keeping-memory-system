@@ -300,11 +300,17 @@ def tell(msg: str) -> None:
     ADVISORIES.append("rk-guard: " + msg)
 
 
-def load_part(name: str):
-    """Another file of this hook, from the folder of this one."""
-    spec = importlib.util.spec_from_file_location(name, str(Path(__file__).resolve().with_name(name + ".py")))
+def load_part(name: str, folder: Path | None = None):
+    """Another file of this plugin as a module, from the folder of this one unless another FOLDER is given. A compiled
+    copy that was cut off, as a full disk can leave one, does not count."""
+    path = str((folder or Path(__file__).resolve().parent) / (name + ".py"))
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        code = spec.loader.get_code(name)
+    except Exception:
+        code = spec.loader.source_to_code(spec.loader.get_data(path), path)
+    exec(code, module.__dict__)
     return module
 
 
@@ -2679,11 +2685,7 @@ def bundled_validator() -> tuple | None:
 @functools.lru_cache(maxsize=1)
 def question_rules():
     """The validator beside this hook as a module: it holds the one rule for question ids (REG-066)."""
-    path = Path(__file__).resolve().parent.parent / "validator" / "rk_validate.py"
-    spec = importlib.util.spec_from_file_location("rk_validate", str(path))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_part("rk_validate", Path(__file__).resolve().parent.parent / "validator")
 
 
 # ------------------------------------------------------------------------------------------------ workstream scope
@@ -3091,7 +3093,11 @@ def refuse(found: list, mode: str, ev_meta: dict, st: dict | None = None, incide
         if not hard:
             blocks[key] = min(n + 1, MAX_SOFT_BLOCKS)  # it waits here for a finding that came later
         log_audit({"action": "BLOCKED", "code": code, "hard": hard, "msg": msg, **ev_meta})
-        print(f"RK_GUARD[{code}]: {msg}", file=sys.stderr)
+    said = "\n".join(f"RK_GUARD[{code}]: {msg}" for _, _, code, msg, _ in counted)
+    print(said, file=sys.stderr)
+    if ev_meta["tool"] == "Stop":
+        # Claude Code takes exit code 2 for a missing script when stderr quotes "No such file" and stdout is blank
+        print(json.dumps({"decision": "block", "reason": said}))
     return 2
 
 
