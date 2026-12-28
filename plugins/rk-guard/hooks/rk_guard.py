@@ -139,7 +139,7 @@ ANSWER_ACCEPTED_RE = re.compile(
 )
 ROUTE_RECEIPT_RE = re.compile(r"\bRECEIPT\s+[a-z0-9][a-z0-9_-]*/(\S+)\s+v\d+\s+RECONCILED\s+\S+")
 SOURCE_CITATION_RE = re.compile(
-    r"(SOURCE:\s*records@|PRE-ASK CHECK RUN|CHECKPOINT\b|RECOVERY PACKET|ANSWER_ACCEPTED\s*\(|not checked yet)",
+    r"(SOURCE:\s*records@|PRE-ASK CHECK RUN|CHECKPOINT\b|RECOVERY PACKET|ANSWER_ACCEPTED\s*\()",
     re.I,
 )
 SOURCE_REF_RE = re.compile(r"SOURCE:\s*records@([^\s:]+):([0-9a-f]{4,40})\b", re.I)
@@ -3060,32 +3060,41 @@ def report_recovery(event: str, due: tuple, st: dict, kept: bool, ev_meta: dict)
 
 # ---------------------------------------------------------------------------------------------- gate primitives
 
-def block_or_observe(mode: str, code: str, msg: str, ev_meta: dict, *, hard: bool = False, st: dict | None = None,
-                     incident: str = "") -> int:
-    if mode == "off":
-        return 0
+def refuse(found: list, mode: str, ev_meta: dict, st: dict | None = None, incident: str = "") -> int:
+    """The exit code for a call with the findings FOUND, each (code, text, hard). Every one is counted, logged and
+    said, so that one refusal names all there is to change (REG-068). A soft one refuses the same INCIDENT twice; when
+    no other is left the call passes, and they stay recorded as UNRESOLVED (RK-038)."""
     if mode == "observe":
-        log_audit({"action": "OBSERVE_WOULD_BLOCK", "code": code, "msg": msg, **ev_meta})
+        for code, msg, _ in found:
+            log_audit({"action": "OBSERVE_WOULD_BLOCK", "code": code, "msg": msg, **ev_meta})
+    if mode in ("observe", "off") or not found:
         return 0
-    if not hard and st is not None:
-        # RK-038: the escape hatch is counted per incident, and only for advisory (soft) gates.
-        key = f"{code}:{hashlib.sha256(incident.encode('utf-8')).hexdigest()[:16]}"
-        blocks = st.setdefault("soft_blocks", {})
-        n = int(blocks.get(key, 0))
-        if n >= MAX_SOFT_BLOCKS:
+    blocks = {} if st is None else st.setdefault("soft_blocks", {})
+    mark = hashlib.sha256(incident.encode("utf-8")).hexdigest()[:16]
+    counted = [(f"{code}:{mark}", int(blocks.get(f"{code}:{mark}", 0)), code, msg, hard) for code, msg, hard in found]
+    if all(not hard and n >= MAX_SOFT_BLOCKS for _, n, _, _, hard in counted):
+        unresolved = st.setdefault("unresolved_exceptions", [])
+        for key, _, code, msg, _ in counted:
             blocks.pop(key, None)
-            unresolved = st.setdefault("unresolved_exceptions", [])
             unresolved.append({"code": code, "incident": key, "utc": utc_iso(), "status": "UNRESOLVED"})
-            del unresolved[:-20]
             log_audit({"action": "ESCAPE_HATCH_BYPASS", "code": code, "incident": key, "status": "UNRESOLVED",
                        "msg": msg, **ev_meta})
             print(f"RK_GUARD[{code}] bypassed after {MAX_SOFT_BLOCKS} blocks; recorded as UNRESOLVED ({key}).",
                   file=sys.stderr)
-            return 0
-        blocks[key] = n + 1
-    log_audit({"action": "BLOCKED", "code": code, "hard": hard, "msg": msg, **ev_meta})
-    print(f"RK_GUARD[{code}]: {msg}", file=sys.stderr)
+        del unresolved[:-20]
+        return 0
+    for key, n, code, msg, hard in counted:
+        if not hard:
+            blocks[key] = min(n + 1, MAX_SOFT_BLOCKS)  # it waits here for a finding that came later
+        log_audit({"action": "BLOCKED", "code": code, "hard": hard, "msg": msg, **ev_meta})
+        print(f"RK_GUARD[{code}]: {msg}", file=sys.stderr)
     return 2
+
+
+def block_or_observe(mode: str, code: str, msg: str, ev_meta: dict, *, hard: bool = False, st: dict | None = None,
+                     incident: str = "") -> int:
+    """refuse() for a call with one finding."""
+    return refuse([(code, msg, hard)], mode, ev_meta, st, incident)
 
 
 # --------------------------------------------------------------------------------------------------- handlers
@@ -3390,7 +3399,7 @@ def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, sh
     # that says what cannot be restored (REG-059); after that, the first owner message must say the context was
     # compacted unless a notice already did.
     pending = recovery_obligations(st)
-    announces = False
+    announces, found = False, []
     if pending:
         if says_what_is_lost(text, st) and not st.get("lost_sent") and ev_meta["agent_id"] == "main":
             return 0  # word for word a text of rk_recovery.py: there is nothing in it for the other gates
@@ -3406,12 +3415,11 @@ def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, sh
                 f"\"{NOTICE_EXAMPLE}\"", st, mode, ev_meta, message=True)
         announces = True
     elif not st.get("compaction_announced", True):
-        if not COMPACTION_ANNOUNCE_RE.search(text):  # REG-052: "the compact version" is not an announcement
-            return block_or_observe(mode, "COMPACTION_ANNOUNCE",
-                                    "Compaction occurred. Say in one line of this message that the context was "
-                                    "compacted.", ev_meta, hard=True)
-        announces = True
-    rc = check_reply_gates(text, cwd, st, mode, ev_meta, shell)
+        announces = bool(COMPACTION_ANNOUNCE_RE.search(text))  # REG-052: "the compact version" is not an announcement
+        if not announces:
+            found.append(("COMPACTION_ANNOUNCE", "Compaction occurred. Say in one line of this message that the "
+                          "context was compacted.", True))
+    rc = refuse(found + reply_findings(text, cwd, st, ev_meta, shell), mode, ev_meta, st, text)
     if rc == 0 and announces:
         st["compaction_announced"] = True  # only a message that passed every gate counts as the notice
     return rc
@@ -3427,9 +3435,26 @@ def has_receipt(text: str) -> bool:
     return any(question_rules().question_prefix(qid) for qid in ids)
 
 
-def check_reply_gates(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, shell: str) -> int:
+def asked_for(text: str) -> str:
+    """The part of a reply in which Gate 2C looks for finished items: all of it when it asks for something. Where it
+    also says of something that it is done, only the sentences that ask and do not say so (REG-068)."""
+    asks, done = [re.compile(rf"\b(?:{words})\b", re.I) for words in (
+        "please|you need to|still need to|finish|complete|run|do", "already done|marked done|completed")]
+    if not asks.search(text) or not done.search(text):
+        return text if asks.search(text) else ""
+    return "\n".join(s for s in re.split(r"(?<=[.!?;])\s+|\n+", text) if asks.search(s) and not done.search(s))
+
+
+def in_short(items: list, most: int = 4) -> str:
+    """The first of ITEMS, and how many more there are."""
+    return "; ".join(items[:most]) + f" and {len(items) - most} more" * (len(items) > most)
+
+
+def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> list:
+    """What Gate 2 finds in a reply, for refuse(). Each part looks at it, whatever another one has found (REG-068)."""
     if not rk_enabled(cwd):
-        return 0
+        return []
+    found = []
 
     # Gate 2A: Reconciled / accepted Q&A claims MUST cite a structured owning-thread receipt (08_PROTOCOL, RK-039)
     if claims_reconciled(text):
@@ -3439,84 +3464,219 @@ def check_reply_gates(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, s
         except Exception as e:  # noqa: BLE001 - whatever went wrong, the receipt was not checked
             receipt, unread = False, f" {RULES_UNREAD} ({type(e).__name__})"
         if not receipt:
-            return block_or_observe(
-                mode, "RECEIPT_REQUIRED",
+            found.append((
+                "RECEIPT_REQUIRED",
                 "Cannot claim routed Q&A is reconciled/accepted without quoting "
                 "ANSWER_ACCEPTED(QID,version,owner,remaining,receipt_ref) or the route_answer.py "
                 "'RECEIPT <workstream>/<QID> v<N> RECONCILED <ref>' line for a workstream's question "
-                f"(08_MINIMAL_OPERATIONAL_PROTOCOL).{unread}", ev_meta, hard=True)
+                f"(08_MINIMAL_OPERATIONAL_PROTOCOL).{unread}", True))
 
     # Gate 2C: Anti-T1 DONE check (RK-037): structured item IDs block; ambiguous wording is advisory only
-    scope = resolve_workstream_scope(cwd, st, shell)
-    if re.search(r"\b(please|you need to|still need to|finish|complete|run|do)\b", text, re.I) and not re.search(
-            r"\b(already done|marked done|completed)\b", text, re.I):
-        blocking, advisory = match_done_items(text, cwd, scope)
-        if blocking:
-            label, why = blocking[0]
-            return block_or_observe(
-                mode, "DONE_ITEM_REASK",
-                f"Reply instructs owner to act on {why}, which is marked DONE in STATE.md. Check STATE.md "
-                "and remove or clarify.", ev_meta, hard=False, st=st, incident=text)
-        for label, why in advisory[:3]:
-            advise("DONE_ITEM_POSSIBLE", f"{why}. If the reply re-asks finished work, check STATE.md first.",
-                   ev_meta)
+    scope, asked = resolve_workstream_scope(cwd, st, shell), asked_for(text)
+    blocking, advisory = match_done_items(asked, cwd, scope) if asked else ([], [])
+    if blocking:
+        found.append((
+            "DONE_ITEM_REASK",
+            f"Reply instructs owner to act on what STATE.md marks as DONE: {in_short([why for _, why in blocking])}. "
+            "Check STATE.md and remove or clarify.", False))
+    for label, why in advisory[:3]:
+        advise("DONE_ITEM_POSSIBLE", f"{why}. If the reply re-asks finished work, check STATE.md first.", ev_meta)
 
-    # Gate 2D (REG-055): each live-state claim needs a read of that system that supports it. Gate 2B still runs, so
-    # one reply reports every finding; each is counted and logged on its own.
-    rc = 0
+    # Gate 2D (REG-055): each live-state claim needs a read of that system that supports it.
     unread = check_live_claims(text, st, cwd)
     if unread:
         listed = " ".join(f"({i}) \"{c}\": {why}." for i, (c, why) in enumerate(unread[:4], 1))
         more = f" And {len(unread) - 4} more." if len(unread) > 4 else ""
-        rc = block_or_observe(
-            mode, "LIVE_STATE_UNCHECKED",
+        found.append((
+            "LIVE_STATE_UNCHECKED",
             f"No live read in this session supports {len(unread)} claim(s): {listed}{more} Read the system itself with "
             f"one plain GET and nothing else on the line, for example gh api repos/OWNER/REPO/pulls/N --jq "
             f"'{PR_JQ}' or, for CI, gh api repos/OWNER/REPO/commits/SHA/check-runs --jq '{CI_JQ}'. Then say what "
-            "the read shows. Records, threads and chat posts are history and never count.",
-            ev_meta, hard=False, st=st, incident=text)
-    return max(rc, check_status_evidence(text, cwd, st, mode, ev_meta, scope))
+            "the read shows. Records, threads and chat posts are history and never count.", False))
+    return found + status_findings(text, cwd, st, scope)
 
 
-def check_status_evidence(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, scope: str | None) -> int:
+# What "not checked yet" excuses in Gate 2B (REG-068): the statement it stands in or right behind, and no other one.
+_END_RE = LazyRe(  # of a sentence, but not "e.g." or the number of an item, as in "Next steps: 1. the logo"
+    r"(?<=[.!?])(?<!\b[ei]\.[ge]\.)(?<![:;,)]\s\d\.)[)\]\"'\u201d\u2019*`]*\s+", re.I)
+_PART_RE = LazyRe(  # what stands between two parts of a sentence, or between two sentences: a line break
+    r"(\n|,\s+|;\s*|(?<!source):[*`]*\s+|\s*[()|]\s*|\s*[\u2013\u2014]\s*|\s+-+\s+|"
+    r"\s+(?:and|or|then|so|but|while|because|since|although|though)\s+)", re.I)
+_GOES_ON = frozenset((",", "(", ")", "|", "-", "\u2013", "\u2014", "and", "or", "then", "so"))
+_ASIDE_RE = LazyRe(  # "which I have", "both", "going by STATE.md", "in this session"
+    r"(?:\W|\b(?:and|but|so|still|also|status|this|that|it|which|these|those|they|them|both|all|of|i|we|is|are|was|"
+    r"were|has|have|today|(?:source|per|according\s+to|going\s+by|as\s+of)\b.*|"
+    r"(?:from|by|in|on|since|against|with)\s+(?:(?:the|this|my|our)\s+)*(?!this\b)\w+))*", re.I | re.S)
+_VERB = (r"(?:(?:is|are|was|were|has|have|had|does|do|did|must|should|would|could|need)(?:n['\u2019]t)?|will|can|may|"
+         r"might|needs|remains?|cannot|won['\u2019]t)")
+_OWN_VERB_RE = LazyRe(rf"\w\W+{_VERB}\b", re.I)
+_NO_SUBJECT_RE = LazyRe(  # "is late", "which is late", "which I have", but not "is it late" or "which one is late"
+    rf"\W*(?:still|{_VERB}(?!\s+(?:i|you|we|they|he|she|it|there)\b)|"
+    rf"(?:which|that|who)\s+(?:still|i|we|{_VERB}))\b", re.I)
+_NAME_RE = LazyRe(r"\W*(?:(?:the|an?|our|my|your|its|their|this|that|these|those)\b|[A-Z0-9])")
+_TAKES_MORE_RE = LazyRe(  # "please finish the copy, the banner" is one statement, "the copy is late, the banner" two
+    r"\b(?:please|(?:needs?|has|have)\s+to|should|must|next\s+steps?|current\s+status|where\s+we\s+are|threads)\b",
+    re.I)
+_WHETHER_RE = LazyRe(r"(?:whether|if|what|which|who|when|where|how|why)\b", re.I)
+_SMALL_WORD_RE = LazyRe(r"\W|\b(?:the|our|your|my|is|are|and|here)\b", re.I)
+_LEAD_RE = LazyRe(r"(?:(?:[-*+\u2022]|\d+[.)]|#+) )*")
+_HEADING_RE = LazyRe(r".*:[ *`]*|\*\*[^*]+\*\*")  # "Next steps:", "**Next steps**"
+_CODE_RE = LazyRe(r"```.*?(?:```|\Z)|`[^`\n]*`", re.S)
+_QUESTION_MARK_RE = LazyRe(r"\?(?![\w=&/%#+])")  # not the "?" in an address
+
+
+def _as_asterisks(m) -> str:
+    """The underscores of "_not checked yet_", but not that of my_shop."""
+    inside = m.string[m.start() - 1:m.start()].isalnum() and m.string[m.end():m.end() + 1].isalnum()
+    return m.group() if inside else "*" * len(m.group())
+
+
+def _only_an_aside(part: str) -> bool:
+    """No statement: no word, only "not checked yet" itself, or words such as "which I have" or "from memory"."""
+    return not (STATUS_CLAIM_RE.search(part) or "?" in part and re.search(r"\w", part)) and bool(
+        _ASIDE_RE.fullmatch(_QUALIFIER_RE.sub(" ", part)))
+
+
+def _only_a_phrase(part: str) -> bool:
+    """Only words such as "current status" or "is still open"."""
+    return not _SMALL_WORD_RE.sub("", STATUS_CLAIM_RE.sub(" ", part))
+
+
+def _is_clause(part: str) -> bool:
+    """Whether PART says something by itself. "the banner", "late" and "is still open" go on with what is before."""
+    return not _NO_SUBJECT_RE.match(part) and bool(
+        _OWN_VERB_RE.search(part) or STATUS_CLAIM_RE.search(part) and not _only_a_phrase(part))
+
+
+def _question(sentence: list) -> int:
+    """The part of a SENTENCE in which the question begins with which it ends; behind the last one if there is none."""
+    subject = False  # whether the part before this one needs a verb, as in "the logo", "is late"
+    for i, part in enumerate(sentence if "?" in re.match(r"\W*", "".join(sentence)[::-1]).group() else ()):
+        if not _only_an_aside(part):
+            verb = _NO_SUBJECT_RE.match(part)
+            if _QUESTION_START_RE.search(part) and not (subject and verb) and not _only_a_phrase(part):
+                return i
+            subject = not verb and not _is_clause(part)
+    return len(sentence)
+
+
+def _unexcused(line: str) -> list:
+    """What is left of the sentences of LINE without the statements that say "not checked yet"."""
+    line = _END_RE.sub("\n", line + " ")
+    if not _QUALIFIER_RE.search(line):
+        return [sentence for sentence in line.split("\n") if re.search(r"\w", sentence)]
+    bits = _PART_RE.split(line)
+    parts, marks = bits[::2], ["", *(mark.strip(" *`\n").lower() for mark in bits[1::2]), ""]  # marks: before a part
+    aside, gone = [_only_an_aside(part) for part in parts], [False] * len(parts)
+    if line.startswith("|") and any(a and _QUALIFIER_RE.search(part) for a, part in zip(aside, parts)):
+        return []  # a row of a table is one statement
+    begins = [i for i, mark in enumerate(marks) if not mark]
+    sentences, last = list(zip(begins, begins[1:])), None
+    for low, high in sentences:
+        question = low + _question(parts[low:high])
+        for i in range(low, high):
+            if not aside[i]:
+                last = i, low, question
+            if gone[i] or not _QUALIFIER_RE.search(parts[i]):  # gone: all that follows it was looked at
+                continue
+            gone[i], m = True, i + 1
+            while m != question and marks[m] in _GOES_ON | {":"} and (  # "the launch (not checked yet) is open"
+                    _NO_SUBJECT_RE.match(parts[m]) or _WHETHER_RE.match(parts[m])):
+                gone[m] = True
+                m += 1
+            if marks[i + 1] == ":" or not last:
+                continue  # the words belong to what follows them
+            j, begin, asks = last
+            if gone[j] or begin != low and not all(aside[low:high]):
+                continue  # they belong to the statement they stand in
+            label = ":" in marks[j + 1:i + 1]  # "current status and next steps: not checked yet"
+            if asks <= j:
+                j = asks
+            while m == i + 1 and j != asks and marks[j] in _GOES_ON and not gone[j - 1] and (
+                    _only_a_phrase(parts[j - 1]) if label else not _is_clause(parts[j]) and (
+                        not _NAME_RE.match(parts[j]) or not _is_clause(parts[j - 1])
+                        or _TAKES_MORE_RE.search(parts[j - 1]))):
+                j -= 1
+                if _NO_SUBJECT_RE.match(parts[j + 1]) and not _NO_SUBJECT_RE.match(parts[j]):
+                    break  # "the logo", "is still open"
+            gone[j:i] = [True] * (i - j)
+
+    left = []
+    for low, high in sentences:
+        clear, run = any(gone[low:high]), ""
+        for i in reversed(range(low, high)):  # what stands before a colon goes by all that follows it
+            gone[i] = gone[i] or clear and marks[i + 1] == ":"
+            clear = clear and (gone[i] or aside[i])
+        for i in range(low, high):
+            if run and gone[i]:
+                left.append(run)
+                run = ""
+            elif run:
+                run += bits[2 * i - 1] + parts[i]
+            elif not gone[i] and not aside[i]:
+                run = parts[i]
+        left += [run] * bool(run)
+    return left
+
+
+def open_statements(text: str) -> list:
+    """The statements and questions of a reply for which Gate 2B wants a source, without those that say "not checked
+    yet". A heading goes by the list or the paragraph below it. Code and quoted lines state and ask nothing."""
+    text = _CODE_RE.sub(lambda m: " " if m.group().startswith("```") else m.group().replace("?", ""), text)
+    found, here, below = [], None, None  # whether nothing is left of the paragraph a line is in, and of the next
+    under = lead = ""  # the line below it, and how that begins
+    for whole in reversed([" ".join(line.split()) for line in text.splitlines()]):
+        if whole.startswith(">"):
+            continue
+        if whole:
+            lead = _LEAD_RE.match(whole).group()
+            line = whole[len(lead):]
+            left = _unexcused(line)
+            if left and (below if here is None else here) and (
+                    "#" in lead or _HEADING_RE.fullmatch(line) or not lead and _only_a_phrase(line)
+                    or "|" in under and not under.strip("|:- ")):  # the names of the columns of a table
+                left.pop()
+            if re.search(r"\w", line):
+                here = here is not False and not left
+            found += [s for s in reversed(left) if STATUS_CLAIM_RE.search(s) or _QUESTION_MARK_RE.search(s)]
+        elif not lead or "#" in lead:  # an empty line above an item of a list separates nothing
+            here, below = None, below if here is None else here
+        under = whole
+    return [s.strip(" ,;:.|*`")[:120] for s in reversed(found)]
+
+
+def status_findings(text: str, cwd: str, st: dict, scope: str | None) -> list:
     # Gate 2B: Anti-T1 unchecked status / next-step / owner-question gate
-    needs_evidence = bool(STATUS_CLAIM_RE.search(text)) or ("?" in text and len(text.strip()) > 30)
-    if not needs_evidence:
-        return 0
-    if re.search(r"\bnot checked yet\b", text, re.I):
-        return 0
+    if not STATUS_CLAIM_RE.search(text) and not ("?" in text and len(text.strip()) > 30):
+        return []
+    marked = re.sub("_+", _as_asterisks, text)
+    left = open_statements(marked)
+    if not left and _QUALIFIER_RE.search(marked):
+        return []
+    which = "Unchecked: " + in_short([f'({i}) "{s}"' for i, s in enumerate(left, 1)]) + ". " if left else ""
+    say = "'not checked yet' in each statement that you did not check, or right behind it"
 
     if has_records_dir(cwd):
         fresh_check = is_fresh(st.get("last_check_utc"))
         if fresh_check and scope and st.get("last_check_scope") not in (scope, "shared", None):
             fresh_check = False  # RK-036: a check of another workstream says nothing about this one
-        has_cite = bool(SOURCE_CITATION_RE.search(text))
-        if not fresh_check or not has_cite:
-            return block_or_observe(
-                mode, "UNCHECKED_STATUS_OR_QUESTION",
-                "Run ask_once_check.sh / read records/ first and cite 'SOURCE: records@<branch>:<sha>' (or say "
-                "'not checked yet').", ev_meta, hard=False, st=st, incident=text)
+        if not fresh_check or not SOURCE_CITATION_RE.search(text):
+            return [("UNCHECKED_STATUS_OR_QUESTION",
+                     f"{which}Run ask_once_check.sh / read records/ first and cite 'SOURCE: records@<branch>:<sha>', "
+                     f"or say {say}.", False)]
         m = SOURCE_REF_RE.search(text)
         if m:
             cited = m.group(2).lower()
             known = [s.lower() for s in (st.get("last_check_sha"), get_git_head(cwd)) if s]
             if known and not any(k.startswith(cited) or cited.startswith(k) for k in known):
-                return block_or_observe(
-                    mode, "SOURCE_REVISION_MISMATCH",
-                    f"The reply cites records@{m.group(1)}:{cited}, but the records were read at "
-                    f"{known[0]}. Cite the revision you actually read (or re-read).", ev_meta, hard=False, st=st,
-                    incident=text)
-    else:
-        # No-repo Coordinator mode
-        fresh_thread = is_fresh(st.get("last_thread_read_utc"))
-        has_cite = bool(SOURCE_CITATION_RE.search(text))
-        if not fresh_thread or not has_cite:
-            return block_or_observe(
-                mode, "COORDINATOR_UNCHECKED_REPLY",
-                "Coordinator has no local repo: read the Standing Records Thread / owning worker first and quote its "
-                "SOURCE:/PRE-ASK CHECK RUN/ANSWER_ACCEPTED line, or say 'not checked yet'.",
-                ev_meta, hard=False, st=st, incident=text)
-    return 0
+                return [("SOURCE_REVISION_MISMATCH",
+                         f"The reply cites records@{m.group(1)}:{cited}, but the records were read at "
+                         f"{known[0]}. Cite the revision you actually read (or re-read).", False)]
+    elif not is_fresh(st.get("last_thread_read_utc")) or not SOURCE_CITATION_RE.search(text):
+        return [("COORDINATOR_UNCHECKED_REPLY",  # No-repo Coordinator mode
+                 f"{which}Coordinator has no local repo: read the Standing Records Thread / owning worker first and "
+                 f"quote its SOURCE:/PRE-ASK CHECK RUN/ANSWER_ACCEPTED line, or say {say}.", False)]
+    return []
 
 
 def texts_in(value) -> list:
@@ -3738,12 +3898,11 @@ def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str,
         text = str(ti.get(MESSAGE_FIELDS[tool]) or "")
         if tool in POST_MSG_TOOLS:
             return check_reply_text(text, home, st, mode, ev_meta, cwd)
+        found = reply_findings(text, home, st, ev_meta, cwd)
         if tool != TO_COORDINATOR and not st.get("compaction_announced", True):
-            return block_or_observe(
-                mode, "COMPACTION_ANNOUNCE",
-                "Compaction occurred. Send the one-line compaction notice as a message of its own first: "
-                f"\"{NOTICE_EXAMPLE}\"", ev_meta, hard=True)
-        rc = check_reply_gates(text, home, st, mode, ev_meta, cwd)
+            found.insert(0, ("COMPACTION_ANNOUNCE", "Compaction occurred. Send the one-line compaction notice as a "
+                             f"message of its own first: \"{NOTICE_EXAMPLE}\"", True))
+        rc = refuse(found, mode, ev_meta, st, text)
         if rc != 0:
             return rc
 
