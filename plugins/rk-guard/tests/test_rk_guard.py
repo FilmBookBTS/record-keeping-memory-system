@@ -8,7 +8,9 @@ measured speed: measure with tests/bench_hooks.py (Codex RK-068).
 Self-contained: it needs only this plugin folder, so it passes from the standalone rk-guard ZIP (Codex RK-066).
 """
 from __future__ import annotations
+import contextlib
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -4795,6 +4797,164 @@ class TestReg058CommitGate(unittest.TestCase):
                               ("x \"$(echo a b)\"", False), ("V='a b'; W=$V; x \"$W\"", False)]:
             with self.subTest(text=text):
                 self.assertEqual(reader.read(text, folder="/w").differs, differs)
+
+
+# --------------------------------------------------------------------------- REG-066: one rule for question ids
+
+class TestReg066QuestionIds(unittest.TestCase):
+    """REG-066: rk_validate.py alone says what a question id is. This class tests what the hook does with it: a message
+    to a worker thread names the questions of one workstream, and a receipt names a valid question. The starter's tests
+    cover route_answer.py, and tests/test_repository.py puts the same ids through every tool."""
+
+    REGISTRY = ("| Slug | Prefix | Status |\n|---|---|---|\n| `example-store` | `ST` | Active |\n"
+                "| `example-podcast` | `POD` | Active |\n| `budget` | `FY26` | Active |\n")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="rk_qid_"))
+        cls.kept, cls.registry, cls.plain = cls.tmp / "kept", cls.tmp / "registry", cls.tmp / "plain"
+        for folder in (cls.kept / "records", cls.registry / "records", cls.plain):
+            folder.mkdir(parents=True)
+        (cls.registry / "records" / "REGISTRY.md").write_text(cls.REGISTRY, encoding="utf-8")
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith(("RK_", "CLAUDE"))}
+        cls.env.update(RK_STATE_DIR=str(cls.tmp / "state"), RK_MARKER_PATH=str(cls.tmp / "none"),
+                       CLAUDE_CODE_REMOTE="true")
+        cls.module = _load_hook_module()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def hook(self, tool, tool_input, folder=None):
+        """(exit code, message) of the hook before a tool call in FOLDER: one with records and no registry, unless
+        another one is given."""
+        said = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stderr(said):
+            code = self.module.handle_pretool({"tool_name": tool, "tool_input": tool_input}, {}, "s", "main",
+                                              str(folder or self.kept), "enforce")
+        return code, said.getvalue()
+
+    def dispatch(self, blocked, messages, folder=None):
+        """Every one of MESSAGES (a text, or a whole tool input) to a worker thread is blocked, or none of them."""
+        for message in messages:
+            with self.subTest(message=message, folder=(folder or self.kept).name):
+                given = message if isinstance(message, dict) else {"thread_id": "cmsg_1", "text": message}
+                code, said = self.hook("mcp__hearthbot__message_thread", given, folder)
+                self.assertEqual(code, 2 if blocked else 0, said or "not blocked")
+                self.assertIn("RK_GUARD[COMBINED_QID_DISPATCH]" if blocked else "", said)
+
+    # ---- the dispatch gate
+
+    def test_reg066_dispatch_blocks_every_mixed_namespace(self):
+        """1.0.3 saw only prefixes of two or more capitals, and none at the start of a line."""
+        for text, names in (("UI2-Q1: colour. QA-Q1: test plan.", ("QA, UI2", "UI2-Q1", "QA-Q1")),
+                            ("A-Q1: x. ST-Q1: y.", ("A, ST",)), ("G3D-Q1: x. P1-Q1: y.", ("G3D, P1",)),
+                            ("Q-01: x. ST-Q1: y.", ("ST, root", "Q-01")), ("st-q1: x. POD-Q2: y.", ("POD, ST", "st-q1")),
+                            ("The answers:\nPOD-Q1: yes\nST-Q3: no", ("POD, ST",))):
+            with self.subTest(text=text):
+                rc, _, err = run_hook({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.kept),
+                                       "tool_name": "mcp__hearthbot__send_to_thread",
+                                       "tool_input": {"thread_id": "t", "message": text}}, str(self.kept),
+                                      {"RK_STATE_DIR": str(self.tmp / "state"), "CLAUDE_CODE_REMOTE": "true"})
+                self.assertEqual(rc, 2, err)
+                for name in names:
+                    self.assertIn(name, err)
+        self.dispatch(False, ["ST-Q1 and ST-Q01 are one question", "ST-Q1: yes\nST-Q2: no\nst-q3: later",
+                              "Q-01: yes. Q-2: no.", "UI2-Q1\nUI2-Q2", "ST-Q1 to ST-Q3, or ST-Q1-Q3, or ST-Q-4"])
+
+    def test_reg066_dispatch_reads_every_text_of_the_message(self):
+        lines = "The answers:\n{}: yes\n{}: no"
+        self.dispatch(True, [
+            {"text": "ST-Q1", "title": "POD-Q1"}, {"parts": [{"text": "ST-Q1"}, {"text": ["POD-Q1"]}]},
+            {"answers": {"ST-Q1": "yes", "POD-Q1": "no"}}, {"batch": json.dumps({"text": lines.format("ST-Q1", "POD-Q1")})},
+            "**ST-Q1** and _POD-Q2_", "`ST-Q1`, (POD-Q2)", "ST-Q1/POD-Q2", "ST-Q1\tPOD-Q2", "ST-Q1\r\nPOD-Q2",
+            "example-store/ST-Q1 v1, example-podcast/POD-Q2 v1", "docs/ST-Q1.md, docs/POD-Q2.md",
+            "ST\u2011Q1 and POD\u2011Q2", "ST\u2013Q1 and POD-Q2", "ST-Q-1 and POD-Q-2", "ST-q1 and Pod-Q2"])
+        self.dispatch(False, [{"batch": json.dumps({"text": lines.format("ST-Q1", "ST-Q2")})}, {"text": None, "n": 1}])
+
+    def test_reg066_a_quarter_or_a_file_name_is_no_question(self):
+        """The owner's own words may stand in a dispatch, so what only looks like an id has to pass."""
+        self.dispatch(False, [f"ST-Q3: \"{words}\"" for words in (
+            "launch it mid-Q2", "We ship in Q1-Q2", "the FY26-Q1 budget", "FY2026-Q4", "H1-Q2", "pre-q4", "late-Q3",
+            "the R&D-Q2 plan", "2026-Q1", "Q3 and Q4", "MARKETING-Q1", "see docs/plan-q3.pdf", "plan-q3.pdf",
+            "https://example.com/blog/okrs-q2", "https://example.com/view?doc=plan-q3", "big-plan-q3-final",
+            "plan-q3_v2")])
+        self.dispatch(True, ["ST-Q3 is for MID-Q2", "ST-Q3: see docs/PLAN-Q3.pdf", "ST-Q3 beside pod-q4.",
+                             "ST-Q3 (pod-q1)", "ST-Q3: mid-Q12"])
+
+    def test_reg066_the_registry_says_which_prefixes_are_known(self):
+        """With records/REGISTRY.md at hand, small letters are read as an id only for a registered prefix, and a
+        registered prefix counts wherever it stands."""
+        self.dispatch(True, ["FY26-Q1 and ST-Q3", "docs/st-q1.md and POD-Q2", "st-q1 and pod-q2", "q-01 and st-q1",
+                             "UI2-Q1 and QA-Q1"], self.registry)
+        self.dispatch(False, ["sales-q1 and ST-Q3", "ST-Q3 mid-Q2", "st-q1 and st-q2"], self.registry)
+
+    def test_reg066_without_records_only_ids_in_capitals_count(self):
+        """The gate also runs where nobody keeps records: there a mail about sales-q1 and budget-q1 is just a mail."""
+        self.dispatch(False, ["sales-q1 and budget-q1", "st-q1 and POD-Q2", "q-1 and st-q1"], self.plain)
+        self.dispatch(True, ["ST-Q1 and POD-Q2", "ST-Q1\nPOD-Q2", "UI2-Q1 and QA-Q1", "Q-01 and ST-Q1"], self.plain)
+
+    def test_reg066_every_dispatch_that_103_blocked_stays_blocked(self):
+        rng = random.Random(66)
+        ids = ("ST-Q1", "POD-Q2", "REG-Q1", "FY-Q1", "MID-Q2", "FY26-Q1", "Q-01", "st-q1", "Q1-Q2", "X-Q1", "AB")
+        between = ("\n", " ", "/", "\\", "\\n", "-", "_", "&", ".", "\u2013", "\u00e9", '"', "a", "7", ", ", "")
+        old = re.compile(r"\b([A-Z]{2,8})-Q\d+\b")
+        seen = 0
+        for _ in range(2500):
+            text = "".join(rng.choice(ids) + rng.choice(between) for _ in range(rng.randint(2, 6)))
+            given = {"thread_id": "t", "text": text}
+            if len(set(old.findall(json.dumps(given, ensure_ascii=False)))) > 1:
+                seen += 1
+                for folder in (self.kept, self.registry, self.plain):
+                    self.assertEqual(self.hook("mcp__hearthbot__message_thread", given, folder)[0], 2, (text, folder))
+        self.assertGreater(seen, 400)
+
+    def test_reg066_a_dispatch_waits_when_the_rules_are_missing_or_broken(self):
+        for name, text in (("missing", None), ("broken", "x = (")):
+            alone = self.tmp / name
+            shutil.copytree(HOOK_SCRIPT.parent.parent, alone, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+            (alone / "validator" / "rk_validate.py").unlink()
+            if text:
+                (alone / "validator" / "rk_validate.py").write_text(text, encoding="utf-8")
+            receipt = "Reconciled: ANSWER_ACCEPTED(ST-Q1,v1,example-store,0,cmsg_1)"
+            for tool, message, code in (("message_thread", "ST-Q1: yes", "DISPATCH_NOT_CHECKED"),
+                                        ("post_message", receipt, "RECEIPT_REQUIRED"), ("post_message", "Thank you.", "")):
+                with self.subTest(name=name, tool=tool, message=message):
+                    p = subprocess.run([sys.executable, str(alone / "hooks" / "rk_guard.py")], input=json.dumps(
+                        {"hook_event_name": "PreToolUse", "session_id": "m", "cwd": str(self.kept),
+                         "tool_name": "mcp__hearthbot__" + tool, "tool_input": {"text": message}}), cwd=str(self.kept),
+                        capture_output=True, text=True, timeout=60, env=self.env)
+                    self.assertEqual(p.returncode, 2 if code else 0, p.stderr)
+                    if code:
+                        self.assertIn(f"RK_GUARD[{code}]", p.stderr)
+                        self.assertIn("rk_validate.py", p.stderr)
+
+    # ---- receipts and the rule itself
+
+    def test_reg066_a_receipt_names_a_valid_question(self):
+        for blocked, ids in ((False, ("ST-Q1", "ST-Q01", "ST-Q0", "A-Q1", "UI2-Q1", "FY26-Q1", "ABCDEFGH-Q1")),
+                             (True, ("REG-Q1", "D-Q1", "Q-Q1", "BF-Q1", "V-Q1", "ABCDEFGHI-Q1", "Q-01", "st-q1", "ST-D1"))):
+            for qid in ids:
+                for receipt in (f"ANSWER_ACCEPTED({qid},v1,example-store,0,cmsg_1)",
+                                f"RECEIPT example-store/{qid} v1 RECONCILED cmsg_1"):
+                    with self.subTest(receipt=receipt):
+                        code, said = self.hook("mcp__hearthbot__post_message", {"text": "Reconciled.\n" + receipt})
+                        self.assertEqual(code, 2 if blocked else 0, said or "not blocked")
+                        self.assertIn("RK_GUARD[RECEIPT_REQUIRED]" if blocked else "", said)
+        both = "Reconciled.\nRECEIPT x/REG-Q1 v1 RECONCILED a\nRECEIPT example-store/ST-Q1 v1 RECONCILED cmsg_1"
+        self.assertEqual(self.hook("mcp__hearthbot__post_message", {"text": both})[0], 0)
+
+    def test_reg066_the_validator_prints_the_rule(self):
+        p = subprocess.run([sys.executable, "-I", str(HOOK_SCRIPT.parent.parent / "validator" / "rk_validate.py"),
+                            "grammar", "--json"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rule = json.loads(p.stdout)
+        self.assertEqual(rule["grammar"], "qid/1")
+        self.assertEqual(rule["reserved_prefixes"], ["BF", "D", "Q", "REG", "V"])
+        for text, valid in (("ST-Q1", True), ("A1B2C3D4-Q12", True), ("st-Q1", False), ("ABCDEFGHI-Q1", False)):
+            self.assertEqual(bool(re.fullmatch(rule["workstream_question"], text)), valid, text)
+        self.assertTrue(re.fullmatch(rule["root_question"], "Q-01"))
+        self.assertFalse(re.fullmatch(rule["root_question"], "ST-Q1"))
 
 
 if __name__ == "__main__":

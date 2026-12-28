@@ -1319,6 +1319,94 @@ class TestStage7ReceiptLifecycle(Base):
         self.assertEqual(r.returncode, 0, r.stdout)
 
 
+# --------------------------------------------------------------------------- one question-id rule (REG-066)
+
+class TestReg066QuestionIds(Base):
+    """REG-066: rk_validate.py says what a question id is. route_answer.py wrote ids that check_records.sh then refused."""
+
+    ra = TestStage7ReceiptLifecycle.ra
+    ws_bytes = TestStage7ReceiptLifecycle.ws_bytes
+    WS = "example-store"
+    COMMANDS = (("ask", "--question", "Which?"), ("capture", "--answer", "Blue", "--ref", "cmsg_1"),
+                ("authorize", "--ref", "cmsg_2"), ("withdraw", "--ref", "cmsg_3"))
+
+    def refused(self, repo, qid, words=""):
+        """No command takes QID for the store, and none changes a file."""
+        before = self.ws_bytes(repo, self.WS)
+        for command, *more in self.COMMANDS:
+            with self.subTest(qid=qid, command=command):
+                r = run([sys.executable, "-I", "records/tools/route_answer.py", command, self.WS, qid, *more], repo)
+                self.assertIn(r.returncode, (2, 3), r.stdout + r.stderr)
+                self.assertIn("REFUSED: ", r.stderr)
+                self.assertIn(words, r.stderr)
+                self.assertEqual(self.ws_bytes(repo, self.WS), before, "a refused command changed files")
+
+    def test_reg066_router_refuses_ids_the_validator_rejects(self):
+        repo = self.make_repo_copy()
+        for qid in ("POD-Q9", "XX-Q5"):
+            self.refused(repo, qid, "ST-Q")       # it names the ids that belong to this workstream
+        for qid in ("REG-Q1", "D-Q2", "Q-Q1", "BF-Q1", "V-Q1", "ABCDEFGHI-Q1", "st-q1", "Q-01", "ST-D1", "ST-Q1\n", " ST-Q1",
+                    "`ST-Q1`", "ST-Q"):
+            self.refused(repo, qid)
+        self.ra(repo, "ask", self.WS, "ST-Q0", "--question", "Zero?")
+        self.ra(repo, "ask", "example-podcast", "POD-Q9", "--question", "Which guest?")
+        self.commit(repo)
+        r = self.check(repo)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_reg066_router_reads_the_prefix_from_the_registry(self):
+        repo = self.make_repo_copy()
+        registry = repo / "records" / "REGISTRY.md"
+        text = registry.read_text(encoding="utf-8")
+        for change, ids, words in (
+                (("| `ST` |", "| `UI2` |"), ("ST-Q1",), "UI2-Q"),
+                (("| `ST` |", "| `REG` |"), ("ST-Q1", "REG-Q1"), "REGISTRY.md"),       # a reserved prefix is none
+                (("| `ST` |", "| |"), ("ST-Q1",), "REGISTRY.md"),
+                (("| `example-store` | `ST` |", "| `another-store` | `ST` |"), ("ST-Q1",), "REGISTRY.md")):
+            self.assertIn(change[0], text)
+            registry.write_text(text.replace(*change), encoding="utf-8")
+            for qid in ids:
+                self.refused(repo, qid, "" if qid == "REG-Q1" else words)
+        registry.write_text(text.replace("| `ST` |", "| `UI2` |"), encoding="utf-8")
+        self.ra(repo, "ask", self.WS, "UI2-Q1", "--question", "Which colour?")
+        # A registry from before 1.0.3 has no Prefix column, so any valid prefix may be right.
+        registry.write_text("| Slug | Workstream | Status |\n|---|---|---|\n| `example-store` | Store | Active |\n",
+                            encoding="utf-8")
+        self.ra(repo, "ask", self.WS, "SHOP-Q1", "--question", "Which theme?")
+        self.refused(repo, "REG-Q1")
+        registry.unlink()
+        self.ra(repo, "ask", self.WS, "SHOP-Q2", "--question", "Which font?")
+
+    def test_reg066_ids_have_prefixes_that_the_registry_takes(self):
+        """The registry took at most eight characters; decision and question ids took any number of them."""
+        repo = self.make_repo_copy()
+        sys.path.insert(0, str(TOOLS_DIR))
+        try:
+            import rk_validate as rv
+        finally:
+            sys.path.pop(0)
+        for prefix, valid in (("A", True), ("ST", True), ("UI2", True), ("ABCDEFGH", True), ("ABCDEFGHI", False),
+                              ("REG", False), ("D", False), ("2B", False), ("st", False), ("S_T", False)):
+            with self.subTest(prefix=prefix):
+                for kind in "DQ":
+                    self.assertEqual(rv.parse_decision_id(f"{prefix}-{kind}7"), (prefix, kind, 7) if valid else None)
+                registry = repo / "records" / "REGISTRY.md"
+                text = registry.read_text(encoding="utf-8")
+                registry.write_text(text.replace("| `POD` |", f"| `{prefix}` |") if prefix != "ST" else text, encoding="utf-8")
+                self.sums(repo)
+                r = self.check(repo)
+                self.assertEqual("bad or reserved prefix" not in r.stdout, valid, r.stdout)
+                registry.write_text(text, encoding="utf-8")
+
+    def test_reg066_the_validator_prints_the_rule(self):
+        r = self.ok(run([sys.executable, "-I", str(TOOLS_DIR / "rk_validate.py"), "grammar"], self.tmp))
+        self.assertIn("qid/1", r.stdout)
+        rule = json.loads(self.ok(run([sys.executable, "-I", str(TOOLS_DIR / "rk_validate.py"), "grammar", "--json"],
+                                      self.tmp)).stdout)
+        self.assertEqual(rule["grammar"], "qid/1")
+        self.assertIn("REG", rule["reserved_prefixes"])
+
+
 # ------------------------------------------------------------------------- Stage 8 (REG-037) owner-message index
 
 class TestStage8OwnerMessageIndex(Base):

@@ -14,7 +14,8 @@ other, or the documentation with the code, lives here:
   - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), and the
     published record, docs/examples/test-results-1.0.3.json, never changes (REG-056);
   - a records repository made from the starter passes the starter's own checks once it is in use (REG-060);
-  - the plugin's hook runs those checks before each git commit in such a repository (REG-058).
+  - the plugin's hook runs those checks before each git commit in such a repository (REG-058);
+  - every tool reads question ids by the one rule in rk_validate.py (REG-066).
 
 Standard library only. Run from anywhere: python3 -I tests/test_repository.py
 """
@@ -424,6 +425,49 @@ class TestStarterRepositoryInUse(unittest.TestCase):
                 if not code:
                     self.do(repo, "bash", "-c", commit)
                 self.do(repo, "bash", "-c", "git reset -q --hard && git clean -qfd")
+
+    def test_reg066_one_question_id_rule_in_every_tool(self):
+        """The same ids go through the validator with the registry, the router, the receipts and the dispatch gate. What
+        is a question id of the workstream for one of them is one for all of them."""
+        repo = self.new_repository("ids")
+        registry = repo / "records/REGISTRY.md"
+        routing = repo / "records/workstreams/example-store/QUESTION_ROUTING.csv"
+        names, header = registry.read_text(encoding="utf-8"), routing.read_text(encoding="utf-8")
+        self.assertIn("| `ST` |", names)
+
+        def tool(name, *args):
+            return run(sys.executable, "-I", "records/tools/" + name, *args, cwd=repo, env=self.env)
+
+        def hook(send, text):
+            p = subprocess.run([sys.executable, str(ROOT / "plugins/rk-guard/hooks/rk_guard.py")], text=True, timeout=60,
+                               capture_output=True, cwd=str(repo), env={**self.env, "RK_STATE_DIR": str(self.tmp / "s")},
+                               input=json.dumps({"hook_event_name": "PreToolUse", "session_id": "ids", "cwd": str(repo),
+                                                 "tool_name": "mcp__hearthbot__" + send, "tool_input": {"text": text}}))
+            return p.returncode
+
+        for prefix, rest, valid in (
+                ("ST", "-Q1", True), ("ST", "-Q01", True), ("ST", "-Q0", True), ("A", "-Q1", True), ("UI2", "-Q1", True),
+                ("G3D", "-Q12", True), ("FY26", "-Q1", True), ("ABCDEFGH", "-Q1", True), ("ABCDEFGHI", "-Q1", False),
+                ("REG", "-Q1", False), ("D", "-Q2", False), ("Q", "-Q1", False), ("BF", "-Q1", False), ("V", "-Q1", False),
+                ("2B", "-Q1", False), ("st", "-Q1", False), ("ST", "-q1", False), ("ST", "-D1", False),
+                ("ST", "-Q", False), ("ST", "-Q1a", False), ("ST", "-Q-1", False), ("", "Q-01", False)):
+            qid = prefix + rest
+            with self.subTest(id=qid):
+                registry.write_text(names.replace("| `ST` |", f"| `{prefix or 'ST'}` |"), encoding="utf-8")
+                routing.write_text(header, encoding="utf-8")
+                asked = tool("route_answer.py", "ask", "example-store", qid, "--question", "Which one?")
+                self.assertEqual(routing.read_text(encoding="utf-8") != header, asked.returncode == 0, asked.stderr)
+                routing.write_text(header + f"{qid},1,Which one?,Open,,,2027-02-10\n", encoding="utf-8")
+                found = json.loads(tool("rk_validate.py", "check", "--no-branches", "--json").stdout)["findings"]
+                verdicts = {
+                    "validator": not any(f["code"] == "ROUTING_ID" for f in found),
+                    "router": asked.returncode == 0,
+                    "receipt": hook("post_message", f"Reconciled. RECEIPT x/{qid} v1 RECONCILED msg-1") == 0}
+                if rest in ("-Q1", "-Q2"):
+                    verdicts["registry"] = not any("bad or reserved prefix" in f["message"] for f in found)
+                if valid:
+                    verdicts["dispatch"] = hook("message_thread", f"{qid}: yes. ZZ-Q9: no.") == 2
+                self.assertEqual(verdicts, dict.fromkeys(verdicts, valid))
 
     def test_reg060_fixture_matches_the_template_examples(self):
         """The tool tests bring their own example records: the ones the starter ships, byte for byte."""
