@@ -1,9 +1,12 @@
-# CI: the 1.0.3 offline tests (rk-guard plugin, starter template and repository checks), the demo, recorded results, README graphics and
+# CI: the offline tests (rk-guard plugin, starter template and repository checks), the demo, recorded results, README graphics and
 # walkthrough page checks, the release build with its isolated verification, and the privacy check. Everything runs on invented data in
 # throwaway Git repositories; no job needs a secret except the optional PRIVACY_DENY word list. The archived v1.x suites run from
 # ci-archive.yml, which is not part of the public release.
 #
 # Actions are pinned to commit SHAs, the token is read-only, and no checkout leaves it in .git/config.
+#
+# The lock on the main branch asks for these checks by their exact names. So a name holds no version, and a new name first
+# runs beside the old one: the offline tests report under both until the lock asks for the names without a version.
 
 name: CI
 
@@ -22,16 +25,13 @@ concurrency:
 
 jobs:
   tests-v2:
-    name: 1.0.3 offline tests (rk-guard + starter template + repository, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.tests }} (rk-guard + starter template + repository, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.python == '3.8' && 'ubuntu-22.04' || 'ubuntu-latest' }}   # later images have no 3.8
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-22.04
-            python: "3.8"     # the oldest version the tools support
-          - os: ubuntu-latest
-            python: "3.13"
+        tests: ["Offline tests", "1.0.3 offline tests"]
+        python: ["3.8", "3.13"]     # 3.8 is the oldest version the tools support
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -70,11 +70,14 @@ jobs:
         run: python3 -I records/tools/tests/test_starter_tools.py
 
   tests-macos:
-    # The tools say they run on macOS (bash 3.2, BSD tools, system python3). macOS minutes cost ten times Linux
-    # minutes on a private repository, so this job runs only on a public repository or by hand (workflow_dispatch).
-    name: 1.0.3 offline tests (macOS, system bash and python3)
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    # The tools say they run on macOS (bash 3.2, BSD tools, system python3). No `if:` here: a job that is skipped counts
+    # as passed for the lock.
+    name: ${{ matrix.tests }} (macOS, system bash and python3)
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: ["Offline tests", "1.0.3 offline tests"]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
