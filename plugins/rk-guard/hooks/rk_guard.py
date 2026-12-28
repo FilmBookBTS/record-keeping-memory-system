@@ -1766,10 +1766,16 @@ def _alone(name: str, item: str) -> bool:
     return bool(name) and bool(re.match(r"\s*[:,\u2013\u2014-]", behind) or _TAIL_RE.fullmatch(behind))
 
 
+def _note_of(name: str, item: str) -> str:
+    """The note behind the name of an item: "backend" for "PR 2 (backend): the docs"."""
+    note = name[-1:].isdigit() and re.match(r"\s*\(([^()]{1,80})\)", item[item.find(name) + len(name):])
+    return note.group(1) if note else ""
+
+
 def _noted_place(name: str, item: str, known) -> str:
     """The repository in the note behind the name of an item: " in backend" for "PR 2 (backend): the docs"."""
-    note = name[-1:].isdigit() and re.match(r"\s*\(([^()]{1,80})\)", item[item.find(name) + len(name):])
-    repo = note and _note_repo(re.search(r"\d+$", name).group(0), note.group(1), known)
+    note = _note_of(name, item)
+    repo = note and _note_repo(re.search(r"\d+$", name).group(0), note, known)
     return f" in {repo}" if repo else ""
 
 
@@ -1844,7 +1850,9 @@ def _under_headings(text: str, known) -> str:
                     for x, y in zip(names, items)) and not (
                     title == lead and not any(notes) and all(y.startswith(x or " ") for x, y in zip(names, items))):
                 stop = told[-1:] if told[-1:] in (".", "!", "?") else ""
-                line = f"{told}\n{title}: {_listed([x + y for x, y in zip(names, places) if x])}{stop}{after}"
+                if not any(x and not y and _may_name(_note_of(x, z), known) for x, y, z in zip(names, notes, items)):
+                    line = told  # "Merged: PR 1 (other-kit), PR 2, the docs" is also read as it stands
+                line += f"\n{title}: {_listed([x + y for x, y in zip(names, places) if x])}{stop}{after}"
         if _tells_state(words) and not any(x["ids"] for x in _mentions_in(words)):
             drawn, marked = [], False
             lists.append((len(out), words, drawn))
@@ -3023,6 +3031,41 @@ _THEN_DID_RE = LazyRe(  # "I merged PR 1, [updated] the docs, and ...", but not 
     r"got|took|gave|found|ran|began|built|kept|cut|saw|did|had|went|came|told)\b(?!\s+(?:by|for|from|as)\b)", re.I)
 
 
+_SAYS_PLACE_RE = LazyRe(  # "in other-kit", "the frontend repo", "repo: frontend", "OWNER/other#3"
+    rf"(?:(in|of|from)\s+)?(?:(?:the|our|your|my)\s+)?(?:(repo|repository)(\s*:)?\s+)?({_OWNER_NAME})(?:#\d+)?"
+    r"(\s+(?:repo|repository))?", re.I)
+
+
+def _said_place(part: str, known) -> str:
+    """The repository that a part of a note names in so many words, read or not: "in other-kit", "the frontend repo",
+    "repo: frontend", and OWNER/other when one of that owner was read. Not "other-kit" alone, which can be a topic, and
+    not "docs/site", which can be a branch."""
+    m = _SAYS_PLACE_RE.fullmatch(part.strip(" '\"\u2018\u2019\u201c\u201d"))
+    place, word, colon, name, behind = m.groups() if m else ("",) * 5
+    owner, slash, _ = name.lower().partition("/")
+    if owner in _NOT_A_NAME or re.match(r"\d", name) or not (colon or behind or (
+            slash and any(x.startswith(f"{owner}/") for x in known)) or (
+            not slash and (place or word) and _like_a_name(name))):
+        return ""
+    return name.lower()
+
+
+_NO_NAME_RE = LazyRe(  # "CI/CD", "ABC-12"
+    r"(?<![\w./-])(?:[A-Z]{1,4}(?:/[A-Z0-9]{1,4})+|[A-Z][A-Z0-9]{0,9}-\d+)(?![\w/-])")
+
+
+def _may_name(words: str, known) -> bool:
+    """Whether the words behind a number may name a repository: "other-kit, small", "in frontend", "a fix for
+    other-kit". They can also name a topic or a branch, so the sentence is read with them and without them."""
+    words = _NO_NAME_RE.sub("it", words)
+    parts = re.split(r"[,;]", words)
+    alone = [f"PR 1, {words}, is merged", f"PR 1, {parts[0]}, is merged"]
+    if _IN_NAME_RE.fullmatch(parts[0]):
+        alone.append(f"PR 1 {parts[0]} is merged")
+    return any(_said_place(x, known) for x in parts) or any(
+        _repo_hint(x, _mentions_in(x), known) for x in dict.fromkeys(alone))
+
+
 def _is_aside(words: str, known: set, note: bool, kinds) -> bool:
     """Whether WORDS behind a number are only a remark: no state, no number, no repository, no "not", and no resource of
     KINDS: in "PR 1 (the new site) is merged. It is live." the site is live."""
@@ -3036,17 +3079,20 @@ def _is_aside(words: str, known: set, note: bool, kinds) -> bool:
                 or not note and x["text"] in (words, words[4:])  # ", the site,"
                 for x in named)):
         return False
-    alone = f"PR 1, {words}, is merged"
-    return not _repo_hint(alone, _mentions_in(alone), known)
+    return not _may_name(words, known)
 
 
 def _note_repo(number: str, note: str, known) -> str | None:
     """The repository that the note behind a number names: "backend" for "PR 1 (backend)" and "PR 1 (backend, 12
     files)", nothing for "PR 1 (docs)". None when the note tells a state or holds a repository's name in another way
     ("the backend one"): then only the text with its notes says what is meant."""
-    named = set()  # what each part of the note that holds a known name says
+    named = set()  # what each part of the note that holds a name says
     for part in re.split(r"[,;]", note):
-        if known.intersection(re.findall(r"[\w./-]*\w", part.lower())):
+        place = _said_place(part, known)
+        if place:
+            named.add(place)
+            known = known | {place}
+        elif known.intersection(re.findall(r"[\w./-]*\w", part.lower())):
             alone = "PR {}, {}, is merged".format(number, part.strip(" '\"\u2018\u2019\u201c\u201d"))
             named.add((_repo_hint(alone, _mentions_in(alone), known) or "").lower())
     if any(_STATE_WORDS[w.lower()][0] in _KIND_STATES["pr"] for w in STATE_RE.findall(note)):
