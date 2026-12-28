@@ -5301,6 +5301,11 @@ class RecoveryCase(unittest.TestCase):
                                                          "interrupted": False, **(more or {})}, agent,
                           cwd=there.read_text(encoding="utf-8").strip(), **kw)
 
+    @staticmethod
+    def told(out):
+        """What an event hands to Claude, without the frame around it."""
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
     def compact(self, agent="main", **kw):
         """The two events of a compaction. What the hook hands to Claude at its end."""
         self.fire("PreCompact", agent, trigger="auto", **kw)
@@ -5353,6 +5358,8 @@ class RecoveryCase(unittest.TestCase):
     def assertOver(self, agent="main", **kw):
         rc, said = self.before("Write", {"file_path": str(self.repo / "a.txt"), "content": "x"}, agent, **kw)
         self.assertEqual(rc, 0, said)
+        state = self.state(agent, kw.get("sid"))
+        self.assertFalse(state.is_file() and json.loads(state.read_text(encoding="utf-8"))["compacted"])
 
 
 class TestReg059RecoveryLock(RecoveryCase):
@@ -5935,6 +5942,97 @@ class TestReg059RecoveryLock(RecoveryCase):
                 self.read(**kw)
                 self.assertOver(**kw)
 
+    def test_reg059_the_way_out_comes_with_the_second_refusal(self):
+        """The first one names what is to be done. When that did not help, the next one says what else can be done, and
+        after a step forward it starts from the beginning."""
+        self.load("a:first", "b:second")
+        self.compact()
+        way_out = "send the owner this message"
+        self.assertNotIn(way_out, self.assertOpen())
+        self.show("ls")
+        self.assertIn(way_out, self.assertOpen())
+        self.assertIn(way_out, self.assertOpen())
+        self.load("a:first")
+        self.assertNotIn(way_out, self.assertOpen("b:second"))
+        self.assertIn(way_out, self.assertOpen())
+
+    def test_reg059_a_reload_and_a_command_say_only_what_matters(self):
+        """A note about a skill or a record comes only when one of those that are to be restored does not count."""
+        def load(skill, answer):
+            return self.after("Skill", skill, answer)
+        self.assertEqual(load({"skill": self.SKILL}, {"success": True, "commandName": self.SKILL}), (0, "", ""))
+        self.assertEqual(load({"skill": self.SKILL}, {"success": True, "commandName": self.SKILL}), (0, "", ""))
+        self.assertEqual(load({}, {"success": True}), (0, "", ""))
+        self.assertEqual(json.loads(self.state().read_text(encoding="utf-8"))["active_skills"], [self.SKILL])
+        (self.repo / "a.txt").write_text("one\n", encoding="utf-8")
+        (self.repo / "records/DECISION_LOG.md").write_text("# Decisions\n", encoding="utf-8")
+        self.compact()
+        self.assertEqual(load({"skill": "other:skill"}, {"success": True, "commandName": "other:skill"}), (0, "", ""))
+        for command, more in (("cat a.txt", {}), ("cat a.txt", {"backgroundTaskId": "1"}),
+                              ("cat records/DECISION_LOG.md", {"backgroundTaskId": "1"})):
+            self.assertEqual(self.show(command, more=more), (0, "", ""))
+        path = str(self.repo / "records/DECISION_LOG.md")   # nothing asks for this one
+        self.assertEqual(self.after("Read", {"file_path": path}, {"type": "file_unchanged"}), (0, "", ""))
+        self.assertIn(self.SKILL, self.told(load({"skill": "record-keeping"}, {"success": True})[1]))
+
+    def test_reg059_the_beginning_of_a_compaction_says_what_comes_back(self):
+        for name, skills, records, words in (
+                ("both", ("b:second", "a:first"), True,
+                 ("[a:first, b:second]", "re-read records/STATE.md, records/REGRESSIONS.md (")),
+                ("no-skill", (), True, ("[record-keeping]", "re-read records/STATE.md, records/REGRESSIONS.md (")),
+                ("no-records", ("a:first",), False, ("[a:first]", "re-read records/ ("))):
+            with self.subTest(name):
+                if not records:
+                    shutil.rmtree(self.repo / "records")
+                self.load(*skills, sid=name)
+                code, out, said = self.fire("PreCompact", trigger="auto", sid=name)
+                self.assertEqual((code, said), (0, ""))
+                self.assertEqual([part for part in (*words, self.NOTICE) if part not in out], [], out)
+                self.assertEqual([(e["session_id"], e["records_required"]) for e in self.audit("PRECOMPACT")][-1],
+                                 (name, list(self.RECORDS) * records))
+        self.assertEqual(len(self.audit("PRECOMPACT")), 3)
+
+    def test_reg059_the_notice_is_asked_for_once(self):
+        self.load(self.SKILL)
+        ask = "say in one line that the context was compacted"
+        self.assertIn(ask, self.told(self.compact()))
+        self.assertIn(ask, self.told(self.fire("SessionStart", source="resume")[1]))
+        self.sent(self.NOTICE)
+        told = self.told(self.fire("SessionStart", source="resume")[1])
+        self.assertIn(f"Outstanding: reload skills [{self.SKILL}]; re-read", told)
+        self.assertNotIn(ask, told)
+
+    def test_reg059_a_session_that_starts_with_a_damaged_state_restores_it_once(self):
+        self.load(self.SKILL)
+        self.state().write_text("{", encoding="utf-8")
+        for _ in range(2):   # also when the session starts once more before the records are read
+            told = self.told(self.fire("SessionStart", source="resume")[1])
+            self.assertIn("Outstanding: re-read records/STATE.md, records/REGRESSIONS.md.", told)
+            self.assertNotIn("in one line", told.replace(self.NOTICE, ""))
+        self.assertOpen("records/STATE.md, records/REGRESSIONS.md")
+        self.read()
+        self.assertOver()
+        self.assertNotIn("Outstanding", self.told(self.fire("SessionStart", source="resume")[1]))
+        self.assertOver()
+
+    def test_reg059_the_words_of_the_owner_reach_only_the_main_agent(self):
+        """What another agent gets as its prompt was written by the main agent."""
+        self.load(self.SKILL, agent="sub-1")
+        self.compact("sub-1")
+        self.assertEqual(self.fire("UserPromptSubmit", "sub-1", env=self.LOCAL, prompt="release recovery"), (0, "", ""))
+        self.assertOpen(self.SKILL, agent="sub-1")
+
+    def test_reg059_a_release_that_could_not_be_saved_is_said(self):
+        self.load(self.SKILL)
+        self.compact()
+        with self.module.StateLock(self.state(), 1):
+            told = self.told(self.wake("release recovery", env={"RK_LOCK_TIMEOUT_S": "0.1"})[1])
+        self.assertRegex(told, "could not be saved.*write it again")
+        self.assertEqual(self.audit("RECOVERY_RELEASED"), [])
+        self.assertOpen(self.SKILL)
+        self.assertIn("The owner ended the recovery", self.told(self.wake("release recovery")[1]))
+        self.assertOver()
+
     def test_reg059_observe_and_off_hold_nothing_back(self):
         self.load(self.SKILL)
         self.compact()
@@ -6339,10 +6437,6 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
         self.addCleanup(timer.join)
         return timer
 
-    @staticmethod
-    def told(out):
-        return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
-
     def test_reg071_what_is_loaded_during_a_compaction_counts(self):
         """The order of a real session: the end of the compaction came a second after the skills were loaded."""
         for name, records in (("with-records", True), ("without-records", False)):
@@ -6510,6 +6604,109 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
         self.assertEqual(seen, ["free", "free"])
 
 
+class TestCardsThreadsAndState(RecoveryCase):
+    """Older rules that had no test of their own: the look at the records before a decision card, a Coordinator without
+    a repository, what a state file may hold, and what the hook writes to its folder."""
+
+    RAN = {"stdout": "ok", "stderr": "", "interrupted": False}
+
+    def card(self, question="Which cover?", tool="mcp__hearthbot__request_decision", **kw):
+        return self.before(tool, {"question": question, "options": [], "recommended": 0}, **kw)
+
+    def test_a_decision_card_needs_a_look_at_the_records(self):
+        check = {"command": "bash records/tools/ask_once_check.sh cover"}
+        record = {"file_path": str(self.repo / "records/STATE.md")}
+        thread = "mcp__hearthbot__read_thread", {"thread_id": "t"}
+        for name, given, looked in (
+                ("nothing", None, False), ("the check", ("Bash", check, self.RAN), True),
+                ("a check that failed", ("Bash", check, {"stdout": "", "error": "exit code 1"}), False),
+                ("a check that Claude did not see", ("Monitor", check, {"taskId": "1"}), False),
+                ("another command", ("Bash", {"command": "ls"}, self.RAN), False),
+                ("a record", ("Read", record, {"type": "text", "file": {}}), True),
+                ("a record that was not read", ("Read", record, {"type": "text", "error": "no"}), False),
+                ("a file of another system", ("mcp__github__get_file_contents", {"path": "records/STATE.md"},
+                                              {"content": "x"}), False),
+                ("the records thread", (*thread, {"content": "x"}), True),
+                ("a thread that was not read", (*thread, {"error": "no"}), False)):
+            with self.subTest(name):
+                if given:
+                    self.after(*given, sid=name)
+                for tool, minutes, passes in (("mcp__hearthbot__request_decision", 0, looked),
+                                              ("AskUserQuestion", 9, looked), ("AskUserQuestion", 11, False)):
+                    with self.later(minutes=minutes):
+                        code, said = self.card(f"After {minutes} minutes?", tool, sid=name)
+                    self.assertEqual(code, 0 if passes else 2)
+                    self.assertEqual("RK_GUARD[PREASK_CHECK_REQUIRED]" in said, not passes)
+        # a session without records has nothing to look at
+        self.assertEqual(self.card(cwd=self.tmp), (0, ""))
+
+    def test_the_third_try_of_the_same_card_passes_and_is_recorded(self):
+        self.assertEqual([self.card()[0], self.card()[0]], [2, 2])
+        self.assertEqual(self.card("Which price?")[0], 2)
+        code, said = self.card()
+        self.assertEqual(code, 0)
+        self.assertIn("recorded as UNRESOLVED", said)
+        self.assertEqual([e["code"] for e in self.audit("ESCAPE_HATCH_BYPASS")], ["PREASK_CHECK_REQUIRED"])
+
+    def test_a_coordinator_without_a_repository_reads_the_records_thread_again(self):
+        kw = {"cwd": self.tmp, "env": {"RK_GUARD_ENABLED": "1"}}
+        ask = "re-read the Standing Records Thread"
+        self.assertIn(ask, self.told(self.compact(**kw)))
+        self.read(**kw)
+        self.after("mcp__hearthbot__read_thread", {"thread_id": "t"}, {"error": "no"}, **kw)
+        self.assertOpen(ask, **kw)
+        self.after("mcp__hearthbot__read_thread", {"thread_id": "t"}, {"content": "x"}, **kw)
+        self.assertOver(**kw)
+        self.assertEqual([e["record"] for e in self.audit("RECORD_REREAD")], ["thread:"])
+
+    def test_what_a_state_file_may_hold(self):
+        path = self.tmp / "state.json"
+        week = 7 * 86400
+        now = self.module.utc_now()
+        for name, text, found in (
+                ("no object", "[]", "corrupt"), ("half of one", '{"updated_utc": ', "corrupt"),
+                ("a field of another form", '{"active_skills": null}', "corrupt"),
+                ("no time", "{}", "loaded"), ("a time that is none", '{"updated_utc": "yesterday"}', "loaded"),
+                ("a week", week - 60, "loaded"), ("more than a week", week + 60, "expired")):
+            with self.subTest(name):
+                if not isinstance(text, str):
+                    then = now - self.module.datetime.timedelta(seconds=text)
+                    text = json.dumps({"updated_utc": then.strftime("%Y-%m-%dT%H:%M:%SZ"), "workstream_scope": "shop"})
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual(self.module.read_state(path)[0], found)
+        self.assertEqual(self.module.read_state(self.tmp / "none")[0], "fresh")
+        # a state that cannot be read is said, and the session goes on
+        self.state().mkdir(parents=True)
+        code, said = self.before("Write", {"file_path": "/x", "content": "x"})
+        self.assertEqual(code, 0)
+        self.assertIn("STATE_UNAVAILABLE", said)
+
+    def test_the_names_of_tools_are_written_down_only_on_request(self):
+        log = self.state_dir / "rk_guard_tool_discovery.jsonl"
+        call = ("mcp__any__tool", {"text": "a secret"})
+        for env, written in (({}, 0), ({"RK_LOG_TOOLS": "1"}, 2), ({"RK_GUARD_MODE": "observe"}, 4)):
+            self.before(*call, env=env)
+            self.after(*call, {"content": "x"}, env=env)
+            lines = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+            self.assertEqual(len(lines), written, env)
+        self.assertEqual([(e["event"], e["tool"], e["input_keys"]) for e in map(json.loads, lines[:2])],
+                         [("PreToolUse", "mcp__any__tool", ["text"]), ("PostToolUse", "mcp__any__tool", ["text"])])
+        self.assertNotIn("secret", "".join(lines))
+
+    def test_an_event_that_the_hook_does_not_know_does_nothing(self):
+        text = "The next step is the banner, and the price list is still open."
+        for event in ("SubagentStop", "PostCompact", ""):
+            self.assertEqual(self.fire(event, env=self.LOCAL, last_assistant_message=text), (0, "", ""))
+        self.assertFalse(self.state_dir.exists())
+
+    def test_ordinary_work_leaves_no_line_in_the_audit_log(self):
+        self.load(self.SKILL)
+        self.read()
+        self.show("ls")
+        self.sent("The banner is drafted.")
+        self.assertEqual(sorted(p.name for p in self.state_dir.glob("*audit*")), [])
+
+
 # ------------------------------------------- REG-070, REG-074: the host, its message tools and the records folder
 
 class TestReg070Hosts(RecoveryCase):
@@ -6616,6 +6813,18 @@ class TestReg070Hosts(RecoveryCase):
         for path in self.state_dir.iterdir():
             self.assertEqual(path.stat().st_mode & 0o777, 0o600, path.name)
             self.assertNotIn("secret-word", path.name + path.read_text(encoding="utf-8"))
+        # a mark is written once a day, not with every event
+        def marks():
+            return {path.name: path.stat().st_ino for path in self.state_dir.glob("rk_guard_seen_*.json")}
+        before = marks()
+        self.fire("PreToolUse", tool_name="Agent", tool_input={"prompt": "secret-word"})
+        self.assertEqual((len(before), marks()), (3, before))
+        # one that cannot be read is said, and the others are listed
+        for text in ("{", "{}", "[]"):
+            (self.state_dir / "rk_guard_seen_a.json").write_text(text, encoding="utf-8")
+            self.module.DIAGNOSTICS.clear()
+            self.assertEqual(len(seen()), 2)
+            self.assertEqual([code for code, _ in self.module.DIAGNOSTICS], ["STATE_UNAVAILABLE"])
         (self.tmp / "file").write_text("x", encoding="utf-8")
         with unittest.mock.patch.dict(self.env, RK_STATE_DIR=str(self.tmp / "file" / "state")):  # it cannot be made
             self.module.DIAGNOSTICS.clear()
@@ -7148,6 +7357,15 @@ class TestReg068EveryFinding(RecoveryCase):
         records, both = ["UNCHECKED_STATUS_OR_QUESTION"], ["LIVE_STATE_UNCHECKED", "UNCHECKED_STATUS_OR_QUESTION"]
         self.assertEqual([self.codes(said) for _, said in tries], [records, records, both, both, []])
         self.assertEqual([rc for rc, _ in tries], [2, 2, 2, 2, 0])
+
+    def test_reg068_other_work_in_between_starts_the_count_again(self):
+        """After a check the same reply can be right, so it is looked at as a new one. Another message is no check."""
+        text = "The launch is still pending."
+        self.assertEqual(self.post(text)[0], 2)
+        self.sent("The banner is drafted.")
+        self.assertEqual([self.post(text)[0] for _ in range(3)], [2, 0, 2])
+        self.show("ls")
+        self.assertEqual([self.post(text)[0] for _ in range(3)], [2, 2, 0])
 
     def test_reg068_the_missing_notice_is_named_with_the_rest(self):
         """After a compaction that was not announced yet."""
