@@ -29,7 +29,7 @@ _FREE = frozenset((
     "sha1sum sha224sum sha256sum sha384sum sha512sum shasum md5sum md5 cksum basename dirname realpath readlink which "
     "type seq sleep uname whoami id nproc printenv ps expr echo true false : cd pushd popd pwd exit return break "
     "continue shift "
-    "command env exec nice time builtin xargs").split())
+    "command env nice builtin xargs").split())
 
 # Programs that start another one -> their options that change nothing for it: those with a value, those without.
 _STARTERS = {

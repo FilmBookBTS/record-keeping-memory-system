@@ -6807,6 +6807,11 @@ class TestReg064Builds(unittest.TestCase):
             (self.tmp / "moved").rename(self.plugin / path)
         os.mkfifo(self.plugin / "hooks" / "pipe")  # reading it would wait for ever
         another("hooks/pipe")
+        (self.plugin / "hooks" / "pipe").unlink()
+        for target in ("here", "there"):
+            (self.plugin / "hooks" / "link").symlink_to(target)
+            another("hooks/link")
+            (self.plugin / "hooks" / "link").unlink()
 
     def test_reg064_what_does_not_run_does_not_count(self):
         self.release()

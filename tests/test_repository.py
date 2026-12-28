@@ -11,8 +11,9 @@ other, or the documentation with the code, lives here:
   - one version, 1.0.3, everywhere a version is stated;
   - docs/COMPATIBILITY.md matches the hook's host matrix (RK-040);
   - the README graphics, the walkthrough page and the demo session build with no docs/archive/ (RK-060);
-  - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), and the
-    published record, docs/examples/test-results-1.0.3.json, never changes (REG-056);
+  - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), for this
+    version and build of the plugin (REG-069), and the published record, docs/examples/test-results-1.0.3.json, never
+    changes (REG-056);
   - a records repository made from the starter passes the starter's own checks once it is in use (REG-060);
   - the plugin's hook runs those checks before each git commit in such a repository (REG-058);
   - every tool reads question ids by the one rule in rk_validate.py (REG-066);
@@ -183,21 +184,25 @@ class TestDocsBuildWithoutArchive(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
-class TestPublishedResultsAreFrozen(unittest.TestCase):
-    """REG-056: recording results for unreleased code rewrote the published 1.0.3 record."""
+class ResultsCase(unittest.TestCase):
+    """A copy of what tools/record_results.py needs."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="rk_results_"))
         self.addCleanup(shutil.rmtree, str(self.tmp), ignore_errors=True)
         self.copy = self.tmp / "repo"
         for rel in repo_files():
-            if rel.startswith("docs/examples/") or rel.endswith(".py"):
+            if rel.startswith(("docs/examples/", "plugins/rk-guard/")) or rel.endswith(".py"):
                 if (ROOT / rel).is_file():
                     (self.copy / rel).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(ROOT / rel, self.copy / rel)
 
     def check(self, *flags):
         return run(sys.executable, "-I", "tools/record_results.py", "--check", *flags, cwd=self.copy)
+
+
+class TestPublishedResultsAreFrozen(ResultsCase):
+    """REG-056: recording results for unreleased code rewrote the published 1.0.3 record."""
 
     def test_reg056_the_published_record_is_the_released_one(self):
         self.assertEqual(hashlib.sha256((ROOT / PUBLISHED).read_bytes()).hexdigest(), PUBLISHED_SHA256)
@@ -278,6 +283,79 @@ class TestPublishedResultsAreFrozen(unittest.TestCase):
         p = self.check("--inventory-only")
         self.assertEqual((p.returncode, p.stderr), (1, ""), p.stdout)
         self.assertIn("missing", p.stdout)
+
+
+class TestReg069ResultsNameTheirBuild(ResultsCase):
+    """REG-069: the record of the test results did not say which code was tested. A change of the hook after the last
+    recording left a record that still said that everything passes."""
+
+    def record(self, more="", code=0):
+        """Runs the tool's real main(). Its suites are stubbed, because running them here would run this test again;
+        MORE is what the stub does besides, with PATH as the suite's file and RESULTS as its answer."""
+        stub = ("import importlib.util, subprocess, sys\n"
+                "spec = importlib.util.spec_from_file_location('rr', 'tools/record_results.py')\n"
+                "rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)\n"
+                "def run_suite(path, cwd):\n"
+                "    results = [(n, 'pass') for n in rr.inventory(path)]\n"
+                f"    {more or 'pass'}\n"
+                "    return results, int(any(r != 'pass' for _, r in results))\n"
+                "rr.run_suite = run_suite\n"
+                "sys.argv = ['record_results.py']\n"
+                "rr.main()\n")
+        p = run(sys.executable, "-I", "-c", stub, cwd=self.copy)
+        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+        return p.stdout + p.stderr
+
+    def both_checks(self, code, says=""):
+        for flags in ((), ("--inventory-only",)):
+            p = self.check(*flags)
+            self.assertEqual((p.returncode, p.stderr), (code, ""), p.stdout)
+            self.assertIn(says, p.stdout)
+
+    def test_reg069_the_record_names_the_version_and_the_build(self):
+        self.record()
+        self.both_checks(0)
+        path = self.copy / CANDIDATE
+        good = json.loads(path.read_text(encoding="utf-8"))
+        p = run(sys.executable, "-I", "plugins/rk-guard/hooks/rk_guard.py", "--compat", cwd=self.copy)
+        self.assertEqual((good.get("version"), good.get("build")), (VERSION, json.loads(p.stdout)["build"]["digest"]))
+        without = {k: v for k, v in good.items() if k not in ("version", "build")}
+        for name, data in {"another version": dict(good, version="1.0.2"), "another build": dict(good, build="0" * 64),
+                           "neither": without, "no version": dict(without, build=good["build"]),
+                           "no build": dict(without, version=VERSION)}.items():
+            with self.subTest(name):
+                path.write_text(json.dumps(data), encoding="utf-8")
+                self.both_checks(1, "the candidate record is about ")
+        path.write_text(json.dumps(good), encoding="utf-8")
+        for rel, code in (("plugins/rk-guard/README.md", 0), ("plugins/rk-guard/hooks/rk_git.py", 1)):
+            with self.subTest(changed=rel):
+                with open(self.copy / rel, "a", encoding="utf-8") as f:
+                    f.write("\n")
+                self.both_checks(code)
+
+    def test_reg069_one_recording_is_enough(self):
+        path = self.copy / CANDIDATE
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["suites"][0]["tests"].pop()
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.both_checks(1)
+        # the repository's suite looks at the record while it is being made
+        self.record("if path == 'tests/test_repository.py' and subprocess.run([sys.executable, '-I', "
+                    "'tools/record_results.py', '--check', '--inventory-only']).returncode: results[0] = ('x', 'fail')")
+        self.both_checks(0)
+
+    def test_reg069_a_recording_that_breaks_off_claims_nothing(self):
+        self.record("if path.startswith('starter'): raise SystemExit(7)", code=7)
+        data = json.loads((self.copy / CANDIDATE).read_text(encoding="utf-8"))
+        self.assertEqual({r for suite in data["suites"][1:] for _, r in suite["tests"]}, {"not-run"})
+        p = self.check()
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("records starter: not passing", p.stdout)
+
+    def test_reg069_the_plugin_may_not_change_while_its_tests_run(self):
+        said = self.record("if path.startswith('starter'): open('plugins/rk-guard/hooks/rk_git.py', 'a').write('#')", 1)
+        self.assertIn("the plugin changed while the tests ran", said)
+        self.both_checks(1, "the candidate record is about ")
 
 
 class TestReg064Release(unittest.TestCase):
