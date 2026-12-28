@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-rk-guard 1.0.3 — Deterministic PreToolUse / PreCompact / SessionStart / PostToolUse / Stop guardrail
-for Claude Code Projects Beta (cloud worker threads + Project Coordinator) and Claude Code CLI. Codex CLI is
+rk-guard 1.0.3 — Deterministic PreToolUse / PostToolUse / PreCompact / SessionStart / UserPromptSubmit / Stop
+guardrail for Claude Code Projects Beta (cloud worker threads + Project Coordinator) and Claude Code CLI. Codex CLI is
 experimental (RK_HOST=codex-cli) until it has its own end-to-end tests; see HOSTS and `rk_guard.py --compat`.
 
 Pure Python 3.8+ stdlib. Fail-closed on PreToolUse (exit 2 blocks before the tool runs).
@@ -27,8 +27,13 @@ The canonical records validator ships next to this file (../validator/rk_validat
   share, an unbound thread using one workstream's wording, or an item without an ID is an advisory
   (`RK_GUARD_ADVISORY[DONE_ITEM_POSSIBLE]` in additionalContext) and never blocks (RK-037).
 - A versioned host compatibility matrix (HOSTS); an experimental or unknown host is reported at SessionStart (RK-040).
-- Optimizations: hooks.json matchers skip tools no gate uses (no Python start for them); state is written only
-  when it changed; the git revision is read from .git files without a subprocess.
+- Optimizations: hooks.json skips the results of tools that no tracker uses; state is written only when it changed; the
+  git revision is read from .git files without a subprocess.
+
+Since 1.0.3:
+- From a compaction until the skills are loaded and the records read again, only calls that read may run, in every agent
+  of the session. Only the owner can end a recovery that cannot be finished (REG-059, rk_reads.py, rk_recovery.py).
+- What was loaded during a compaction still counts when the compaction is over (REG-071).
 """
 from __future__ import annotations
 
@@ -56,18 +61,23 @@ FRESH_SECONDS = int(float(os.environ.get("RK_FRESH_MINUTES", "10")) * 60)
 MAX_SOFT_BLOCKS = 2  # soft gates: the third identical attempt passes and stays recorded as UNRESOLVED
 STATE_TTL_DAYS = float(os.environ.get("RK_STATE_TTL_DAYS", "7"))
 AUDIT_MAX_BYTES = int(os.environ.get("RK_AUDIT_MAX_BYTES", str(1024 * 1024)))
-LOCK_TIMEOUT_S = float(os.environ.get("RK_LOCK_TIMEOUT_S", "3"))
 PRETOOL_TIMEOUT_S = 25.0   # hooks.json PreToolUse timeout
 COMMIT_CHECK_BUDGET_S = float(os.environ.get("RK_COMMIT_BUDGET_S", "20"))  # one deadline for every commit check
 MIN_STEP_S = 1.0           # a check that cannot get at least this much time is reported as incomplete
 
-# Tool matchers. hooks.json matches exactly these names plus mcp__.* (REG-034 keeps the two in step).
-POST_MSG_TOOLS = {"mcp__hearthbot__post_message"}
+# Tool matchers. The first entry for each event in hooks.json matches exactly these names plus mcp__.* (REG-034 keeps
+# the two in step). Before every other tool the hook only looks whether a recovery is open.
+# A tool that writes to the owner, or to the coordinator who passes it on -> the field with the text (REG-070)
+MESSAGE_FIELDS = {"mcp__hearthbot__post_message": "text", "SendUserMessage": "message",
+                  "mcp__hearthbot__edit_message": "text", "mcp__hearthbot__post_widget": "text",
+                  "PushNotification": "message", "mcp__hearthbot__message_coordinator": "text"}
+POST_MSG_TOOLS = {"mcp__hearthbot__post_message", "SendUserMessage"}  # these may carry the notice after a compaction
+TO_COORDINATOR = "mcp__hearthbot__message_coordinator"
 DECISION_TOOLS = {"mcp__hearthbot__request_decision", "AskUserQuestion"}
 FILE_TOOLS = {"Read", "Write", "Edit", "MultiEdit", "Glob", "Grep"}
 MUTATING_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 OTHER_TOOLS = {"Bash", "Skill"}
-HANDLED_TOOLS = POST_MSG_TOOLS | DECISION_TOOLS | FILE_TOOLS | MUTATING_TOOLS | OTHER_TOOLS
+HANDLED_TOOLS = set(MESSAGE_FIELDS) | DECISION_TOOLS | FILE_TOOLS | MUTATING_TOOLS | OTHER_TOOLS
 READ_TOOLS = {"Read"}
 
 THREAD_READ_RE = re.compile(
@@ -82,6 +92,11 @@ RECORD_FILE_RE = re.compile(
     r"(^|[/\\])records[/\\](STATE\.md|REGISTRY\.md|REGRESSIONS\.md|WORK_LEDGER\.csv|DECISION_LOG\.md|QUESTION_ROUTING\.csv|workstreams[/\\][a-z0-9_-]+[/\\](STATE\.md|REGRESSIONS\.md|WORK_LEDGER\.csv|DECISION_LOG\.md|QUESTION_ROUTING\.csv|ROUTING_EVENTS\.csv))",
     re.I,
 )
+# The same names as files, in records/ and in the folder of a workstream.
+RECORD_NAMES = ("STATE.md", "REGISTRY.md", "REGRESSIONS.md", "WORK_LEDGER.csv", "DECISION_LOG.md",
+                "QUESTION_ROUTING.csv")
+WORKSTREAM_NAMES = ("STATE.md", "REGRESSIONS.md", "WORK_LEDGER.csv", "DECISION_LOG.md", "QUESTION_ROUTING.csv",
+                    "ROUTING_EVENTS.csv")
 RECORD_CMD_RE = re.compile(
     r"(checkpoint\.py|ask_once_check\.sh|ask_once\.py|route_answer\.py|check_records\.sh|rk_validate\.py|owner_message_index\.py|recover\.py|records/STATE\.md|records/WORK_LEDGER\.csv|records/DECISION_LOG\.md|records/QUESTION_ROUTING\.csv|records/REGISTRY\.md|records/REGRESSIONS\.md|records/workstreams/)",
     re.I,
@@ -174,8 +189,9 @@ HOSTS = {
     "claude-code-projects": {
         "name": "Claude Code Projects Beta (cloud threads and Project Coordinator)",
         "status": "supported",
-        "detect": "CLAUDE_CODE_REMOTE=true, or RK_HOST=claude-code-projects",
-        "events": ["SessionStart", "PreCompact", "PreToolUse", "PostToolUse"],
+        "detect": "CLAUDE_CODE_REMOTE=true with CLAUDE_CODE_PROJECTS_SESSION set, or with CLAUDE_CODE_ENTRYPOINT "
+                  "missing or remote_projects; or RK_HOST=claude-code-projects",
+        "events": ["SessionStart", "UserPromptSubmit", "PreCompact", "PreToolUse", "PostToolUse"],
         "owner_messages": "tool",
         "verified": "Offline tests replay Claude Code hook payloads; the Coordinator's send and read tool names are "
                     "pinned with RK_THREAD_SEND_TOOLS / RK_THREAD_READ_TOOLS after observe-mode discovery",
@@ -185,11 +201,12 @@ HOSTS = {
     "claude-code-cli": {
         "name": "Claude Code CLI (local)",
         "status": "supported",
-        "detect": "default when no other host is detected, or RK_HOST=claude-code-cli",
-        "events": ["SessionStart", "PreCompact", "PreToolUse", "PostToolUse", "Stop"],
+        "detect": "every session that is not one of a project, in the cloud too (CLAUDE_CODE_ENTRYPOINT=remote); or "
+                  "RK_HOST=claude-code-cli",
+        "events": ["SessionStart", "UserPromptSubmit", "PreCompact", "PreToolUse", "PostToolUse", "Stop"],
         "owner_messages": "final-reply",
         "verified": "Offline tests replay Claude Code hook payloads, including the local Stop fallback",
-        "limits": "Hooks load in new sessions only. Tools outside the hooks.json matchers are not observed.",
+        "limits": "Hooks load in new sessions only. The final reply is seen at Stop, after it is shown.",
     },
     "claude-ai-chat": {
         "name": "claude.ai regular chat (chat-edition skills)",
@@ -214,11 +231,14 @@ HOSTS = {
 
 
 def detect_host() -> str:
-    """The host this hook runs under: RK_HOST when set (an unknown value is reported, never guessed)."""
+    """The host this hook runs under: RK_HOST when set (an unknown value is reported, never guessed). A session in the
+    cloud is one of a project only when its environment says so, or says nothing (REG-070)."""
     explicit = os.environ.get("RK_HOST", "").strip().lower()
     if explicit:
         return explicit if explicit in HOSTS else "unknown:" + explicit[:40]
-    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+    if os.environ.get("CLAUDE_CODE_REMOTE") == "true" and (
+            os.environ.get("CLAUDE_CODE_PROJECTS_SESSION")
+            or os.environ.get("CLAUDE_CODE_ENTRYPOINT") in (None, "", "remote_projects")):
         return "claude-code-projects"
     return "claude-code-cli"
 
@@ -268,6 +288,35 @@ def advise(code: str, msg: str, ev_meta: dict) -> None:
     """A non-blocking finding: logged, and on PreToolUse returned to Claude as additionalContext (RK-037)."""
     ADVISORIES.append(f"RK_GUARD_ADVISORY[{code}]: {msg}")
     log_audit({"action": "ADVISORY", "code": code, "msg": msg, **ev_meta})
+
+
+def tell(msg: str) -> None:
+    """Something that Claude should know after this event, on the same way."""
+    ADVISORIES.append("rk-guard: " + msg)
+
+
+def load_part(name: str):
+    """Another file of this hook, from the folder of this one."""
+    spec = importlib.util.spec_from_file_location(name, str(Path(__file__).resolve().with_name(name + ".py")))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.lru_cache(maxsize=1)
+def recovery_rules():
+    """rk_recovery.py: what may go on while a recovery is open, and what ends it (REG-059)."""
+    return load_part("rk_recovery")
+
+
+PARTS_NEEDED = ("The files rk_git.py, rk_shell.py, rk_commit.py, rk_reads.py and rk_recovery.py must be in the folder "
+                "of rk_guard.py; install the plugin again when one is missing or damaged.")
+
+
+def what_failed(error: Exception) -> str:
+    """The kind of an error and the file it is about. Never its text, which may show a part of a command."""
+    where = getattr(error, "filename", None)
+    return f"({type(error).__name__}{': ' + os.path.basename(str(where)) if where else ''})"
 
 
 def flush_diagnostics() -> None:
@@ -383,6 +432,33 @@ def log_tool_discovery(event: str, session_id: str, tool: str, ti: dict) -> None
         diag("AUDIT_UNAVAILABLE", f"tool discovery log not written: {e}")
 
 
+def mark_seen(event: str, source: str) -> None:
+    """Keeps the day on which an event of this host last ran, for `rk_guard.py --seen` (REG-070): whether a host really
+    runs a hook shows only there. Nothing else of the event is kept."""
+    mark = {"host": detect_host(), "event": " ".join([event, *re.findall(r"[a-z]{1,20}", source)[:1]]),
+            "day": utc_iso()[:10]}
+    data = json.dumps(mark).encode("utf-8")
+    name = re.sub(r"[^\w-]", "-", f"{mark['host']}_{mark['event']}")
+    try:
+        path = state_dir() / f"rk_guard_seen_{name}.json"
+        if not path.is_file() or path.read_bytes() != data:
+            write_private_atomic(path, data)
+    except (StateError, OSError):
+        pass  # the event itself reports a state folder that cannot be used
+
+
+def seen_events() -> dict:
+    """{host: {event: the day it last ran}}"""
+    seen: dict = {}
+    for path in sorted(state_dir().glob("rk_guard_seen_*.json")):
+        try:
+            mark = json.loads(path.read_text(encoding="utf-8"))
+            seen.setdefault(mark["host"], {})[mark["event"]] = mark["day"]
+        except (OSError, ValueError, TypeError, KeyError) as e:
+            diag("STATE_UNAVAILABLE", f"{path.name}: {e}")
+    return seen
+
+
 # ----------------------------------------------------------------------------------- transactional state (RK-032)
 
 def state_key(session_id: str, agent_id: str) -> str:
@@ -405,6 +481,13 @@ def default_state(session_id: str, agent_id: str) -> dict:
         "needs_reload": [],
         "records_required": [],
         "records_reread": [],
+        "records_root": None,          # the folder that holds these records/ (REG-074)
+        "recovery_why": "",            # why it asks for everything, when the compaction was not seen to begin
+        "compaction_began_utc": None,  # PreCompact came, and the end of that compaction has not come yet (REG-071)
+        "compaction_ended_utc": None,
+        "refused": False,              # something was held back since the last step of this recovery
+        "lost_sent": False,            # the owner was told what cannot be restored, and has not answered yet
+        "shell_folder": None,          # where the last Bash call of this recovery starts
         "active_skills": [],
         "last_check_utc": None,
         "last_check_sha": None,
@@ -475,11 +558,39 @@ class StateLock:
         return False
 
 
+def lock_timeout(event: str) -> float:
+    """How many seconds an event waits for the state. A gate has to answer in time. The other events may wait longer:
+    what they cannot save has to be done again (REG-071)."""
+    given = os.environ.get("RK_LOCK_TIMEOUT_S", "").strip()
+    return float(given) if given else 3.0 if event in ("PreToolUse", "Stop") else 10.0
+
+
+def read_state(path: Path) -> tuple:
+    """(outcome, the saved state or None, what went wrong): fresh, loaded, expired, corrupt or unavailable. An open
+    recovery does not expire (REG-059)."""
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("state is not a JSON object")
+    except FileNotFoundError:
+        return "fresh", None, ""
+    except OSError as e:
+        return "unavailable", None, str(e)
+    except ValueError as e:
+        return "corrupt", None, str(e)
+    updated = parse_iso(data.get("updated_utc"))
+    if updated and (utc_now() - updated).total_seconds() > STATE_TTL_DAYS * 86400 and not any(outstanding(data)):
+        return "expired", None, ""
+    return "loaded", data, ""
+
+
 class StateTxn:
     """Load -> modify -> save of one agent's state under its lock. Saves only when something changed."""
 
-    def __init__(self, session_id: str, agent_id: str):
-        self.session_id, self.agent_id = session_id, agent_id
+    def __init__(self, session_id: str, agent_id: str, timeout: float):
+        self.session_id, self.agent_id, self.timeout = session_id, agent_id, timeout
+        self.error = ""     # the code when the state could not be locked
+        self.kept = False   # whether what this event changed is saved
         self.lock = None
         self.path = None
         self.st = default_state(session_id, agent_id)
@@ -490,11 +601,11 @@ class StateTxn:
     def __enter__(self):
         try:
             self.path = state_path(self.session_id, self.agent_id)
-            self.lock = StateLock(self.path, LOCK_TIMEOUT_S)
+            self.lock = StateLock(self.path, self.timeout)
             self.lock.__enter__()
             self.writable = True
         except StateError as e:
-            self.lock = None
+            self.lock, self.error = None, e.code
             diag(e.code, f"{e}; continuing read-only with the last saved state")
         if self.path is not None:
             self._load()
@@ -503,48 +614,35 @@ class StateTxn:
 
     def _load(self):
         p = self.path
-        try:
-            raw = p.read_bytes()
-        except FileNotFoundError:
-            self.outcome = "fresh"
-            return
-        except OSError as e:
-            self.outcome = "unavailable"
-            diag("STATE_UNAVAILABLE", f"{p.name}: {e}")
-            return
-        try:
-            data = json.loads(raw.decode("utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("state is not a JSON object")
-        except ValueError as e:
-            self.outcome = "corrupt"
+        self.outcome, data, why = read_state(p)
+        if self.outcome == "unavailable":
+            diag("STATE_UNAVAILABLE", f"{p.name}: {why}")
+        elif self.outcome == "corrupt":
             q = p.with_name(p.name + ".corrupt-" + utc_now().strftime("%Y%m%dT%H%M%SZ"))
             try:
                 if self.writable:
                     os.replace(str(p), str(q))
             except OSError:
                 pass
-            diag("STATE_CORRUPT", f"{p.name} could not be parsed ({e}); quarantined as {q.name}; recovery "
+            diag("STATE_CORRUPT", f"{p.name} could not be parsed ({why}); quarantined as {q.name}; recovery "
                                   "obligations re-imposed")
             self.st["state_recovered"] = "corrupt"
-            return
-        upd = parse_iso(data.get("updated_utc"))
-        if upd and (utc_now() - upd).total_seconds() > STATE_TTL_DAYS * 86400:
-            self.outcome = "expired"
-            return
-        self.st.update(data)
-        self.outcome = "loaded"
+        elif data:
+            data.pop("last_records_check_tree", None)  # left by the old cache of commit checks; never read (REG-045)
+            self.st.update(data)
 
     def _digest(self):
         return json.dumps(self.st, sort_keys=True, ensure_ascii=False)
 
     def __exit__(self, exc_type, exc, tb):
         try:
-            if exc_type is None and self.writable and self._digest() != self.loaded_digest:
+            self.kept = self._digest() == self.loaded_digest
+            if exc_type is None and self.writable and not self.kept:
                 self.st["generation"] = int(self.st.get("generation") or 0) + 1
                 self.st["updated_utc"] = utc_iso()
                 try:
                     write_private_atomic(self.path, json.dumps(self.st, ensure_ascii=False, indent=2).encode("utf-8"))
+                    self.kept = True
                 except OSError as e:
                     diag("STATE_UNAVAILABLE", f"state not saved: {e}")
         finally:
@@ -554,20 +652,25 @@ class StateTxn:
 
 
 def prune_state_dir() -> None:
-    """Retention: drop expired state files, stray temporary files and stale lock files."""
+    """Retention: drop expired state files, stray temporary files and lock files without a state. The state of an open
+    recovery stays: a session that goes on after a long time is still where it was (REG-059)."""
     try:
-        d = state_dir()
-        now = time.time()
-        for p in d.iterdir():
+        now, old, locks = time.time(), STATE_TTL_DAYS * 86400, []
+        for p in state_dir().iterdir():
             n = p.name
             try:
                 age = now - p.stat().st_mtime
             except OSError:
                 continue
-            if n.startswith("rk_guard_state_") and (n.endswith(".tmp") and age > 60 or
-                                                   ".corrupt-" in n and age > STATE_TTL_DAYS * 86400 or
-                                                   n.endswith(".json") and age > STATE_TTL_DAYS * 86400 or
-                                                   n.endswith(".lock") and age > STATE_TTL_DAYS * 86400):
+            if not n.startswith("rk_guard_state_"):
+                continue
+            if n.endswith(".lock"):
+                locks += [p] * (age > old)
+            elif n.endswith(".tmp") and age > 60 or age > old and (
+                    ".corrupt-" in n or n.endswith(".json") and not any(outstanding(read_state(p)[1] or {}))):
+                p.unlink()
+        for p in locks:
+            if not p.with_name(p.name[:-len(".lock")]).exists():
                 p.unlink()
     except (StateError, OSError) as e:
         diag("STATE_UNAVAILABLE", f"state pruning skipped: {e}")
@@ -640,6 +743,35 @@ def is_relevant_tool(tool: str) -> bool:
     """Tools a gate or tracker uses. hooks.json filters on the same set; this is the in-process backstop."""
     return (tool in HANDLED_TOOLS or tool.startswith("mcp__") or tool in env_tool_set("RK_THREAD_READ_TOOLS")
             or tool in env_tool_set("RK_THREAD_SEND_TOOLS"))
+
+
+def record_files(home: str):
+    """The names of all records in the records/ folder of HOME, such as records/STATE.md."""
+    base = Path(home) / "records"
+    for name in RECORD_NAMES:
+        if (base / name).is_file():
+            yield "records/" + name
+    for folder in sorted(base.glob("workstreams/*")):
+        for name in WORKSTREAM_NAMES:
+            if (folder / name).is_file():
+                yield f"records/workstreams/{folder.name}/{name}"
+
+
+def records_home(cwd: str) -> str:
+    """The folder that holds the records/ of this session (REG-074). The folder of an event follows the shell, so after
+    `cd src` the records are looked for upwards too, as far as the repository goes, and then where the session started.
+    The nearest folder with a record in it counts. Without one it is the nearest with a records/ folder, or CWD.
+
+    Every gate gets this folder as its cwd. Only what a command or a path means depends on where the shell is."""
+    folders = []
+    if cwd:
+        above = [Path(cwd).resolve(), *Path(cwd).resolve().parents]
+        top = next((k for k, folder in enumerate(above) if (folder / ".git").exists()), 0)
+        folders = above[:top + 1]
+    started = os.environ.get("CLAUDE_PROJECT_DIR", "").strip()
+    folders += [Path(started)] if started else []
+    having = [folder for folder in folders if (folder / "records").is_dir()]
+    return str(next((folder for folder in having if any(record_files(str(folder)))), having[0] if having else cwd))
 
 
 def has_records_dir(cwd: str) -> bool:
@@ -2547,11 +2679,12 @@ def explicit_workstream_scope(cwd: str) -> str | None:
     return None
 
 
-def resolve_workstream_scope(cwd: str, st: dict) -> str | None:
+def resolve_workstream_scope(cwd: str, st: dict, shell: str | None = None) -> str | None:
+    """The workstream that this agent is bound to. A scope file in the folder SHELL comes before the one in CWD."""
     role = os.environ.get("RK_SCOPE_ROLE", "").strip().lower()
     if role in ("coordinator", "records"):
         return None
-    exp = explicit_workstream_scope(cwd)
+    exp = shell and explicit_workstream_scope(shell) or explicit_workstream_scope(cwd)
     if exp:
         return exp
     if st.get("is_sweeper"):
@@ -2660,84 +2793,233 @@ def match_done_items(text: str, cwd: str, scope: str | None) -> tuple:
 
 # ------------------------------------------------------------------------------------------- recovery (RK-031)
 
-def required_records(cwd: str, st: dict) -> list:
-    """The scoped records set that must be re-read after compaction."""
+# What is not one record with a name -> how Claude and the owner read it.
+RECORDS_SPOKEN = {"thread:": "the Standing Records Thread", "records:any": "records/"}
+SAME_EVENT_S = 60          # an event that comes again within this time is the same one
+COMPACTION_MAX_S = 86400   # after this time a compaction that began is not the one that ends now
+
+
+def required_records(cwd: str, scope: str | None) -> list:
+    """The records that must be re-read after compaction: those of the workstream SCOPE, or the shared ones."""
     if not rk_enabled(cwd):
         return []
     if not has_records_dir(cwd):
         return ["thread:"]  # a Coordinator without a repository re-reads the Standing Records Thread instead
-    scope = resolve_workstream_scope(cwd, st)
     if scope:
         cands = [f"records/workstreams/{scope}/STATE.md", f"records/workstreams/{scope}/REGRESSIONS.md"]
     else:
         cands = ["records/STATE.md", "records/REGISTRY.md", "records/REGRESSIONS.md"]
     have = [c for c in cands if (Path(cwd) / c).is_file()]
-    return have or ["records:any"]
+    # a folder that only has the name holds nothing that could ever be read again (REG-074)
+    return have or ["records:any"] * any(record_files(cwd))
 
 
-def begin_recovery(st: dict, cwd: str) -> None:
+def begin_recovery(st: dict, cwd: str, scope: str | None, why: str = "") -> None:
+    """A compaction took everything away: each skill and each record has to come back. WHY says more about it."""
     st["compacted"] = True
     st["compaction_announced"] = False
     st["needs_reload"] = sorted(set(st.get("active_skills", [])))
-    st["records_required"] = required_records(cwd, st)
+    st["records_required"] = required_records(cwd, scope)
     st["records_reread"] = []
+    st["records_root"] = cwd
+    st["recovery_why"] = why
+    st["refused"] = st["lost_sent"] = False
+    st["shell_folder"] = None
     st["last_check_utc"] = None
     st["last_thread_read_utc"] = None
     st["live_facts"] = {}  # REG-055: a read from before compaction is no longer remembered
+    maybe_finish_recovery(st)
 
 
-def outstanding_records(st: dict) -> list:
-    done = set(st.get("records_reread") or [])
-    return [r for r in (st.get("records_required") or []) if r not in done]
+def outstanding(st: dict) -> tuple:
+    """(the skills to reload, the records to re-read) of an open recovery."""
+    if not st.get("compacted"):
+        return [], []
+    done = st.get("records_reread") or []
+    return list(st.get("needs_reload") or []), [r for r in st.get("records_required") or [] if r not in done]
 
 
-def recovery_obligations(st: dict, announce: bool = False) -> list:
-    """Open recovery steps for this (session, agent). Writes wait for the skill reload and the records re-read;
-    owner messages also wait for the compaction notice (announce=True; REG-031, REG-046)."""
+def waiting(session_id: str, agent_id: str, home: str, cwd: str) -> bool:
+    """Whether a recovery of this agent is open. A look at its state without the lock, which leaves no trace."""
+    try:
+        outcome, data, _ = read_state(state_path(session_id, agent_id))
+    except StateError:
+        return False
+    if outcome == "corrupt":
+        return bool(required_records(home, resolve_workstream_scope(home, {}, cwd)))
+    return any(outstanding(data or {}))
+
+
+def recovery_obligations(st: dict, announce: bool = False, cwd: str = "") -> list:
+    """Open recovery steps for this (session, agent). Whatever may change something waits for the skill reload and the
+    records re-read; owner messages also wait for the compaction notice (announce=True; REG-031, REG-046, REG-059).
+    With CWD, the folder of the shell, it says where the records are when they are elsewhere (REG-074)."""
     out = []
     if announce and not st.get("compaction_announced", True):
         out.append("say in one line that the context was compacted")
-    if not st.get("compacted"):
-        return out
-    if st.get("needs_reload"):
-        out.append("reload skills [" + ", ".join(st["needs_reload"]) + "]")
-    rec = outstanding_records(st)
-    if rec:
-        out.append("re-read " + ", ".join(r.replace("thread:", "the Standing Records Thread").replace(
-            "records:any", "records/") for r in rec))
+    skills, records = outstanding(st)
+    if skills:
+        out.append("reload skills [" + ", ".join(skills) + "]")
+    if records:
+        root = st.get("records_root") or cwd
+        where = f" (in {root})" if cwd and os.path.realpath(root) != os.path.realpath(cwd) else ""
+        out.append("re-read " + ", ".join(RECORDS_SPOKEN.get(r, r) for r in records) + where)
     return out
 
 
 def maybe_finish_recovery(st: dict) -> None:
-    if st.get("compacted") and not st.get("needs_reload") and not outstanding_records(st):
+    if st.get("compacted") and not any(outstanding(st)):
         st["compacted"] = False
         if st.get("state_recovered") == "corrupt":
             st["state_recovered"] = "recovered"
 
 
-def rel_record_path(path_val: str, cwd: str) -> str | None:
-    """'records/...' relative path for a records file path (absolute under cwd, or relative)."""
-    if not path_val:
-        return None
-    p = path_val.replace("\\", "/")
-    if cwd:
-        c = str(Path(cwd).resolve()).replace("\\", "/").rstrip("/") + "/"
-        try:
-            rp = str(Path(p).resolve()).replace("\\", "/") if os.path.isabs(p) else p
-        except OSError:
-            rp = p
-        if rp.startswith(c):
-            p = rp[len(c):]
-    i = p.find("records/")
-    return p[i:] if i >= 0 else None
+def records_wanted(st: dict, cwd: str) -> dict:
+    """{a record that is still to be re-read: its file}. Where any record will do, that is each one there is."""
+    root, names = st.get("records_root") or cwd, outstanding(st)[1]
+    if "records:any" in names:
+        names = record_files(root)
+    return {name: os.path.join(root, name) for name in names if name != "thread:"}
 
 
-def satisfy_records(st: dict, rel: str) -> None:
-    req = st.get("records_required") or []
-    got = st.setdefault("records_reread", [])
-    for r in req:
-        if (r == rel or (r == "records:any" and RECORD_FILE_RE.search(rel))) and r not in got:
-            got.append(r)
+def satisfy_records(st: dict, names) -> None:
+    """NAMES, some of records_wanted(), were read again."""
+    for name in names:
+        name = name if name in (st.get("records_required") or []) else "records:any"
+        if name not in st.setdefault("records_reread", []):
+            st["records_reread"].append(name)
+
+
+def same_file(one: str, other: str) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
+
+
+def within(ts: str | None, seconds: float) -> bool:
+    """Whether TS is at most SECONDS away from now."""
+    then = parse_iso(ts)
+    return bool(then) and abs((utc_now() - then).total_seconds()) <= seconds
+
+
+def end_compaction(st: dict, cwd: str, scope: str | None, session_id: str, agent_id: str) -> None:
+    """REG-071: SessionStart (source compact) comes at the end of a compaction, PreCompact at its beginning. What was
+    loaded or read in between is still there afterwards, so the recovery goes on where it is. When the hook did not see
+    the compaction begin, it cannot tell what is still there, and everything counts as gone."""
+    if within(st.get("compaction_ended_utc"), SAME_EVENT_S):
+        return
+    seen = within(st.get("compaction_began_utc"), COMPACTION_MAX_S)
+    st["compaction_began_utc"], st["compaction_ended_utc"] = None, utc_iso()
+    if not seen:
+        begin_recovery(st, cwd, scope, "rk-guard did not see this compaction begin (its PreCompact hook did not run, or "
+                                       "could not save), so it asks for everything again.")
+        log_audit({"action": "RECOVERY_REOPENED", "session_id": session_id, "agent_id": agent_id,
+                   "records_required": st["records_required"]})
+
+
+# ---- what an open recovery lets through (REG-059)
+
+def lost_message(st: dict) -> str:
+    """The message that tells the owner what cannot be restored, or "" when rk_recovery.py cannot be used."""
+    skills, records = outstanding(st)
+    try:
+        return recovery_rules().lost_text(skills, [RECORDS_SPOKEN.get(r, r) for r in records])
+    except Exception:  # noqa: BLE001 - the refusal itself says which file is missing
+        return ""
+
+
+def says_what_is_lost(text: str, st: dict) -> bool:
+    """Whether TEXT is that message, for everything that is outstanding or for a part of it."""
+    due = outstanding(st)
+    try:
+        named = recovery_rules().lost_names(text.strip()) if any(due) else ()
+    except Exception:  # noqa: BLE001 - see lost_message()
+        return False
+    return any(named) and set(named[0]) <= set(due[0]) and set(named[1]) <= {RECORDS_SPOKEN.get(r, r) for r in due[1]}
+
+
+def hold_back(code: str, msg: str, st: dict, mode: str, ev_meta: dict, message: bool = False) -> int:
+    """Refuses a call of an agent whose recovery is open. When it was refused before, or tries to write to the owner
+    (MESSAGE), it also gets to know what it can do when the recovery cannot be finished."""
+    way_out = ""
+    if st.get("lost_sent"):
+        way_out = " You have already told the owner what you cannot restore. Wait for their answer."
+    elif ev_meta["agent_id"] != "main":
+        way_out = " If one of these cannot be loaded or read, stop here and say so in your final report." * bool(
+            st.get("refused"))
+    elif message or st.get("refused"):
+        ready = lost_message(st)
+        way_out = (" If one of these cannot be loaded or read, send the owner this message as it is, with only the "
+                   f"names that are missing: {ready}") * bool(ready)
+    rc = block_or_observe(mode, code, msg + way_out, ev_meta, hard=True)
+    if rc:
+        st["refused"] = True
+    return rc
+
+
+def may_change(tool: str, ti: dict, cwd: str, home: str, read) -> str:
+    """What a call may change, in a few words, or "" when it only reads. What cannot be checked may change something."""
+    if tool in ("Read", "Skill"):  # these two finish a recovery, also when a part of the hook is missing
+        return ""
+    try:
+        rules = recovery_rules()  # needed for a Bash call too: it says whether the call has shown a record
+        if tool == "Bash":
+            why = read(str(ti.get("command") or ""), cwd).reads(home)
+            return why and f"Bash ({why})"
+        return rules.held(tool, ti, env_tool_set("RK_THREAD_READ_TOOLS") | env_tool_set("RK_RECOVERY_READ_TOOLS"))
+    except Exception as e:  # noqa: BLE001 - whatever went wrong, the call was not checked
+        return f"{tool}, which rk-guard could not check: {PARTS_NEEDED} {what_failed(e)}"
+
+
+def check_recovery(tool: str, ti: dict, cwd: str, home: str, st: dict, mode: str, ev_meta: dict, main_waits: bool,
+                   read) -> int:
+    """Gate 1 (RK-031, REG-059): from a compaction until the skills are reloaded and the records re-read, only calls
+    that read go on, also in the other agents of the session (MAIN_WAITS). Messages and cards of the agent itself have
+    their own rules (gates 2 and 3)."""
+    due = recovery_obligations(st, cwd=cwd)
+    if not (due or main_waits) or mode == "off":
+        return 0
+    what = may_change(tool, ti, cwd, home, read)
+    if what and due and tool not in POST_MSG_TOOLS | DECISION_TOOLS:
+        why = st.get("recovery_why") or ""
+        return hold_back("COMPACTION_RELOAD_LOCK",
+                         f"Compaction occurred; recovery is incomplete: {'; '.join(due)}. {why}{' ' * bool(why)}Until "
+                         f"then only calls that read may run, and this one may change something: {what}.",
+                         st, mode, ev_meta)
+    if what and main_waits:
+        return block_or_observe(
+            mode, "MAIN_AGENT_RECOVERY_LOCK",
+            "The main agent of this session is reading its records again after a compaction. Until it has, no agent "
+            f"changes anything, and this call may change something: {what}. This is a short pause, not a refusal: run "
+            "`sleep 30`, then send the same call again. Calls that read go on. If it still waits after a few tries, "
+            "stop here and hand in what you have as your final report.", ev_meta, hard=True)
+    return 0
+
+
+def report_recovery(event: str, due: tuple, st: dict, kept: bool, ev_meta: dict) -> None:
+    """After the state is saved: logs what this event did for the recovery that had DUE outstanding, or says that it
+    does not count because it could not be saved (REG-071)."""
+    left = outstanding(st)
+    skills, records = ([name for name in before if name not in after] for before, after in zip(due, left))
+    names = ", ".join(skills + [RECORDS_SPOKEN.get(r, r) for r in records])
+    if not names:
+        return
+    if event == "UserPromptSubmit":
+        if kept:
+            log_audit({"action": "RECOVERY_RELEASED", "skills": skills, "records": records, **ev_meta})
+        tell(f"The owner ended the recovery. Go on without {names}. Where that matters, say that you work without it."
+             if kept else "The owner wants to end the recovery, but this could not be saved. Ask them to write it again.")
+    elif not kept:
+        tell(f"This did not count for {names}, because the state of the session could not be saved. Load or read it "
+             "again.")
+    else:
+        for name in skills:
+            log_audit({"action": "SKILL_RELOADED", "skill": name, **ev_meta})
+        for name in records:
+            log_audit({"action": "RECORD_REREAD", "record": name, **ev_meta})
+        if not any(left):
+            log_audit({"action": "RECOVERY_COMPLETE", **ev_meta})
 
 
 # ---------------------------------------------------------------------------------------------- gate primitives
@@ -2772,15 +3054,16 @@ def block_or_observe(mode: str, code: str, msg: str, ev_meta: dict, *, hard: boo
 
 # --------------------------------------------------------------------------------------------------- handlers
 
-def handle_precompact(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str) -> int:
-    begin_recovery(st, cwd)
+def handle_precompact(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, home: str) -> int:
+    scope = resolve_workstream_scope(home, st, cwd)
+    begin_recovery(st, home, scope)
+    st["compaction_began_utc"], st["compaction_ended_utc"] = utc_iso(), None
     log_audit({"action": "PRECOMPACT", "session_id": session_id, "agent_id": agent_id,
                "records_required": st["records_required"]})
     reload_str = ", ".join(st["needs_reload"]) if st["needs_reload"] else "record-keeping"
-    scope = st.get("workstream_scope") or "unbound"
-    rec = ", ".join(st["records_required"]) or "records/"
+    rec = ", ".join(RECORDS_SPOKEN.get(r, r) for r in st["records_required"]) or "records/"
     summary = (
-        f"[rk-guard PreCompact] State saved for agent={agent_id} scope={scope}. "
+        f"[rk-guard PreCompact] State saved for agent={agent_id} scope={scope or 'unbound'}. "
         f"After compaction: (1) announce compaction in 1 line (\"{NOTICE_EXAMPLE}\"), (2) reload skills "
         f"[{reload_str}], "
         f"(3) re-read {rec} (STATE.md + REGRESSIONS.md) before mutating or stating status."
@@ -2789,23 +3072,30 @@ def handle_precompact(ev: dict, st: dict, session_id: str, agent_id: str, cwd: s
     return 0
 
 
-def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str) -> int:
+def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, home: str) -> int:
     prune_state_dir()
     source = str(ev.get("source", "") or "").strip().lower()
-    if source == "compact" and not st.get("compacted"):
-        begin_recovery(st, cwd)  # PreCompact did not run (or its state was lost): impose the same obligations
+    scope = resolve_workstream_scope(home, st, cwd)
+    if source == "compact":
+        end_compaction(st, home, scope, session_id, agent_id)
+    else:
+        st["compaction_began_utc"] = st["compaction_ended_utc"] = None  # none is under way in a session that starts
     if st.get("state_recovered") == "corrupt" and not st.get("compacted"):
-        begin_recovery(st, cwd)
+        begin_recovery(st, home, scope)
         st["compaction_announced"] = True
-    if st.get("compacted"):
-        reload_str = ", ".join(st.get("needs_reload", [])) or "record-keeping"
-        scope = resolve_workstream_scope(cwd, st) or "unbound"
-        msg = (
-            f"Compaction occurred (agent={agent_id}, scope={scope}). "
-            f"Mention compaction in 1 line (\"{NOTICE_EXAMPLE}\"), reload skills [{reload_str}], and re-read records/ "
-            f"(STATE.md + REGRESSIONS.md) before acting or stating status. Outstanding: "
-            f"{'; '.join(recovery_obligations(st, announce=True)) or 'none'}. {reply_gate_status(cwd)}"
-        )
+    due = recovery_obligations(st, announce=True, cwd=cwd)
+    if any(outstanding(st)):
+        why = st.get("recovery_why") or ""
+        todo = (f"{why}{' ' * bool(why)}Outstanding: {'; '.join(due)}. Until the skills are reloaded and the records "
+                "re-read, only calls that read may run, in every agent of this session, and the only message to the "
+                f"owner is the notice \"{NOTICE_EXAMPLE}\" When one of them cannot be loaded or read, ")
+        todo += ("tell the owner with the message that rk-guard then gives you; their answer \"release recovery\" ends "
+                 "the recovery." if agent_id == "main" else "stop and say so in your final report.")
+    else:
+        todo = "What you loaded and read since it began is still there, so nothing is outstanding."
+        todo += f" Say so in one line before you go on: \"{NOTICE_EXAMPLE}\"" * bool(due)
+    if source == "compact" or any(outstanding(st)):
+        msg = f"Compaction occurred (agent={agent_id}, scope={scope or 'unbound'}). {todo} {reply_gate_status(home)}"
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg[:2800]}}))
         return 0
 
@@ -2814,20 +3104,19 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
     note = host_coverage_note(host)
     if note:
         diag("HOST_UNSUPPORTED" if host.startswith("unknown:") else "HOST_EXPERIMENTAL", note)
-    if not rk_enabled(cwd):
-        msg = f"[rk-guard] {reply_gate_status(cwd)} {note}".strip()
+    if not rk_enabled(home):
+        msg = f"[rk-guard] {reply_gate_status(home)} {note}".strip()
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg[:1000]}}))
         return 0
-    if rk_enabled(cwd):
-        scope = resolve_workstream_scope(cwd, st)
+    if rk_enabled(home):
         if scope:
             boot_target = f"records/workstreams/{scope}/STATE.md and records/workstreams/{scope}/REGRESSIONS.md"
-        elif has_records_dir(cwd):
+        elif has_records_dir(home):
             boot_target = "records/REGISTRY.md, records/REGRESSIONS.md, and records/WORK_LEDGER.csv"
         else:
             boot_target = "the Standing Records Thread / owning workstream threads (no local repo in Coordinator)"
         msg = (
-            f"[rk-guard boot] Chat-memory & workstream records layer. {reply_gate_status(cwd)} "
+            f"[rk-guard boot] Chat-memory & workstream records layer. {reply_gate_status(home)} "
             f"Before status claims, questions, or edits, check {boot_target} and cite SOURCE: records@<branch>:<sha>. "
             f"Records and chat posts are history: before stating the state of a repo, PR, release, deploy or CI, "
             f"read that system live in this session (REG-055)."
@@ -2838,21 +3127,80 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
     return 0
 
 
+def handle_prompt(ev: dict, st: dict) -> int:
+    """The owner wrote. Their own words, and nothing else, can end a recovery that cannot be finished (REG-059). This
+    event never returns 2: the host would take away what the owner wrote."""
+    try:
+        rules = recovery_rules()
+        texts = rules.owner_texts(str(ev.get("prompt") or ""), owner_messages_are_tool_calls())
+        released = rules.releases(texts)
+    except Exception as e:  # noqa: BLE001 - the recovery stays open
+        diag("PROMPT_NOT_READ", f"{PARTS_NEEDED} {what_failed(e)}")
+        return 0
+    if texts:
+        st["lost_sent"] = False  # they answered, or asked something: they may get the message once more
+    if released:
+        skills, records = outstanding(st)
+        st["needs_reload"] = []
+        st["active_skills"] = [name for name in st["active_skills"] if name not in skills]
+        st["records_required"] = [name for name in st["records_required"] if name not in records]
+        st["compaction_announced"] = True  # the owner knows
+        maybe_finish_recovery(st)
+    return 0
+
+
 def stamp_check(st: dict, cwd: str, scope_of: str | None) -> None:
     st["last_check_utc"] = utc_iso()
     st["last_check_sha"] = get_git_head(cwd)
     st["last_check_scope"] = scope_of or "shared"
 
 
-def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, mode: str) -> int:
+def note_skill(st: dict, ti: dict, resp) -> None:
+    """A skill was loaded. It counts under the name that was given and the one that the host answers with, letter for
+    letter: a short name may stand for another skill, such as one of the user's own (REG-059)."""
+    resp = resp if isinstance(resp, dict) else {}
+    names = [str(name).strip() for name in (resp.get("commandName"), ti.get("skill") or ti.get("name")) if name]
+    if not any(names):
+        return
+    open_before = st["needs_reload"]
+    st["needs_reload"] = [name for name in open_before if name not in names]
+    if resp.get("status") == "forked":
+        return  # it ran as an agent of its own: its text never was in this context, so it cannot get lost
+    if names[0] not in st["active_skills"]:
+        st["active_skills"].append(names[0])
+    alike = [name for name in open_before if name.rsplit(":", 1)[-1] == names[0].rsplit(":", 1)[-1]]
+    if alike and st["needs_reload"] == open_before:
+        tell(f"{names[0][:80]} does not count as {' or '.join(alike)}. Load the skill under that name.")
+
+
+def shown_again(st: dict, cmd: str, cwd: str, home: str, resp, read) -> list:
+    """The records that a Bash call put before Claude again (REG-059). Its text must name the file and its output must
+    hold a line of it. CWD: the folder in which the shell ended, for a call that no PreToolUse came before."""
+    wanted = records_wanted(st, home)
+    resp = resp if isinstance(resp, dict) else {"stdout": resp}
+    try:
+        if not wanted or not recovery_rules().SHOWS.search(cmd):
+            return []
+        named, shown = read(cmd, st.get("shell_folder") or cwd).shown(wanted, str(resp.get("stdout") or ""))
+    except Exception as e:  # noqa: BLE001 - what was not checked does not count
+        named, shown, why = wanted, (), f"rk-guard could not check this command. {PARTS_NEEDED} {what_failed(e)}"
+    else:
+        why = ("the output was too long, so you got only the beginning of it" if resp.get("persistedOutputPath") else
+               "the command runs in the background" if resp.get("backgroundTaskId") else "")
+    if why and named:
+        tell(f"{', '.join(sorted(named))} does not count as read again: {why}. Open it with the Read tool.")
+    return [] if why else sorted(shown)
+
+
+def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, mode: str, home: str, read) -> int:
     tool = str(ev.get("tool_name", "") or "")
     ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
-    ok = observation(ev)
+    resp, ok, due = ev.get("tool_response"), observation(ev), outstanding(st)
 
     if mode == "observe" or os.environ.get("RK_LOG_TOOLS") == "1":
         log_tool_discovery("PostToolUse", session_id, tool, ti)
 
-    if tool not in POST_MSG_TOOLS and st.get("soft_blocks"):
+    if tool not in MESSAGE_FIELDS and st.get("soft_blocks"):
         st["soft_blocks"] = {}
 
     if ok is None and (tool in FILE_TOOLS or tool in OTHER_TOOLS or is_thread_read_tool(tool)):
@@ -2860,27 +3208,30 @@ def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str
         log_audit({"action": "UNVERIFIED_OBSERVATION", "tool": tool, "session_id": session_id,
                    "agent_id": agent_id})
 
+    # The owner got the message about what cannot be restored: it goes out once (REG-059)
+    if tool in POST_MSG_TOOLS and ok is not False:
+        note_message(str(ti.get(MESSAGE_FIELDS[tool]) or ""), st)
+
     # Track Skill loads
     if tool == "Skill" and ok:
-        sk = str(ti.get("skill") or ti.get("name") or "").strip()
-        if sk:
-            if sk not in st["active_skills"]:
-                st["active_skills"].append(sk)
-            if sk in st["needs_reload"]:
-                st["needs_reload"].remove(sk)
+        note_skill(st, ti, resp)
 
     # Track file reads/writes of records/ and safe workstream binding (BUG-1 fix)
     if tool in FILE_TOOLS or tool in MUTATING_TOOLS:
         path_val = str(ti.get("file_path") or ti.get("path") or ti.get("pattern") or "")
-        if RECORD_FILE_RE.search(path_val) and ok:
+        # A record counts as read again when this is the very file, not one with the same name elsewhere (REG-059)
+        again = [name for name, file in records_wanted(st, home).items()
+                 if tool in READ_TOOLS and same_file(file, os.path.join(cwd, path_val))]
+        if again and isinstance(resp, dict) and resp.get("type") == "file_unchanged":
+            tell(f"{again[0]} does not count as read again: the answer says only that the file is still the same, and "
+                 f"its text was lost in the compaction. Show it with: cat {again[0]}")
+        elif ok and (again or RECORD_FILE_RE.search(path_val)):
             m_ws = WORKSTREAM_PATH_RE.search(path_val)
-            stamp_check(st, cwd, m_ws.group(1).lower() if m_ws else None)
-            rel = rel_record_path(path_val, cwd)
-            if rel and tool in READ_TOOLS:
-                satisfy_records(st, rel)
+            stamp_check(st, home, m_ws.group(1).lower() if m_ws else None)
+            satisfy_records(st, again)
 
         # Detect Standing Records Thread / multi-workstream sweeper automatically on reads
-        if tool not in MUTATING_TOOLS and not explicit_workstream_scope(cwd):
+        if tool not in MUTATING_TOOLS and not (explicit_workstream_scope(cwd) or explicit_workstream_scope(home)):
             if re.search(r"(^|[/\\])records[/\\]REGISTRY\.md$", path_val, re.I):
                 st["is_sweeper"] = True
             m_read = WORKSTREAM_PATH_RE.search(path_val)
@@ -2906,16 +3257,15 @@ def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str
     # Track Bash commands touching records tools
     if tool == "Bash" and ok:
         cmd = str(ti.get("command") or "")
-        if RECORD_CMD_RE.search(cmd):
-            m_ws = WORKSTREAM_PATH_RE.search(cmd)
-            stamp_check(st, cwd, m_ws.group(1).lower() if m_ws else None)
-            for req in st.get("records_required") or []:
-                if req.startswith("records/") and req in cmd:
-                    satisfy_records(st, req)
+        again = shown_again(st, cmd, cwd, home, resp, read)
+        satisfy_records(st, again)
+        if again or RECORD_CMD_RE.search(cmd):
+            m_ws = WORKSTREAM_PATH_RE.search(" ".join([cmd, *again]))
+            stamp_check(st, home, m_ws.group(1).lower() if m_ws else None)
 
     # REG-055: keep what a live read returned. A thread, chat, file or records read is never one.
     if tool == "Bash" or tool.startswith("mcp__") and not is_thread_read_tool(tool):
-        live_reads_from_event(tool, ti, ev.get("tool_response"), ok, st)
+        live_reads_from_event(tool, ti, resp, ok, st)
 
     # Track Coordinator thread reads
     if is_thread_read_tool(tool) and ok:
@@ -2923,6 +3273,8 @@ def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str
         if "thread:" in (st.get("records_required") or []) and "thread:" not in st.setdefault("records_reread", []):
             st["records_reread"].append("thread:")
 
+    if outstanding(st) != due:
+        st["refused"] = False  # a step forward: the next refusal is a first one again
     maybe_finish_recovery(st)
     return 0
 
@@ -2990,21 +3342,32 @@ def is_compaction_notice(text: str, st: dict | None = None) -> bool:
                for m in NOTICE_SKILL_NAMES_RE.finditer(t) for n in m.group(1).split(","))
 
 
-def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict) -> int:
+def note_message(text: str, st: dict) -> None:
+    """A message to the owner is out. The one about what cannot be restored goes out once until they answer."""
+    if says_what_is_lost(text, st):
+        st["lost_sent"] = st["compaction_announced"] = True
+
+
+def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, shell: str) -> int:
     # Gate 1A (REG-046): after compaction an owner message waits for every recovery step. Until the skills are
-    # reloaded and the scoped records re-read, only a dedicated compaction notice may go out; after that, the
-    # first owner message must say the context was compacted unless a notice already did.
+    # reloaded and the scoped records re-read, only a dedicated compaction notice may go out, and once the message
+    # that says what cannot be restored (REG-059); after that, the first owner message must say the context was
+    # compacted unless a notice already did.
     pending = recovery_obligations(st)
     announces = False
     if pending:
+        if says_what_is_lost(text, st) and not st.get("lost_sent") and ev_meta["agent_id"] == "main":
+            return 0  # word for word a text of rk_recovery.py: there is nothing in it for the other gates
         if not is_compaction_notice(text, st):
-            return block_or_observe(
-                mode, "COMPACTION_MESSAGE_LOCK",
-                f"Compaction occurred; recovery is incomplete: {'; '.join(recovery_obligations(st, announce=True))}. "
+            why = st.get("recovery_why") or ""
+            return hold_back(
+                "COMPACTION_MESSAGE_LOCK",
+                "Compaction occurred; recovery is incomplete: "
+                f"{'; '.join(recovery_obligations(st, announce=True, cwd=shell))}. {why}{' ' * bool(why)}"
                 "Until the skills are reloaded and the records re-read, the only message that may go to the owner "
                 f"is a standalone recovery notice of one line (at most {NOTICE_MAX_CHARS} characters) that announces "
                 "the compaction and the reload or re-read and nothing else, for example: "
-                f"\"{NOTICE_EXAMPLE}\"", ev_meta, hard=True)
+                f"\"{NOTICE_EXAMPLE}\"", st, mode, ev_meta, message=True)
         announces = True
     elif not st.get("compaction_announced", True):
         if not COMPACTION_ANNOUNCE_RE.search(text):  # REG-052: "the compact version" is not an announcement
@@ -3012,7 +3375,7 @@ def check_reply_text(text: str, cwd: str, st: dict, mode: str, ev_meta: dict) ->
                                     "Compaction occurred. Say in one line of this message that the context was "
                                     "compacted.", ev_meta, hard=True)
         announces = True
-    rc = check_reply_gates(text, cwd, st, mode, ev_meta)
+    rc = check_reply_gates(text, cwd, st, mode, ev_meta, shell)
     if rc == 0 and announces:
         st["compaction_announced"] = True  # only a message that passed every gate counts as the notice
     return rc
@@ -3028,7 +3391,7 @@ def has_receipt(text: str) -> bool:
     return any(question_rules().question_prefix(qid) for qid in ids)
 
 
-def check_reply_gates(text: str, cwd: str, st: dict, mode: str, ev_meta: dict) -> int:
+def check_reply_gates(text: str, cwd: str, st: dict, mode: str, ev_meta: dict, shell: str) -> int:
     if not rk_enabled(cwd):
         return 0
 
@@ -3048,7 +3411,7 @@ def check_reply_gates(text: str, cwd: str, st: dict, mode: str, ev_meta: dict) -
                 f"(08_MINIMAL_OPERATIONAL_PROTOCOL).{unread}", ev_meta, hard=True)
 
     # Gate 2C: Anti-T1 DONE check (RK-037): structured item IDs block; ambiguous wording is advisory only
-    scope = resolve_workstream_scope(cwd, st)
+    scope = resolve_workstream_scope(cwd, st, shell)
     if re.search(r"\b(please|you need to|still need to|finish|complete|run|do)\b", text, re.I) and not re.search(
             r"\b(already done|marked done|completed)\b", text, re.I):
         blocking, advisory = match_done_items(text, cwd, scope)
@@ -3173,9 +3536,9 @@ def check_dispatch_payload(ti: dict, cwd: str, mode: str, ev_meta: dict) -> int:
     return 0
 
 
-def check_workstream_scope(tool: str, ti: dict, cwd: str, st: dict, mode: str, ev_meta: dict) -> int:
+def check_workstream_scope(tool: str, ti: dict, cwd: str, st: dict, mode: str, ev_meta: dict, shell: str) -> int:
     """Gate 5: Hard-block a bound worker thread from accessing another workstream's files."""
-    scope = resolve_workstream_scope(cwd, st)
+    scope = resolve_workstream_scope(cwd, st, shell)
     if not scope:
         return 0
     foreign = sorted(workstreams_named(ti) - {scope})
@@ -3198,22 +3561,19 @@ MERGE_BLOCKED = ("is blocked without explicit owner go (set RK_OWNER_GO=1 only a
 
 
 def git_reader():
-    """rk_git.py, a part of this hook in the same folder: it says what the git and GitHub commands of a call do."""
-    spec = importlib.util.spec_from_file_location("rk_git", str(Path(__file__).resolve().with_name("rk_git.py")))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """rk_git.py: it says what the git and GitHub commands of a call do."""
+    return load_part("rk_git")
+
+
+def read_call(cmd: str, cwd: str | None):
+    """What rk_git.py makes of the text of a call."""
+    return git_reader().Call(cmd, cwd, os.environ)
 
 
 def block_unread(error: Exception, mode: str, ev_meta: dict, code: str = "ONE_WAY_DOOR_UNREAD",
                  what: str = "This call may push, merge or change a repository; rk-guard could not read it.") -> int:
     """REG-067: a command that cannot be read is not let through. The message shows nothing of the command."""
-    where = getattr(error, "filename", None)
-    return block_or_observe(
-        mode, code,
-        f"{what} The files rk_git.py, rk_shell.py and rk_commit.py must be in the folder of rk_guard.py; install the "
-        f"plugin again when one is missing or damaged. "
-        f"({type(error).__name__}{': ' + os.path.basename(str(where)) if where else ''})", ev_meta, hard=True)
+    return block_or_observe(mode, code, f"{what} {PARTS_NEEDED} {what_failed(error)}", ev_meta, hard=True)
 
 
 def door_message(door) -> str:
@@ -3235,7 +3595,7 @@ def door_message(door) -> str:
             "Write the whole address, or the whole query, in the command.")
 
 
-def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict) -> tuple:
+def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict, read) -> tuple:
     """Gate 6, first half: one-way doors. No escape hatch. RK_OWNER_GO=1 in the hook's own environment opens pushes and
     merges, never a change of the settings. rk_git.py finds the commands in every spelling and leaves out text that
     nothing runs (REG-067). The patterns from before stay as a second check. CWD is None when the command runs on
@@ -3243,7 +3603,7 @@ def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict) -> 
     if not (DANGEROUS_RM_RE.search(cmd) or DOOR_WORDS_RE.search(re.sub(r"[\\'\"]", "", cmd))):
         return 0, None
     try:
-        call = git_reader().Call(cmd, cwd, os.environ)
+        call = read(cmd, cwd)
         text, sure = call.script.masked, call.script.sure
         doors = call.doors()
     except Exception as e:  # noqa: BLE001 - whatever went wrong, the command was not checked
@@ -3269,13 +3629,13 @@ def check_doors(doors: list, sure: bool, mode: str, ev_meta: dict, text: str = "
     return 0
 
 
-def check_connector_doors(tool: str, ti: dict, mode: str, ev_meta: dict) -> int:
+def check_connector_doors(tool: str, ti: dict, mode: str, ev_meta: dict, read) -> int:
     """Gate 6 for connector tools (REG-067): a GitHub tool can push, merge and change settings too, and a shell on
     another machine can run any command."""
     for given in (ti.get("command"), ti.get("cmd")):
         if isinstance(given, list) and all(isinstance(word, str) for word in given):
             given = shlex.join(given)
-        rc = check_one_way_doors(given, None, mode, ev_meta)[0] if isinstance(given, str) else 0
+        rc = check_one_way_doors(given, None, mode, ev_meta, read)[0] if isinstance(given, str) else 0
         if rc:
             return rc
     if not ("github" in tool.lower() or "merge" in tool.lower() or "owner" in ti and "repo" in ti):
@@ -3287,17 +3647,16 @@ def check_connector_doors(tool: str, ti: dict, mode: str, ev_meta: dict) -> int:
     return check_doors(doors, True, mode, ev_meta)
 
 
-def check_bash_command(cmd: str, cwd: str, st: dict, mode: str, ev_meta: dict) -> int:
+def check_bash_command(cmd: str, cwd: str, mode: str, ev_meta: dict, read) -> int:
     """Gate 6: One-way doors (no escape hatch) + commit integrity: rk_commit.py runs the records checks on what each
     git commit of the command will hold, however it is written (REG-058)."""
     # RK-043: one deadline for every step, inside the 25 s PreToolUse timeout with a processing margin.
     deadline = time.monotonic() + COMMIT_CHECK_BUDGET_S
-    rc, call = check_one_way_doors(cmd, cwd, mode, ev_meta)
+    rc, call = check_one_way_doors(cmd, cwd, mode, ev_meta, read)
     if rc or call is None:
         return rc
     # REG-045 (Codex B4): no earlier result is reused. A staged tree hash does not cover the working tree, the clock
     # (deadlines) or branch state, so every commit attempt runs every check.
-    st.pop("last_records_check_tree", None)  # left by the old cache in existing state files; never read
     try:
         if not call.may_commit():
             return 0
@@ -3310,40 +3669,62 @@ def check_bash_command(cmd: str, cwd: str, st: dict, mode: str, ev_meta: dict) -
     return block_or_observe(mode, *found, ev_meta, hard=True) if found else 0
 
 
-def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, mode: str) -> int:
+def check_tool_doors(tool: str, ti: dict, cwd: str, mode: str, ev_meta: dict, read) -> int:
+    """Gate 6: one-way doors and commits, of Bash and behind a connector. The checks of a commit take seconds, so this
+    gate runs when the state is free again (REG-071)."""
+    if tool == "Bash":
+        return check_bash_command(str(ti.get("command", "") or ""), cwd, mode, ev_meta, read)
+    if tool.startswith("mcp__"):
+        return check_connector_doors(tool, ti, mode, ev_meta, read)
+    return 0
+
+
+def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, mode: str, home: str | None = None,
+                   main_waits: bool = False, read=read_call) -> int:
+    """Gates 1 to 5. HOME is the folder that holds the records of the session, CWD the one that the shell is in."""
     tool = str(ev.get("tool_name", "") or "")
     ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
     ev_meta = {"session_id": session_id, "agent_id": agent_id, "tool": tool}
+    home = home or cwd
 
     if mode == "observe" or os.environ.get("RK_LOG_TOOLS") == "1":
         log_tool_discovery("PreToolUse", session_id, tool, ti)
 
-    # Gate 1B: Post-compaction lockout on mutating tools until EVERY recovery obligation is met (RK-031)
-    obligations = recovery_obligations(st)
-    if obligations and tool in MUTATING_TOOLS:
-        return block_or_observe(
-            mode, "COMPACTION_RELOAD_LOCK",
-            f"Compaction occurred; recovery is incomplete: {'; '.join(obligations)} before calling {tool}.",
-            ev_meta, hard=True)
+    # Gate 1: Post-compaction lockout on whatever may change something, until EVERY recovery obligation is met
+    if tool == "Bash" and any(outstanding(st)):
+        st["shell_folder"] = cwd  # the event after the call has the folder in which the shell ended
+    rc = check_recovery(tool, ti, cwd, home, st, mode, ev_meta, main_waits, read)
+    if rc != 0:
+        return rc
 
-    # Gate 2: Cloud reply gate (both cloud threads AND Project Coordinator)
-    if tool in POST_MSG_TOOLS:
-        text = str(ti.get("text", "") or "")
-        return check_reply_text(text, cwd, st, mode, ev_meta)
+    # Gate 2: Reply gate for every tool that writes to the owner, or to the coordinator who passes it on (REG-070)
+    if tool in MESSAGE_FIELDS:
+        text = str(ti.get(MESSAGE_FIELDS[tool]) or "")
+        if tool in POST_MSG_TOOLS:
+            return check_reply_text(text, home, st, mode, ev_meta, cwd)
+        if tool != TO_COORDINATOR and not st.get("compaction_announced", True):
+            return block_or_observe(
+                mode, "COMPACTION_ANNOUNCE",
+                "Compaction occurred. Send the one-line compaction notice as a message of its own first: "
+                f"\"{NOTICE_EXAMPLE}\"", ev_meta, hard=True)
+        rc = check_reply_gates(text, home, st, mode, ev_meta, cwd)
+        if rc != 0:
+            return rc
 
     # Gate 3: Pre-ask decision card gate. A decision card is an owner message: it waits for every recovery step.
     # The notice is required first only where owner messages are tool calls the hook can see (REG-046).
     if tool in DECISION_TOOLS:
+        obligations = recovery_obligations(st, cwd=cwd)
         if obligations:
-            return block_or_observe(
-                mode, "COMPACTION_PREASK_LOCK",
-                f"Recovery is incomplete ({'; '.join(obligations)}) before asking owner decisions.",
-                ev_meta, hard=True)
+            return hold_back(
+                "COMPACTION_PREASK_LOCK",
+                f"Recovery is incomplete ({'; '.join(obligations)}) before asking owner decisions.", st, mode, ev_meta,
+                message=True)
         if not st.get("compaction_announced", True) and owner_messages_are_tool_calls():
             return block_or_observe(
                 mode, "COMPACTION_ANNOUNCE",
                 "Compaction occurred. Send the one-line compaction notice before a decision card.", ev_meta, hard=True)
-    if tool in DECISION_TOOLS and rk_enabled(cwd):
+    if tool in DECISION_TOOLS and rk_enabled(home):
         fresh = is_fresh(st.get("last_check_utc")) or is_fresh(st.get("last_thread_read_utc"))
         if not fresh:
             return block_or_observe(
@@ -3353,40 +3734,40 @@ def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str,
 
     # Gate 4: Coordinator dispatch gate (no combined multi-workstream payloads)
     if is_thread_send_tool(tool):
-        rc = check_dispatch_payload(ti, cwd, mode, ev_meta)
+        rc = check_dispatch_payload(ti, home, mode, ev_meta)
         if rc != 0:
             return rc
 
     # Gate 5: Workstream file-scope lock (Read/Write/Edit/Glob/Grep/Bash)
     if tool in FILE_TOOLS or tool in MUTATING_TOOLS or tool == "Bash":
-        rc = check_workstream_scope(tool, ti, cwd, st, mode, ev_meta)
-        if rc != 0:
-            return rc
-
-    # Gate 6: Bash one-way doors & commit integrity, and the same doors behind a connector
-    if tool == "Bash":
-        return check_bash_command(str(ti.get("command", "") or ""), cwd, st, mode, ev_meta)
-    if tool.startswith("mcp__"):
-        return check_connector_doors(tool, ti, mode, ev_meta)
+        return check_workstream_scope(tool, ti, home, st, mode, ev_meta, cwd)
     return 0
 
 
-def handle_stop(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, mode: str) -> int:
-    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
-        return 0
-    if ev.get("stop_hook_active"):
-        return 0
+def handle_stop(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str, mode: str, home: str) -> int:
+    if owner_messages_are_tool_calls():
+        return 0  # the owner reads what the message tools send there, not this reply
     last_msg = str(ev.get("last_assistant_message", "") or "")
     if not last_msg:
         return 0
     ev_meta = {"session_id": session_id, "agent_id": agent_id, "tool": "Stop"}
-    return check_reply_text(last_msg, cwd, st, mode, ev_meta)
+    # stop_hook_active: this reply is the answer to a refusal; a second one could go on for ever
+    rc = 0 if ev.get("stop_hook_active") else check_reply_text(last_msg, home, st, mode, ev_meta, cwd)
+    if rc == 0:
+        note_message(last_msg, st)
+    return rc
+
+
+EVENTS = ("PreCompact", "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
 
 
 def main() -> int:
     if sys.argv[1:] == ["--compat"]:
         print(json.dumps({"matrix_version": COMPAT_MATRIX_VERSION, "hook_version": HOOK_VERSION,
                           "detected_host": detect_host(), "hosts": HOSTS}, indent=2))
+        return 0
+    if sys.argv[1:] == ["--seen"]:
+        print(json.dumps({"events": seen_events()}, indent=2))
         return 0
     mode = os.environ.get("RK_GUARD_MODE", "enforce").strip().lower()
     if mode not in ("enforce", "observe", "off"):
@@ -3402,33 +3783,53 @@ def main() -> int:
         return 2 if mode == "enforce" else 0
 
     event = str(ev.get("hook_event_name", "") or "")
-    if event not in ("PreCompact", "SessionStart", "PostToolUse", "PreToolUse", "Stop"):
+    if event not in EVENTS:
         return 0
-    if event in ("PreToolUse", "PostToolUse") and not is_relevant_tool(str(ev.get("tool_name", "") or "")):
-        return 0  # optimization 1 backstop: no state load, no write
+    mark_seen(event, str(ev.get("source", "") or "") if event == "SessionStart" else "")
+    tool = str(ev.get("tool_name", "") or "")
     session_id = str(ev.get("session_id", "default") or "default")
     agent_id = str(ev.get("agent_id", "main") or "main")
     cwd = str(ev.get("cwd", "") or os.getcwd())
+    relevant = is_relevant_tool(tool)
+    if event == "PostToolUse" and not relevant or event == "UserPromptSubmit" and agent_id != "main":
+        return 0
+    home = records_home(cwd)
+    main_waits = event == "PreToolUse" and agent_id != "main" and waiting(session_id, "main", home, cwd)
+    if event == "UserPromptSubmit" or event == "PreToolUse" and not relevant:
+        # Optimization 1: these matter only while a recovery is open. Otherwise there is no lock and no write.
+        if not (main_waits or waiting(session_id, agent_id, home, cwd)):
+            return 0
+    read = functools.lru_cache(maxsize=None)(read_call)  # one event reads a command once
 
-    with StateTxn(session_id, agent_id) as txn:
+    with StateTxn(session_id, agent_id, lock_timeout(event)) as txn:
         st = txn.st
         if txn.outcome == "corrupt" and event != "SessionStart":
-            begin_recovery(st, cwd)
+            begin_recovery(st, home, resolve_workstream_scope(home, st, cwd))
             st["compaction_announced"] = True  # nothing to announce; the records must still be re-read
-            if not st["records_required"]:
-                st["compacted"] = False
+        due = outstanding(st)
         if event == "PreCompact":
-            rc = handle_precompact(ev, st, session_id, agent_id, cwd)
+            rc = handle_precompact(ev, st, session_id, agent_id, cwd, home)
         elif event == "SessionStart":
-            rc = handle_session_start(ev, st, session_id, agent_id, cwd)
+            rc = handle_session_start(ev, st, session_id, agent_id, cwd, home)
+        elif event == "UserPromptSubmit":
+            rc = handle_prompt(ev, st)
         elif event == "PostToolUse":
-            rc = handle_posttool(ev, st, session_id, agent_id, cwd, mode)
+            rc = handle_posttool(ev, st, session_id, agent_id, cwd, mode, home, read)
         elif event == "PreToolUse":
-            rc = handle_pretool(ev, st, session_id, agent_id, cwd, mode)
+            rc = handle_pretool(ev, st, session_id, agent_id, cwd, mode, home, main_waits, read)
         else:
-            rc = handle_stop(ev, st, session_id, agent_id, cwd, mode)
-    if rc == 0 and ADVISORIES and event == "PreToolUse":
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+            rc = handle_stop(ev, st, session_id, agent_id, cwd, mode, home)
+
+    ev_meta = {"session_id": session_id, "agent_id": agent_id, "tool": tool}
+    if txn.error == "STATE_LOCK_TIMEOUT":
+        log_audit({"action": txn.error, "event": event, **ev_meta})
+    if event in ("PostToolUse", "UserPromptSubmit"):
+        report_recovery(event, due, st, txn.kept, ev_meta)
+    if event == "PreToolUse" and rc == 0:
+        ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
+        rc = check_tool_doors(tool, ti, cwd, mode, ev_meta, read)
+    if rc == 0 and ADVISORIES and event in ("PreToolUse", "PostToolUse", "UserPromptSubmit"):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
                                                  "additionalContext": "\n".join(ADVISORIES)[:2000]}}))
     return rc
 

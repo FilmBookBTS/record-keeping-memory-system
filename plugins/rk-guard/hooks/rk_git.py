@@ -361,6 +361,20 @@ class Call:
         """The commits of the text, ready to be checked."""
         return load("rk_commit").Commits(self, sh, _split)
 
+    # ---- texts that only read (rk_reads.py)
+
+    def reads(self, home):
+        """"" when the text only reads, else a few words on what may change something. HOME: the folder that holds the
+        records of the session. On a Mac zsh runs the text, so what zsh would do counts too."""
+        why = load("rk_reads").Reads(self, sh, _split, home).why()
+        if why or not self.script.differs or self.zsh:
+            return why
+        return Call(self.text, self.folder, self.env, self.repos).reads(home)
+
+    def shown(self, wanted, output):
+        """Which of the files WANTED, {name: path}, the text prints: see shown() in rk_recovery.py."""
+        return load("rk_recovery").shown(sh, self.script, wanted, output)
+
     # ---- what the shell reader asks
 
     def there(self, folder):
