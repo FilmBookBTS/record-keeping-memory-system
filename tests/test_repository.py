@@ -178,6 +178,51 @@ class TestReg065Capabilities(unittest.TestCase):
                          {level: sorted(codes) for level, codes in gates.items()})
 
 
+class TestReg065Guides(unittest.TestCase):
+    """REG-065: the guides name the settings, the commands and the versions that the plugin has."""
+
+    def setUp(self):
+        self.install = (ROOT / "docs/INSTALL.md").read_text(encoding="utf-8")
+        self.plugin = ROOT / "plugins/rk-guard"
+
+    def test_reg065_the_guide_names_every_setting_of_the_hook(self):
+        code = "".join(p.read_text(encoding="utf-8") for p in self.plugin.glob("hooks/rk_*.py"))
+        part = re.search(r"^## \d\. Settings[^\n]*\n(.*)", self.install, re.M | re.S)
+        self.assertIsNotNone(part, "INSTALL.md has no list of the settings")
+        named = [name for line in part.group(1).splitlines() if line.startswith("| ")
+                 for name in re.findall(r"`(RK_[A-Z_]+)", line.split(" | ")[0])]
+        self.assertEqual(sorted(named), sorted(set(re.findall(r'"(RK_[A-Z_]+)"', code))))
+
+    def test_reg065_the_guides_give_commands_that_work_for_this_plugin(self):
+        market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+        name, repo = market["plugins"][0]["name"], market["plugins"][0]["source"]["url"].split("github.com/")[1][:-4]
+        full, one_line = f"{name}@{market['name']}", f"install {name} --marketplace {repo}"
+        works = {one_line, f"install {full}", f"marketplace add {repo}", f"update {full}", f"disable {full}",
+                 f"disable {full} --scope local", f"uninstall {full}", f"marketplace update {market['name']}",
+                 f"marketplace remove {market['name']}"}
+        for guide in ("docs/INSTALL.md", "plugins/rk-guard/README.md", "README.md"):
+            text = (ROOT / guide).read_text(encoding="utf-8")
+            with self.subTest(guide):
+                given = {command.strip() for command in re.findall(r"claude plugin ([^`\n]+)", text)}
+                self.assertEqual(given - works, set())
+                if guide != "README.md":
+                    self.assertIn(one_line, given)
+
+    def test_reg065_the_guide_says_what_the_plugin_needs(self):
+        manifest = json.loads((self.plugin / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        start = (self.plugin / "hooks/rk_start.py").read_text(encoding="utf-8")
+        python = ".".join(re.search(r"version_info < \((\d+), (\d+)\)", start).groups())
+        for needed in (f"Claude Code {manifest['engines']['claude-code'].strip('>=')} or later", f"Python {python} or later"):
+            self.assertTrue(needed in self.install, needed)
+
+    def test_reg065_a_worker_thread_binds_itself(self):
+        doc = (ROOT / "docs/PROMPT_TEMPLATES.md").read_text(encoding="utf-8")
+        a, c = doc[doc.index("## Template A"):doc.index("## Template B")], doc[doc.index("## Template C"):]
+        for name, template in (("A", a), ("C", c)):
+            self.assertTrue(".rk_scope" in template.split("```text\n")[1].split("```")[0], f"Template {name}")
+        self.assertIn(".rk_scope", (ROOT / "starter-template/.gitignore").read_text(encoding="utf-8").split())
+
+
 class TestPromptTemplates(unittest.TestCase):
     def test_template_a_is_1200_to_1500_characters_and_states_its_size(self):
         doc = (ROOT / "docs/PROMPT_TEMPLATES.md").read_text(encoding="utf-8")
