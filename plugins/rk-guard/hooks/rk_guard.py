@@ -3415,11 +3415,11 @@ def is_compaction_notice(text: str, st: dict | None = None) -> bool:
 
 
 def note_message(text: str, st: dict) -> None:
-    """A message to the owner is out. The one about what cannot be restored goes out once until they answer. A notice
-    counts also in a final reply that no gate looked at, because it is the answer to a refusal."""
+    """A message to the owner is out. The one about what cannot be restored goes out once until they answer. Once
+    everything is back, a notice counts also in a final reply that no gate looked at: it is the answer to a refusal."""
     if says_what_is_lost(text, st):
         st["lost_sent"] = st["compaction_announced"] = True
-    elif not st.get("compaction_announced", True) and COMPACTION_ANNOUNCE_RE.search(text):
+    elif not any(outstanding(st)) and COMPACTION_ANNOUNCE_RE.search(text):
         st["compaction_announced"] = True
 
 

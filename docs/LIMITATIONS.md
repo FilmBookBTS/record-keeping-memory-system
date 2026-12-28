@@ -399,8 +399,8 @@ most 160 characters that announces the compaction and the reload and nothing els
 reloading skills and re-reading records before continuing." It is compared as a whole, so "Context was compacted and the
 rollout is finished." is refused. When no notice went out, the first message afterwards has to say that the context was
 compacted. Outside a project the owner reads the final reply, which the hook checks once per turn, so Claude is asked for
-the notice there. When that reply was refused, a notice in the corrected one counts too. One in plain text before a tool
-call is invisible to the hook: no call waits for it, and it does not count.
+the notice there. When everything is back and that reply was refused, a notice in the corrected one counts too. One in
+plain text before a tool call is invisible to the hook: no call waits for it, and it does not count.
 
 **One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts. When the hook
 did not see the compaction begin, it asks for everything and says why.
