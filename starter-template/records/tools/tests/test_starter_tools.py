@@ -885,6 +885,20 @@ class TestStage5Schemas(Base):
                 path.unlink()
                 self.ok(run(scan, repo))   # a commit of what is in the folder now would take it out
                 self.ok(run(["git", "rm", "-q", "--cached", name], repo))
+        link = repo / "docs" / "all"
+        link.symlink_to("../records")   # a link to a folder is no file, but Git keeps it like one
+        self.ok(run(["git", "add", "docs/all"], repo))
+        r = run(scan, repo)
+        self.assertEqual((r.returncode, r.stderr.count("PRIVACY_ERROR")), (1, 1), r.stderr)
+        self.assertIn("UNAPPROVED_CONTENT: docs/all (symbolic link", r.stderr)
+        link.unlink()
+        broken = self.tmp / "bin" / "git"
+        broken.parent.mkdir()
+        broken.write_text("#!/bin/sh\nexit 128\n", encoding="utf-8")
+        broken.chmod(0o755)
+        for path, said in ((os.environ["PATH"], ""), (f"{broken.parent}{os.pathsep}{os.environ['PATH']}", "COVERAGE")):
+            self.assertEqual(self.ok(run(scan, repo, {"PATH": path})).stdout.partition(" COMMITTED_FILES: ")[0],
+                             said or "PRIVACY CHECK: PASS\n")
 
 
 # ------------------------------------------------------------------------------------------- checks that did not run

@@ -218,8 +218,8 @@ STATE_WARN_BYTES = 2048   # RK-026: over this is a WARN (keep STATE.md a short s
 STATE_MAX_BYTES = 4096    # over this is an ERROR
 # A legacy (schema 0, no rk-config.json) repository is validated as advice only: findings that 1.0.2's own
 # check_records.sh did not block on are reported as WARN, so upgrading the plugin never blocks an existing repo.
-# These codes stay ERROR because 1.0.2 already blocked on them.
-LEGACY_BLOCKING = {"SECRET", "SUMS_MISMATCH", "SUMS_UNLISTED", "SUMS_SCHEMA"}
+# These codes stay ERROR because 1.0.2 already blocked on them; CONFIG_REMOVED, because the repository is not legacy.
+LEGACY_BLOCKING = {"SECRET", "SUMS_MISMATCH", "SUMS_UNLISTED", "SUMS_SCHEMA", "CONFIG_REMOVED"}
 TEXT_SUFFIXES = (".md", ".csv", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", ".yaml", ".conf")
 
 # The one rule for the ids of questions and decisions (REG-066). REGISTRY.md, the logs and the routing tables are read
@@ -602,7 +602,7 @@ def records_inventory(snap: Snapshot):
 # ----------------------------------------------------------------------------------------------------- findings
 
 class Findings:
-    ORDER = ("ERROR", "WARN", "UNKNOWN", "MIGRATE", "INFO")
+    ORDER = ("ERROR", "WARN", "UNKNOWN", "MIGRATE", "INFO", "COVERAGE")  # COVERAGE names a check that did not run
 
     def __init__(self):
         self.items = []
@@ -672,8 +672,23 @@ class Checker:
         return sorted(out)
 
     # -- 0. configuration and version
+    @staticmethod
+    def started(config):
+        """The date that initialized_utc has in the text of a config, or None."""
+        try:
+            date = parse_utc(str(json.loads(config or "")["initialized_utc"]))
+        except (ValueError, KeyError, TypeError):
+            return None
+        return date and date[0]
+
     def check_config(self):
         t = self.snap.text(CONFIG)
+        before = self.base.text(CONFIG) if self.base is not None else None
+        if t is None and before is not None:
+            self.legacy = True
+            self.E("CONFIG_REMOVED", f"{CONFIG} is in the base and missing here. Put it back: without it most errors "
+                                     "are only advice")
+            return
         if t is None:
             self.legacy = True
             self.f.add("MIGRATE", "LEGACY_REPOSITORY",
@@ -701,6 +716,10 @@ class Checker:
         elif version_tuple(mv) > version_tuple(VALIDATOR_VERSION):
             self.E("VALIDATOR_TOO_OLD", f"{CONFIG} requires validator >= {mv}; this is {VALIDATOR_VERSION}")
         init = cfg.get("initialized_utc")
+        was, now = self.started(before), self.started(t)
+        if was and was <= self.now and (init in (None, "") or now and now > was):
+            self.E("CLOCK_RESET", f"{CONFIG}: initialized_utc is {fmt_utc(was)} in the base. Put it back: an empty or "
+                                  "later date would start every deadline again")
         if init in (None, ""):
             self.f.add("INFO", "UNINITIALIZED", "records not initialized yet: schedule and check-log deadlines "
                        "start when you run `python3 -I records/tools/rk_validate.py init`")
@@ -1383,7 +1402,7 @@ class Checker:
         t = self.snap.text(path)
         if t is None:
             self.W("VARIANCE_MISSING", "ops/VARIANCE_LOG.md missing")
-            return
+            t = ""   # the rows of the base are missed below
         rows = {}
         for ln, line in enumerate(t.splitlines(), 1):
             if not re.match(r"^\|\s*V-\d+", line):
@@ -1673,6 +1692,16 @@ class Checker:
                         self.E("ID_CLASH", f"ID clash: {k} ({path}) is added here and on {b} with different text; "
                                            "renumber the later one")
 
+    def name_skipped(self):
+        """A pass says nothing about a check that did not run, so the result names it (REG-061)."""
+        if not (self.in_git and self.check_branches):
+            why = "switched off (--no-branches or CHECK_BRANCHES=0)" if self.in_git else "no Git repository here"
+            self.f.add("COVERAGE", "OTHER_BRANCHES", f"{why}: an id that another open branch also gives, or a check "
+                                                     "report that waits there, is not noticed")
+        if self.base is None:
+            self.f.add("COVERAGE", "NO_BASE", "not compared with an earlier state (--compare-base REV): settings, and "
+                                              "rows of evidence, question routing or variances, may be gone unnoticed")
+
     # -- run everything
     def run(self):
         if self.snap.text(R + "/README.md") is None and not any(p.startswith(R + "/") for p in self.snap.files()):
@@ -1708,6 +1737,7 @@ class Checker:
         self.check_history()
         self.check_clashes()
         self.check_sums()
+        self.name_skipped()
         if self.legacy:
             n = 0
             for i in self.f.items:
