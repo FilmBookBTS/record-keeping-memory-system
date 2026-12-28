@@ -101,6 +101,11 @@ the owner, repository and number. A very long answer that the host cuts off is n
 - A repository's name is recognised when it has a hyphen, underscore, dot or slash, or stands in "PR 1 in NAME", "the
   NAME repo" or "the repo called NAME". A one-word name in another place ("Backend's PR 1") is not seen as a name.
   A capitalised word after "from" is read as a person ("PR 1 from Alice"), unless a repository of that name was read.
+- A note in brackets behind a number can name the repository, if that repository was read: "PR 1 (backend)", "PR 1
+  (from the backend repo)". A name in other words is not seen ("PR 1 (the backend one)", "PR 1 (repo: backend)"). A
+  reply with such notes is checked twice, with the notes and without them, and has to pass both times. So a true
+  sentence can be blocked when it holds two states ("PR 1 is merged and PR 2 (docs) is open") or two repositories
+  ("PR 1 (docs) and PR 2 (backend) are merged"). Write one sentence for each number.
 - A version after the name of a widely used tool ("Python 3.12.16 is available") is not taken for a release of this
   project, unless a repository of that name was read. `_TOOL_RE` in the hook lists the names. It is taken for one, and
   blocks, after any other name ("Blender 4.3.0 is out"), beside the word "release" ("the Python release 3.12.16"), below
@@ -110,7 +115,9 @@ the owner, repository and number. A very long answer that the host cuts off is n
   "everything is merged except PR 2" cannot be supported: name each one. A list that says which ones is checked name by
   name ("both PRs are merged (PR 1 and PR 2)"), and it blocks when it names fewer than the words before it say ("all
   three PRs are merged (PR 1 and PR 2)"). Not caught: a state that is only pointed to ("PR 1 is merged, and so is PR 2",
-  "we merged PR 1 and the rest") and "every PR that PR 1 needs is merged", which counts as said of PR 1.
+  "PR 1 is merged, but PR 2 is not", "we merged PR 1 and the rest"), every number but the first when a list of what you
+  did goes on ("I merged PR 1 and PR 2 today", while "PR 1 and PR 2 were merged today" is checked in full), and "every
+  PR that PR 1 needs is merged", which counts as said of PR 1.
 - A short repository name means the folder's own repository when the names match. Without a checkout, any repository
   with that name that was read counts, so name the owner when a fork exists.
 - Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com` and connector tools. A

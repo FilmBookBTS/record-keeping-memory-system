@@ -2752,6 +2752,185 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
             "We didn't close any other issue.", "We didn't close all the open issues.",
             "We didn't deploy the new site theme."))
 
+    # --- the second outside review of those corrections (2026-12-27): "PR 1 (backend) is merged" was looked up in the
+    # folder's own repository, because the note was dropped before anyone knew the names of the repositories read
+
+    def _checkout(self, folder="."):
+        """From here on that folder is a checkout of example-kit; `_table` uses the first one."""
+        git = self.tmp / folder / ".git"
+        git.mkdir(parents=True)
+        (git / "config").write_text('[remote "origin"]\n\turl = https://github.com/example-org/example-kit.git\n',
+                                    encoding="utf-8")
+
+    def _two_repos(self, states):
+        """What reads of example-kit and of backend returned. "MOOM": PR 1 is merged and PR 2 open in example-kit, PR 1
+        is open and PR 2 merged in backend. Issue 7 is closed where PR 1 is merged."""
+        facts = {}
+        for name, two in (("example-kit", states[:2]), ("backend", states[2:])):
+            rows = [self._one_pr(s == "M", s == "O", n) for n, s in zip("12", two)]
+            read = self._read(*rows, ("issue", "7", {"open": two[0] != "M"}))["live_facts"]
+            facts.update({key.replace("example-kit", name): {**row, "repo": f"example-org/{name}"}
+                          for key, row in read.items()})
+        return {"live_facts": facts}
+
+    def _only_when_true(self, told, exact, careful=()):
+        """Checks each text in the sixteen states of those four pull requests. `told` is what the text says: "M..O" is
+        "PR 1 of example-kit is merged and PR 2 of backend is open". No text may pass where that is false. The exact
+        ones pass wherever it is true, the careful ones at least where everything is merged."""
+        for states in map("".join, itertools.product("MO", repeat=4)):
+            with self.subTest(states=states):
+                true = all(t in (".", s) for t, s in zip(told, states))
+                self._table(self._two_repos(states), not true, exact)
+                if not true or states == "MMMM":
+                    self._table(self._two_repos(states), not true, careful)
+
+    def test_reg055_a_note_never_takes_a_block_away(self):
+        self._table(self._read(self._one_pr(True, False)), True, (
+            "PR 1 (on main) is merged.", "PR 1 (every branch) is merged.", "PR 1 (the new site) is merged. It is live.",
+            "PR 1 (the site) needs a look. It is live.", "The repo is fine: PR 1 (public) is merged."))
+        self._checkout()
+        self._only_when_true("..M.", (
+            "PR 1 (backend) is merged.", "PR 1 (in backend) is merged.", "PR 1 (from backend) is merged.",
+            "PR 1 (example-org/backend) is merged.", "PR 1 (the backend repo) is merged.", "#1 (backend) is merged.",
+            "Issue 7 (backend) is closed.", "Issue 7 (in backend) is closed.", "I merged PR 1 (in backend)."), (
+            "I merged PR 1 (backend).", "We closed issue 7 (backend).", "PR 1 (backend) is ready. It is merged.",
+            "PR 1 (backend) landed.", "I merged PR 1 (`backend`).", 'PR 1 ("backend") is ready. It is merged.',
+            "PR 1 (backend, 12 files) is merged.", "PR 1 (12 files, in backend) is merged."))
+        self._only_when_true("..O.", ("PR 1 (backend) is open.", "PR 1 (backend) is not merged.",
+                                      "Issue 7 (backend) is open."))
+        self._only_when_true("M...", ("PR 1 (docs) is merged.", "PR 1 (example-kit) is merged.",
+                                      "PR 1 (the new page) is merged.", "Issue 7 (docs) is closed."))
+        self._checkout("coordinator")  # the same through the whole hook
+        self._pr("note", 1, merged=True, state="closed")
+        self._pr("note", 1, repo="repos/example-org/backend")
+        self._reply("note", "PR 1 (backend) is merged.", True, "the last read of pull request 1 says otherwise")
+        self._reply("note", "PR 1 (docs) is merged.", False)
+
+    def test_reg055_each_number_has_the_repository_of_its_note(self):
+        self._checkout()
+        self._only_when_true("M..M", (
+            "PR 1 is merged and PR 2 (backend) is merged.", "PR 1 (docs) is merged and PR 2 (backend) is merged.",
+            "PR 1 is merged. PR 2 (backend) is merged.", "I merged PR 1 (docs) and PR 2 (backend)."), (
+            "PR 1 (docs) and PR 2 (backend) are merged.", "PR 1 (docs): merged. PR 2 (backend): merged.",
+            "PR 1 (docs) is ready. PR 2 (backend) is ready. Both are merged."))
+        self._only_when_true(".MM.", ("PR 1 (backend) and PR 2 (docs) are ready. Both are merged.",), (
+            "PR 1 (backend) and PR 2 (docs) are merged.", "I merged PR 1 (backend) and PR 2 (docs)."))
+        self._only_when_true("..MM", (  # behind the last of a list a note counts for the whole list
+            "PR 1 and PR 2 (backend) are merged.", "PRs 1 and 2 (backend) are merged.",
+            "PR 1 (backend) and PR 2 (backend) are merged."), (
+            "I merged PR 1 and PR 2 (backend).", "PR 1 (backend) and PR 2 (backend) are ready. Both are merged."))
+        self._only_when_true("M.M.", (  # one number in two repositories is two pull requests
+            "PR 1 (backend) and PR 1 (example-kit) are merged.", "PR 1 is merged and PR 1 (backend) is merged.",
+            "I merged PR 1 (example-kit) and PR 1 (backend).",
+            "Both PRs are merged: PR 1 (example-kit) and PR 1 (backend)."))
+        self._only_when_true("M.O.", ("PR 1 is merged. PR 1 (backend) is still open.",))
+        self._only_when_true("MM..", (
+            "PR 1 (docs) and PR 2 (site) are merged.", "I merged PR 1 (docs) and PR 2 (site).",
+            "PR 1 (docs) is ready. PR 2 (site) is ready. Both are merged."))
+
+    def test_reg055_no_note_lets_a_false_sentence_pass(self):
+        """Every pair of notes in every sentence, with one of the two pull requests in the wrong state."""
+        self._checkout()
+        notes = ("", " (docs)", " (backend)", " (in backend)", " (example-kit)", " (the new page)", " (closes #7)",
+                 " (last week)")
+        wrong, right, texts = [], 0, 0
+        for told, frame in (
+                ("MM", "PR 1{} and PR 2{} are merged."), ("MM", "I merged PR 1{} and PR 2{}."),
+                ("MM", "PR 1{} is merged and PR 2{} is merged."), ("MM", "PR 1{} is merged. PR 2{} is merged too."),
+                ("MM", "PR 1{} is ready. PR 2{} is ready. Both are merged."), ("MM", "Merged: PR 1{}, PR 2{}."),
+                ("MM", "Both PRs are merged: PR 1{} and PR 2{}."), ("MO", "PR 1{} is merged. PR 2{} is still open."),
+                ("MO", "PR 1{} is merged and PR 2{} is open.")):
+            for pair in itertools.product(notes, repeat=2):
+                text, texts = frame.format(*pair), texts + 1
+                right += not self._hook().check_live_claims(text, self._two_repos(told * 2), str(self.tmp))
+                for i, note in enumerate(pair):
+                    states = list(told * 2)
+                    either = not note and "backend" in pair[1]  # behind a list a note can count for the whole list
+                    for at in (i, i + 2) if either else (i + 2 * ("backend" in note),):
+                        states[at] = "O" if told[i] == "M" else "M"
+                    if not self._hook().check_live_claims(text, self._two_repos("".join(states)), str(self.tmp)):
+                        wrong.append((text, "".join(states)))
+        self.assertEqual(wrong, [])
+        self.assertGreater(right, texts * 3 // 4)  # and most of them pass where they are true
+
+    def test_reg055_a_note_about_a_time_or_another_number(self):
+        both = self._read(self._one_pr(True, False), self._one_pr(True, False, "2"))
+        self._table(both, False, (
+            "PR 1 (last week) was open.", "PR 1 (yesterday) was open.",
+            "PR 1 (last week) and PR 2 (yesterday) were open.",
+            "PR 1 (closes #7) is ready. PR 2 is ready. Both are merged.",
+            "PR 1 (not urgent, closes #7) is ready. PR 2 is ready. Both are merged.",
+            "Both PRs are merged: PR 1 (main branch) and PR 2.", "Both PRs are merged: PR 1 and PR 2 (#3)."))
+        self._table(both, True, ("PR 1 (last week) is open.", "PR 1 (closes #7) is open.",
+                                 "PR 1 (docs) was not merged."))
+        self._checkout()
+        self._table(self._two_repos("MMMM"), False, (
+            "Both PRs are merged: PR 1 (the backend one) and PR 2 (the kit).",))
+
+    def test_reg055_we_make_sure_is_a_report(self):
+        red = self._facts(passed=2, failed=1)  # PR 1 is merged, but a check failed
+        self._table(red, True, (
+            "We make sure that CI is green and PR 1 is merged.", "We make sure that CI is green.",
+            "Our scripts make sure that CI is green and PR 1 is merged.", "They also make sure CI is green.",
+            "I always make sure that CI is green and PR 1 is merged.", "I did make sure that PR 1 is open.",
+            "I managed to make sure that PR 1 is open.", "Our scripts make sure that PR 1 is open.",
+            "We were able to make sure that PR 1 is open.", "The hooks and the tests make sure that PR 1 is open.",
+            "PR 2 is next, so we make sure that PR 1 is open."))
+        self._table(red, False, (
+            "Make sure that PR 1 is open.", "Please make sure that CI is green.", "Always make sure that CI is green.",
+            "To make sure that PR 1 is open, open the page.", "It is best to make sure that CI is green.",
+            "I would make sure that PR 1 is open.", "Did you make sure that PR 1 is open?",
+            "Do the hooks make sure that PR 1 is open?", "If you make sure that PR 1 is open, I can go on.",
+            "We never make sure that PR 1 is open.", "I forgot to make sure that PR 1 is open.",
+            "On Mondays make sure that CI is green.", "Your steps: make sure that PR 1 is open.",
+            "We make sure that CI is green before we merge.", "Our scripts make sure that CI is green every time."))
+        self._table(self._facts(), False, ("We make sure that CI is green and PR 1 is merged.",
+                                           "Our scripts make sure that PR 1 is merged."))
+
+    def test_reg055_closed_unmerged_before_a_question(self):
+        texts = ("We closed PR 1 and PR 2 without merging them; can I delete the branches?",
+                 "We closed PR 1 and PR 2 without merging them, should we delete the branches?")
+        for one, two in itertools.product(((True, False), (False, True), (False, False)), repeat=2):
+            self._table(self._read(self._one_pr(*one), self._one_pr(*two, "2")), {one, two} != {(False, False)}, texts)
+        self._table({"live_facts": {}}, True, ("I closed PR 1 without merging it, is that OK?",
+                                               "PR 1 was closed without merging, right?"))
+        self._table({"live_facts": {}}, False, (
+            "Do you know why PR 1 was closed without merging it?", "Why was PR 1 closed without merging?",
+            "Should we have closed PR 1 without merging it?"))
+
+    def test_reg055_a_number_named_twice_counts_once(self):
+        both = self._read(self._one_pr(True, False), self._one_pr(True, False, "2"))
+        self._table(both, True, (
+            "Both PRs are merged (PR 1 and PR 1).", "All three PRs are merged (PR 1, PR 1 and PR 2).",
+            "All thirty PRs are merged (PR 1 and PR 2).", "All forty PRs are merged (PR 1 and PR 2).",
+            "All fifty PRs are merged (PR 1 and PR 2).", "All hundred PRs are merged (PR 1 and PR 2)."))
+        self._table(both, False, ("Both PRs are merged (PR 1 and PR 2).", "All 2 PRs are merged (PR 1, PR 2)."))
+
+    def test_reg055_did_not_publish_a_version(self):
+        texts = ("We didn't publish the new v1.0.4 release.", "We did not publish our new v1.0.4 release.",
+                 "We didn't publish the second 1.0.4 release.")
+        for version, published in (("v1.0.4", True), ("v1.0.4", False), ("v1.0.3", True)):
+            facts = self._read(("release", version, {"published": published, "exists": True}))
+            self._table(facts, (version, published) != ("v1.0.4", False), texts)
+        self._table({"live_facts": {}}, True, texts)
+        self._table({"live_facts": {}}, False, ("We didn't publish the docs for v1.0.4.",
+                                                "We didn't publish the notes of the v1.0.4 release."))
+
+    def test_reg055_a_long_reply_with_notes_is_checked_in_time(self):
+        hook, facts = self._hook(), self._two_repos("MMMM")
+        self._checkout()
+        for piece in ("PR 1 (docs) and ", "PR {n} (backend) and ", "PR {n} (backend) is merged. ", "PR 1 (not {n} (",
+                      "{n} (backend) ", "PR 1 (backend), PR 2 and ", "We make sure ", "our scripts always ",
+                      "our scripts make sure that PR 1 (backend) is merged and ", "closed PR 1 without merging it, "):
+            with self.subTest(piece=piece):
+                took = []
+                for size in (5_000, 20_000):
+                    text = "".join(piece.replace("{n}", str(n)) for n in range(size // len(piece)))
+                    start = time.process_time()
+                    hook.check_live_claims(text, facts, str(self.tmp))
+                    took.append(time.process_time() - start)
+                self.assertLess(took[1], max(2, 8 * took[0]))  # four times the text: about four times the time
+
     def test_reg055_reads_expire(self):
         env = {**self.base_env, "RK_GUARD_ENABLED": "1", "RK_FRESH_MINUTES": "0.02"}
         self._get("exp", self.KIT, "false", ".private")
