@@ -97,6 +97,14 @@ class TestVersionsAndCompatibility(unittest.TestCase):
             self.assertIsNotNone(m, f"no version in {rel}")
             self.assertEqual(m.group(1), VERSION, rel)
 
+    def test_reg075_the_marketplace_installs_the_release(self):
+        """The entry led to the folder in this repository, so an install got whatever main held, under the number of the
+        last release. claude.ai takes this kind of source as well, but no ZIP (kind "archive")."""
+        market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+        self.assertEqual([p["source"] for p in market["plugins"]], [{
+            "source": "git-subdir", "url": "https://github.com/FilmBookBTS/record-keeping-memory-system.git",
+            "path": "plugins/rk-guard", "ref": f"v{VERSION}"}])
+
     def test_compatibility_doc_matches_the_hook_matrix(self):
         p = run(sys.executable, "-I", "plugins/rk-guard/hooks/rk_guard.py", "--compat",
                 env={k: v for k, v in os.environ.items() if not k.startswith("RK_")})
