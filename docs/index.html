@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Record-Keeping Memory System · walk the record</title>
+<title>Record-Keeping Memory System, for Claude · walk the record</title>
 <meta name="description" content="A record-keeping system for AI coding agents: decisions and the owner's own words kept in plain files, checked before a chat asks again, with Claude Code hooks that refuse the mistakes a prompt alone does not stop. Walk through one recorded session.">
 <meta name="theme-color" content="#0B1B3F">
-<meta property="og:title" content="Record-Keeping Memory System · walk the record">
+<meta property="og:title" content="Record-Keeping Memory System, for Claude · walk the record">
 <meta property="og:description" content="Ask once. Recover from the record. Walk through one recorded session of rk-guard 1.0.3, station by station.">
 <link rel="icon" href="images/readme/mark.svg" type="image/svg+xml">
 <style>
@@ -97,7 +97,7 @@ footer{background:var(--navy);color:var(--ice);padding:40px 24px;font-size:14px}
 footer .wrap{max-width:1120px;margin:0 auto;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:center}
 footer a{color:#fff}
 .reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s ease}.reveal.in{opacity:1;transform:none}
-@media (max-width:960px){.hero .wrap,.station,.station.flip{grid-template-columns:minmax(0,1fr)}.station.flip .copy{order:0}
+@media (max-width:960px){table{display:block;overflow-x:auto;font-size:13px}.hero .wrap,.station,.station.flip{grid-template-columns:minmax(0,1fr)}.station.flip .copy{order:0}
 .main{grid-template-columns:minmax(0,1fr)}.rail{display:none}.cards{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal,.ln{opacity:1!important;transform:none!important;transition:none!important}}
 </style>
@@ -107,7 +107,7 @@ footer a{color:#fff}
 <header class="hero" id="start">
  <div class="wrap">
   <div>
-   <div class="brand"><img src="images/readme/mark.svg" alt="">RECORD-KEEPING MEMORY SYSTEM</div>
+   <div class="brand"><img src="images/readme/mark.svg" alt="">RECORD-KEEPING MEMORY SYSTEM, FOR CLAUDE</div>
    <h1>Ask once.<br><em>Recover from the record.</em></h1>
    <p class="lede">A record-keeping system for AI coding agents. Decisions, status and the owner's own words go into plain files in a private repository. A new chat checks the record before it asks again, and Claude Code hooks refuse the mistakes a prompt alone does not stop.</p>
    <div class="cta"><a class="btn primary" href="#s1">Walk the record &darr;</a><a class="btn ghost" href="https://github.com/FilmBookBTS/record-keeping-memory-system">View on GitHub</a></div>
@@ -200,17 +200,18 @@ footer a{color:#fff}
 <section id="get" class="reveal">
  <div class="kicker">Get it</div>
  <h2>Plain files, bash and Python. No services to run.</h2>
- <p>Four versions share the same records and rules. Each card says how far that version has been tested.</p>
- <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
+ <p>Three ways to use it with Claude share the same records and rules. Each card says how far that version has been tested.</p>
+ <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))">
   <div class="card"><span class="tag sim">Pending release check</span><h3>Claude Code Projects</h3><p>Cloud threads with a Coordinator. The <code>rk-guard</code> hooks enforce the rules, and CI checks your private records repository. PENDING: test results from the 1.0.4 release.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/INSTALL.md">Setup guide</a></div>
-  <div class="card"><span class="tag">Tested offline</span><h3>Claude Code</h3><p>Install the <code>rk-guard</code> plugin, make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
+  <div class="card"><span class="tag">Tested offline</span><h3>Claude Code</h3><p>1. Install the <code>rk-guard</code> plugin. This command was run on 28 December 2026 with Claude Code 2.1.358 and 2.1.330.</p>
+   <div class="copybox"><pre class="nw">claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system</pre><button type="button" data-copy>Copy</button></div>
+   <p>2. Make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
    <div class="copybox"><pre class="nw">python3 -I records/tools/rk_validate.py init
 bash records/tools/refresh_sums.sh
 bash records/tools/check_records.sh</pre><button type="button" data-copy>Copy</button></div></div>
   <div class="card"><span class="tag sim">Simulation only</span><h3>Claude chats</h3><p>The chat edition is the skills' instructions alone. Your records are one file, <code>RECORDS.md</code>. Nothing is blocked. Tested in simulation, not yet in the live Claude app.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/chat-edition/README.md">Read the chat edition notes</a></div>
-  <div class="card"><span class="tag sim">Pending</span><h3>ChatGPT</h3><p>A kit for ChatGPT Projects. PENDING: where it lives, its setup steps and what has been tested inside ChatGPT.</p></div>
  </div>
  <p class="note" style="color:var(--muted)">Codex CLI is experimental: the hooks are not verified there. See the <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/COMPATIBILITY.md">compatibility matrix</a>.</p>
  </div>

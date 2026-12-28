@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/readme/hero.svg" alt="Record-Keeping Memory System: ask once, recover from the record. A terminal replays real output of the 1.0.3 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the records checker prints PASS." width="100%">
+  <img src="docs/images/readme/hero.svg" alt="Record-Keeping Memory System, for Claude: ask once, recover from the record. A terminal replays real output of the 1.0.3 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the records checker prints PASS." width="100%">
 </p>
 
 <p align="center">
@@ -51,7 +51,6 @@
   - [Use it in Claude Code Projects](#use-it-in-claude-code-projects)
   - [Use it in Claude Code](#use-it-in-claude-code)
   - [Use it in Claude chats (no coding)](#use-it-in-claude-chats-no-coding)
-  - [Use it in ChatGPT](#use-it-in-chatgpt)
 - [Requirements](#requirements)
 - [Limitations](#limitations)
 - [Files](#files)
@@ -89,7 +88,7 @@ https://github.com/user-attachments/assets/736d4625-1d7f-4d34-99d7-86c330b98619
   <img src="docs/images/readme/demo.svg" alt="Replay of a recorded session with invented data. A new chat in the example-store workstream wants to ask the owner which payment provider to use. The pre-ask check finds question ST-Q1, already answered and reconciled, so the chat applies that answer instead of asking; it says its coverage was incomplete because no owner-message index exists. The routing status shows two questions still outstanding and the receipt for ST-Q1. rk-guard then refuses a drafted reply that asks the owner to redo ST-01, which is marked DONE, with exit code 2." width="100%">
 </p>
 
-<p align="center"><sub>An animated replay of real output from the 1.0.3 tools on a throwaway repository with invented data (<a href="tools/demo_fixture.py">tools/demo_fixture.py</a>), shortened where marked with "…". It is not a screen recording. Full session: <a href="docs/examples/demo-session.txt">docs/examples/demo-session.txt</a>, recorded by <a href="tools/record_demo.py">tools/record_demo.py</a>. Station-by-station walkthrough: <a href="docs/index.html">docs/index.html</a>.</sub></p>
+<p align="center"><sub>An animated replay of real output from the 1.0.3 tools on a throwaway repository with invented data (<a href="tools/demo_fixture.py">tools/demo_fixture.py</a>), shortened where marked with "…". It is not a screen recording. Full session: <a href="docs/examples/demo-session.txt">docs/examples/demo-session.txt</a>, recorded by <a href="tools/record_demo.py">tools/record_demo.py</a>. Station-by-station walkthrough: <a href="https://filmbookbts.github.io/record-keeping-memory-system/">the walkthrough page</a>.</sub></p>
 
 **Before and after.**
 
@@ -181,7 +180,6 @@ Not tested on any version: Windows, phones, and uploading the chat skills to the
 | [Claude Code Projects](#use-it-in-claude-code-projects) | Claude Code Projects (cloud threads with a Coordinator) | the `rk-guard` hooks, plus CI on your records repository | PENDING: final facts from the 1.0.4 release |
 | [Claude Code](#use-it-in-claude-code) | Claude Code on your computer (CLI) | the `rk-guard` hooks, plus CI on your records repository | PENDING: final facts from the 1.0.4 release |
 | [Claude chats](#use-it-in-claude-chats-no-coding) | ordinary chats in the Claude app | instructions only (skills); nothing is blocked | in simulation only; not yet tested in the live Claude app |
-| [ChatGPT](#use-it-in-chatgpt) | ChatGPT Projects | instructions and a Python archive tool; nothing is blocked | PENDING: final facts from the ChatGPT kit |
 
 ### Use it in Claude Code Projects
 
@@ -222,10 +220,6 @@ This edition is the three skills' instructions alone. Your records are one file,
 
 > [!WARNING]
 > These skills rely on the model following them. Nothing blocks an unchecked status claim. For enforcement, use the Claude Code edition. Details: [chat-edition/README.md](chat-edition/README.md).
-
-### Use it in ChatGPT
-
-PENDING: where the ChatGPT kit lives, its setup steps and what has been tested (simulation versus runs inside ChatGPT). This section is filled in when the ChatGPT kit is merged.
 
 ## Requirements
 
