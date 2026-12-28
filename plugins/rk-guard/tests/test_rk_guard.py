@@ -1858,6 +1858,17 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                 self._coord(f"stale-{i}", tool, ti, "PostToolUse", {"stdout": "ok", "exit_code": 0})
                 self._reply(f"stale-{i}", "PR 1 is open.", True)
 
+    def test_reg055_a_watch_that_writes_to_github_does_so_too(self):
+        """The Monitor tool runs a command like Bash does. Its answer only names the task."""
+        for i, (command, writes) in enumerate((("gh pr close 1", True), ("tail -f build.log", False),
+                                               (f"gh api {self.KIT}/pulls/1 --jq .state", False))):
+            with self.subTest(command=command):
+                self._pr(f"watch-{i}", 1)
+                rc, _, err = self._coord(f"watch-{i}", "Monitor", {"command": command, "description": "x"},
+                                         "PostToolUse", {"taskId": "b1", "timeoutMs": 300000, "persistent": False})
+                self.assertEqual(rc, 0, err)
+                self._reply(f"watch-{i}", "PR 1 is open.", writes)
+
     def test_reg055_wording_table(self):
         claims = ("We merged the fix.", "main now has the fix.", "Checks on PR 1 passed.", "PR 1 has 6 green checks.",
                   "The release v1.0.3 exists.", "The rk-guard repository went public.",
