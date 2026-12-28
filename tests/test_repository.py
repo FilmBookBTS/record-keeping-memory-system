@@ -454,6 +454,13 @@ class TestReg064Release(unittest.TestCase):
                      "not in the release: .mcp.json, bin/a, bin/b\n"):
             self.assertIn(line, said)
         self.assertFalse(mark.exists())
+        # what stands in the copy cannot write lines of its own
+        self.install("copy", {"hooks/x\nOK         y\x1b[2K": b"", ".claude-plugin/plugin.json":
+                              b'{"name": "rk-guard", "version": "1.0.3\\nOK         z"}'})
+        said = self.check(*self.release, copy, code=1)
+        self.assertNotIn("\nOK ", said)
+        self.assertIn("bin/b, hooks/x?OK         y?[2K\n", said)
+        self.assertIn("rk-guard 1.0.3?OK         z, build ", said)
 
     def test_reg064_a_release_that_cannot_be_trusted_is_not_compared_with(self):
         copy = self.install("copy")
@@ -464,7 +471,10 @@ class TestReg064Release(unittest.TestCase):
         (self.home / "text.zip").write_text("x", encoding="utf-8")
         (self.home / "sums").write_text("x\n", encoding="utf-8")
         changed = {**self.content, "hooks/rk_git.py": b"x"}
+        twice = self.make_zip("twice.zip", {"hooks/rk_gix.py": b"x", **self.content})  # the last one is the good one
+        twice.write_bytes(twice.read_bytes().replace(b"hooks/rk_gix.py", b"hooks/rk_git.py"))
         for name, args in {
+                "a ZIP with two files of one name": ("--release", twice),
                 "another ZIP than SHA256SUMS says": ("--release", self.make_zip(self.zip.name, self.content),
                                                      "--sums", self.dist / "SHA256SUMS"),
                 "a ZIP that SHA256SUMS does not name": ("--release", self.zip, "--sums", self.home / "sums"),
@@ -476,6 +486,8 @@ class TestReg064Release(unittest.TestCase):
                 said = self.check(*args, copy, code=1)
                 self.assertTrue(said.startswith("check_installed: "), said)
                 self.assertNotIn("the same files", said)
+        p = run(sys.executable, "-I", "tools/check_installed.py", "--sums", str(self.dist / "SHA256SUMS"), str(copy))
+        self.assertEqual((p.returncode, p.stdout), (2, ""))
 
     def test_reg064_without_a_release_the_copy_is_compared_with_its_own_list(self):
         copy = self.install("copy")
@@ -499,7 +511,7 @@ class TestReg064Release(unittest.TestCase):
         cached = self.install(".claude/plugins/cache/record-keeping-memory-system/rk-guard/1.0.3")
         self.install(".claude/plugins/synced/some_account/another")
         said = self.check(*self.release)
-        self.assertEqual((said.count(str(synced)), said.count(str(cached)), said.count("the same files as")), (1, 1, 2))
+        self.assertEqual([said.count(text) for text in (str(synced), str(cached), "the same files as")], [1, 1, 2])
         self.assertNotIn("another", said)
         (cached / "hooks/rk_git.py").write_bytes(b"x")
         said = self.check(*self.release, code=1)
