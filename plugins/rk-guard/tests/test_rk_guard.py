@@ -2926,6 +2926,68 @@ SHELL_TEXTS = [
     "export X=a < no; git $X", "X=a; read X < no; git $X", "! cd a < no; git x", "! cd a < no && git x",
     "true < no || git x", "exit < no; git x", "set -e < no; false; git x", "alias git='git y' > no/f; git x",
     "echo `bash <<E`\ngit x\nE",
+    "echo \"${a[$(git x)]}\"; git y", "echo ${a[`git x`]}; git y", "a[$({git,x})]=1; git y", "a[`git x`]+=1; git y",
+    "a[ $(git x) + 1 ]=1; git y", "a[1 + 2]=1; git x", "a=([$(git x)]=1); git y", "a=(1 2); echo ${#a[$(git x)]}; git y",
+    "echo \"${a[${b[$(git x)]}]}\"; git y", "echo \"${a[1 + $(git x)]}\"; git y", "a[$(git x ']')]=1; git y",
+    "echo \"${a:$(git x)}\"; git y", "echo \"${a[$({git,x})]}\"",
+    # a sum that gives a variable another value, wherever it stands
+    "V=5; a=(1 2); git x ${a[V=1]} $V", "V=5; a[V=1]=7; git x $V", "V=5; a=([V=1]=7); git x $V",
+    "V=5; [[ V=6 -eq 6 ]] && git x $V", "V=5; s=abc; git x ${s:V=1} $V", "V=5; echo \"${#a[V=1]}\"; git x $V",
+    "V=5; W=V++; echo $((W)); git x $V", "V=5; W='V=9'; echo ${a[W]}; git x $V", "V=5; read 'a[V=8]' <<< q; git x $V",
+    "V=5; W='a[V=7]'; a=(1); echo ${!W}; git x $V", "V=5; [ -v 'a[V=1]' ]; git x $V", "V=5; let 'a[V=3]=1'; git x $V",
+    "V=5; printf -v 'a[V=1]' q; git x $V", "V=5; f() { local 'a[V=1]=q'; git x $V; }; f; git y $V",
+    "V=5; : <<E\n$((V=6))\nE\ngit x $V", "V=5; : <<E; git x $V\n$((V=6))\nE", "unset V; : <<E\n${V:=6}\nE\ngit x $V",
+    "V=5; { read W; git x $V; } <<E\n$((V=6))\nE\ngit y $V", "V=5; { git x $V; } > o$((V=6)); git y $V",
+    "V=5; exec {V}>o; git x $V", "V=5; { :; } {V}>o; git x $V", "V=5; sleep 0 & wait -n -p V; git x $V",
+    # a variable that does not keep what the text assigns
+    "readonly V=a\nV=b\ngit x $V", "readonly V=a; for V in b; do :; done; git x $V", "readonly V=a; declare V=b; git x $V",
+    "readonly V=a; export V=b; git x $V", "readonly V=a; f() { local V=b; git x $V; }; f",
+    "readonly V=a; V=b eval 'git x $V'", "V=a; readonly V\nV=b\ngit x $V", "declare -r V=a; readonly V=b; git x $V",
+    "declare -l V; V=ABC; git x $V", "declare -l V=ABC; git x $V", "declare -u V=abc; export V; bash -c 'git x $V'",
+    "declare -lx V; V=ABC; bash -c 'git x $V'", "declare -i V; V=1+1; git x $V", "declare -i V=1; V+=1; git x $V",
+    "V=5; declare -i n; W=V++; n=W; git x $V $n", "V=5; W=V++; declare -i n=W; git x $V $n",
+    "V=a; f() { local -n r=$1; r=b; }; f V; git x $V", "V=a; declare -n r; r=V; read r <<< b; git x $V",
+    "V=a; declare -n r=V; V=b; git x $r", "V=a; W=c; declare -n r=V; declare -n r=W; r=b; git x $V $W",
+    "export V=a; declare -n r=V; r=b; bash -c 'git x $V'",
+    "declare -a V=(a b); git x ${V[1]} $V", "f() { local V=(a b) W=c; git x \"${V[@]}\" $W; }; f",
+    "declare -A V=([a]=b [c]=d); git x ${V[c]}", "declare -a V=(a); declare V+=(b); git x \"${V[@]}\"",
+]
+
+# In each of these the shell runs "git x" that stands in a value, as a word of a sum or by itself. No list of commands
+# shows that, so the reader has to say that it is not sure.
+SHELL_VALUES = [
+    "v='a[$(git x)]'; echo $((v))", "v='a[`git x`]'; ((v))", "v='a[$(git x)]'; echo \"${b[v]}\"",
+    "v='a[$(git x)]'; b[v]=1", "v='a[$(git x)]'; w=v; ((w + 1))", "v='a[$(git x)]'; s=abc; echo ${s:v}",
+    "v='a[$(git x)]'; s=abc; echo ${s:0:v}", "v='a[$'; w='(git x)]'; echo $(( $v$w ))",
+    "v='a[$(git x)]'; for ((i=v; i<1; i++)); do :; done", "v='a[$(git x)]'; echo $[v]",
+    "if true; then v='a[$(git x)]'; else v=1; fi; ((v))", "for v in 1 'a[$(git x)]'; do ((v)); done",
+    "f() { ((v)); }; v='a[$(git x)]'; f", "f() { (($1)); }; f 'a[$(git x)]'",
+    "f() { local n=$1; ((n++)); }; f 'a[$(git x)]'", "w='b[$(git x)]'; v=${w/b/a}; ((v))",
+    "v=(1 'b[$(git x)]'); ((v[1]))", "v=$(echo 'a[$(git x)]'); ((v))", "printf -v v %s 'a[$(git x)]'; ((v))",
+    "export v='a[$(git x)]'; bash -c '((v))'", "v='a[$(git x)]' bash -c '((v))'", "declare v='a[$(git x)]'; ((v))",
+    "declare -n v=w; w='a[$(git x)]'; ((v))", "trap '((v))' EXIT; v='a[$(git x)]'",
+    "read -r v <<< 'a[$(git x)]'; ((v))", "echo 'a[$(git x)]' | while read -r v; do ((v)); done",
+    "mapfile -t v <<< 'a[$(git x)]'; ((v[0]))", "set -- 'a[$(git x)]'; (($1))",
+    "[ -v 'a[$(git x)]' ]", "test -v 'a[$(git x)]'", "[[ -v 'a[$(git x)]' ]]", "v='a[$(git x)]'; [ -v \"$v\" ]",
+    "[[ 'a[$(git x)]' -eq 1 ]]", "v='a[$(git x)]'; [[ 1 -eq 1 && v -ne 2 ]]", "v='a[$(git x)]'; [[ 1 -lt $v ]]",
+    "read 'a[$(git x)]' <<< 1", "printf -v 'a[$(git x)]' 1", "declare 'a[$(git x)]=1'",
+    "f() { local 'a[$(git x)]=1'; }; f", "a=(1 2); unset 'a[$(git x)]'", "echo \"${a['$(git x)']}\"",
+    "a['$(git x)']=1", "a=(['b[$(git x)]']=1)", "let 'a[$(git x)]=1'", "v='a[$(git x)]'; let v",
+    "declare -i n; v='a[$(git x)]'; n=v", "declare -i n='a[$(git x)]'", "declare -i n; read n <<< 'a[$(git x)]'",
+    "declare -i n; for n in 'a[$(git x)]'; do :; done", "declare -a 'v=($(git x))'",
+    "v='a[$(git x)]'; echo \"${!v}\"", "declare -n v='a[$(git x)]'; echo \"$v\"", "v='$(git x)'; echo \"${v@P}\"",
+    "PS4='$(git x)'; set -x; true", "command_not_found_handle() { git x; }; no_such_command",
+    "compgen -W '$(git x)' y", "f() { git x; }; compgen -F f y", "shopt -s expand_aliases; BASH_ALIASES[k]='git x'\nk",
+]
+
+# The same signs, but nothing runs what stands in the value.
+SHELL_PLAIN = [
+    "v='$(git x)'; echo \"$v\" $((n + 1))", "v='a `git x` b'; n=0; ((n++)); echo \"${#v} ${v:0:9} ${v@Q}\"",
+    "v='a[$(git x)]'; [ \"$v\" = b ]", "v='a `git x`'; [[ ${#v} -gt 72 && -n $v ]]", "a=('`git x`' b); echo \"${a[1]}\"",
+    "v='`git x`'; [[ -v v ]]; [ -v v ]", "declare -i n=1; n+=1; echo $n", "read -r -p 'a [`git x`] ' v < /dev/null",
+    "a=('`git x`'); for i in \"${!a[@]}\"; do echo \"${a[$i]}\"; done", "f() { local n=$1; ((n++)); }; f 1 '`git x`'",
+    "v='`git x`'; n=$(printf %s \"$v\" | wc -c); ((n > 72)); a[n]=1; a[$n]=1", "functions=1; PS4='+ '; set -x; true",
+    "unset v; v='`git x`'; export v; printf '%s' 'a[$(git x)]'", "local_x='`git x`'; ENV=test true",
 ]
 
 
@@ -3022,6 +3084,21 @@ class TestShellReader(unittest.TestCase):
             ("cat <<< \"$(git push)\"", ["git push", "cat"]),
         ])
 
+    def test_shell_reader_reads_the_index_of_a_list(self):
+        self.check([
+            ("echo \"${a[$(x)]}\"", ["x", "echo ?"]), ("echo ${a[`x`]}", ["x", "echo ?"]),
+            ("echo ${a[1 + $(x y)]} ${#a[$(z)]}", ["x y", "z", "echo ? ?"]),
+            ("echo \"${a[${b[$(x)]}]}\"", ["x", "echo ?"]), ("echo \"${a[$(x ']')]}\"; y", ["x ]", "echo ?", "y"]),
+            ("echo \"${a[\"]\"]}\"; x \"}\"", ["echo ?", "x }"]), ("echo \"${a[b[1]]}\"; x", ["echo ?", "x"]),
+            ("a[$(x)]=1", ["x"]), ("a[`x`]=1 y", ["x", "y"]), ("a[ $(x) ]+=1 y", ["x", "y"]),
+            ("a[1 + 2]=1 x", ["x"]), ("a[$i]=1; x", ["x"]), ("a=([$(x)]=1 [2]=$(y))", ["x", "y"]),
+            ("a[$(x) b] c", ["x", "a[? b] c"]), ("a=(main dev); i=1; x ${a[$i]} ${a[i]}", ["x dev ?"]),
+            ("cat <<E\n${a[$(x)]}\nE", ["cat", "x"]), ("mapfile -C 'x y' -c 1 a <<< b", ["mapfile -C x y -c 1 a",
+                                                                                        "eval ?", "x y ? ?"]),
+        ])
+        found = self.sh.read("echo $a[$(x)] \"$a[`y`]\"", zsh=True).commands
+        self.assertEqual([" ".join(c.args) for c in found], ["x", "y", "echo \0 \0"])
+
     def test_shell_reader_knows_the_values_the_text_itself_sets(self):
         self.check([
             ("B=main; git push origin $B", ["git push origin main"]),
@@ -3064,6 +3141,12 @@ class TestShellReader(unittest.TestCase):
              ["git branch --show-current", "git push origin @"]),
             ("git push origin $(git rev-parse --abbrev-ref HEAD):main",
              ["git rev-parse --abbrev-ref HEAD", "git push origin @:main"]),
+            ("declare -a A=(a b); x ${A[1]} \"${A[@]}\"", ["declare -a A=?", "x b a b"]),
+            ("f() { local A=(a b) B=c; x \"${A[@]}\" $B; }; f", ["local A=? B=c", "x a b c"]),
+            ("readonly B=topic; x $B; B=topic; x $B", ["readonly B=topic", "x topic", "x topic"]),
+            ("f() { local -r B=$1; x \"$B\"; }; f a; f b", ["local -r B=a", "x a", "local -r B=b", "x b"]),
+            ("readonly B=topic; [ -v B ] && x $B", ["readonly B=topic", "[ -v B ]", "x topic"]),
+            ("i=1; a[i]=2; i=3; x $i ${a:0:i}", ["x 3 ?"]),
         ])
 
     def test_shell_reader_unwraps_commands_that_run_a_command(self):
@@ -3071,6 +3154,7 @@ class TestShellReader(unittest.TestCase):
             ("sudo -u me -E git push", ["git push"]),
             ("env -i -u X A=b git push", ["git push"]),
             ("env -S 'git push origin main' x", ["git push origin main x"]),
+            ("env x-y=1 'a b=c' sh -c 'git push'; sudo x.y=1 sh -c 'git pull'", ["git push", "git pull"]),
             ("command -p git push; command -v git; builtin cd a", ["git push", "command -v git", "cd a"]),
             ("exec -a x git push", ["git push"]),
             ("nohup git push & disown", ["git push", "disown"]),
@@ -3462,12 +3546,15 @@ class TestShellReader(unittest.TestCase):
                 self.assertEqual(r.masked, text)
         for text in ["git push", "a && b || c; d | e", "echo \"$(a)\" ${b:-c} $((1+2))", "x=(a b); echo \"${x[@]}\"",
                      "git x | sh <<'EOF'\ngit switch -c b\nEOF", "for x in a b; do cat <<EOF; done\n$x\nEOF",
-                     "git switch -c b | while read -r x; do cat <<EOF; done\n$x\nEOF"]:
+                     "git switch -c b | while read -r x; do cat <<EOF; done\n$x\nEOF",
+                     "declare -a x=(a b); f() { local y=(\"${x[@]}\") z=1; }; f", "declare -A m=([a]=b [c d]=e)",
+                     "readonly -a x=(a b); export y=(c)"]:
             with self.subTest(text=text):
                 self.assertTrue(self.read(text).sure)
 
-    def test_shell_reader_misses_nothing_that_bash_runs(self):
-        """Runs each text in a real bash, with a stand-in for git that only writes down its folder and its words."""
+    def real_bash(self):
+        """A function that runs a text in a real bash, with a stand-in for git that only writes down its folder and its
+        words. It returns these calls."""
         if not shutil.which("bash"):
             self.skipTest("no bash here")
         tmp = Path(tempfile.mkdtemp(prefix="rk_reader_")).resolve()
@@ -3483,11 +3570,20 @@ class TestShellReader(unittest.TestCase):
                         encoding="utf-8")
         stub.chmod(0o755)
         env = {"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "LOG": str(log), "HOME": str(tmp / "w")}
+
+        def run(text):
+            log.write_text("", encoding="utf-8")
+            subprocess.run(["bash", "-c", text], cwd=str(tmp / "w"), env=env, capture_output=True, timeout=30,
+                           stdin=subprocess.DEVNULL)
+            return [c.split("\037") for c in log.read_text(encoding="utf-8").split("\036") if c]
+
+        return run, tmp
+
+    def test_shell_reader_misses_nothing_that_bash_runs(self):
+        run, tmp = self.real_bash()
         ran = 0
         for text in SHELL_TEXTS:
-            log.write_text("", encoding="utf-8")
-            subprocess.run(["bash", "-c", text], cwd=str(tmp / "w"), env=env, capture_output=True, timeout=30)
-            calls = [c.split("\037") for c in log.read_text(encoding="utf-8").split("\036") if c]
+            calls = run(text)
             got = self.sh.read(text, folder=str(tmp / "w"), env={"HOME": str(tmp / "w")}, is_dir=os.path.isdir).commands
             left = [(c.folders, c.args, c.open) for c in got if c.args[0].rsplit("/", 1)[-1] == "git"]
             with self.subTest(text=text):
@@ -3497,6 +3593,20 @@ class TestShellReader(unittest.TestCase):
                     self.assertTrue(any((folder in f or None in f) and _reads_as(a, args, o) for f, a, o in left),
                                     f"bash ran {args} in {folder}; the reader found {left}")
         self.assertGreater(ran, 100)
+
+    def test_shell_reader_is_not_sure_when_the_shell_runs_what_stands_in_a_value(self):
+        for text in SHELL_VALUES:
+            with self.subTest(text=text):
+                self.assertFalse(self.read(text).sure)
+        for text in SHELL_PLAIN:
+            with self.subTest(plain=text):
+                self.assertTrue(self.read(text).sure)
+        run = self.real_bash()[0]
+        for text in SHELL_PLAIN:
+            with self.subTest(ran=text):
+                self.assertEqual(run(text), [])
+        if int(subprocess.run(["bash", "-c", "echo $BASH_VERSINFO"], capture_output=True, text=True).stdout) >= 5:
+            self.assertGreater(len([text for text in SHELL_VALUES if run(text)]), len(SHELL_VALUES) * 0.9)
 
     def test_shell_reader_never_fails_and_stays_fast(self):
         rnd = random.Random(20261227)
@@ -3619,6 +3729,19 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "B=$(git -C ../main branch --show-current); git push origin $B",
             "git push origin topic:HEAD",  # git makes a branch called HEAD there; a server may take it for its main one
         ])
+
+    def test_reg067_a_push_in_an_index_or_in_a_value(self):
+        """bash runs the $(...) in the index of a list, also when it only stands in a value that it calculates with."""
+        self.check(["push"], [
+            "echo \"${a[$(git push origin main)]}\"", "echo ${a[`git push origin main`]}",
+            "a[$({git,push,origin,main})]=1", "x=\"${a[1 + $(git push origin main)]}\"",
+            "mapfile -C 'git push origin main #' -c 1 a <<< x", "env x-y=1 sh -c 'git push origin main'"])
+        self.check(["unknown"], [
+            "x='a[$(git push origin main)]'; ((x))", "x='$(git push origin main)'; echo \"${x@P}\"",
+            "[ -v 'a[$(git push origin main)]' ]", "PS4='$(git push origin main)'; set -x; ls",
+            "command_not_found_handle() { git push origin main; }; no_such_command"])
+        self.check([], ["x='why `git push origin main` is blocked'; n=0; ((n++)); echo \"$x ${#x}\"",
+                        "echo \"${a[$(git log -1)]}\"; git push origin topic"])
 
     def test_reg067_a_push_that_names_no_branch_pushes_the_current_one(self):
         here = ["git push", "git push origin", "git push -u origin HEAD", "git push origin @",
@@ -5574,7 +5697,8 @@ class TestReg059ReadingCommands(RecoveryCase):
         "cat a.txt", "cat a.txt b.txt | head -200", "head -n 5 a.txt; tail -n 5 a.txt", "/bin/cat a.txt",
         "sed -n '1,20p' a.txt", "sed -n 2p a.txt", "sed -ne '/^two/p' a.txt", "sed -n -e 1p -e '$p' -- a.txt",
         "sed -nE '/one/,/three/p;$p' a.txt", "sed -n '$=' a.txt", "sed 2q a.txt", "sed '/^#/d' a.txt",
-        "sed -n '2,$!p' a.txt", "sed -n '/a;w b/p' a.txt",
+        "sed -n '2,$!p' a.txt", "sed -n '/a;w b/p' a.txt", "sed 's/^# //' a.txt", "sed -n 's|one|w b|gp' a.txt",
+        "sed -n '/one/{p;q}' a.txt", "sed -n 1p records/*.md", "n=2; sed -n \"${n}p\" a.txt",
         "grep -rn two . | head -20", "grep -c x a.txt || true", "egrep 'a|b' a.txt", "ls -la; ls records/*",
         "wc -l *.txt", "find . -name '*.md' -not -path './.git/*' -print", "find . -type f -newer a.txt | sort | head",
         "git status --short", "git -C . log --oneline -5", "git log -3 --format='%h %s' -- a.txt", "git log | cat",
@@ -5584,7 +5708,8 @@ class TestReg059ReadingCommands(RecoveryCase):
         "git tag -l 'v*'", "git stash list", "git worktree list", "git config --get user.name", "git config --list",
         "git reflog -5", "git reflog show topic", "git rev-parse --short HEAD", "git ls-files | wc -l",
         "git grep -n two", "git blame a.txt", "git cat-file -p HEAD", "git merge-base HEAD topic",
-        "git for-each-ref --format='%(refname)'", "GIT_PAGER=cat git log -1",
+        "git for-each-ref --format='%(refname)'", "GIT_PAGER=cat git log -1", "git log --format=\"$x\" -1 -- *.txt",
+        "git config user.name", "git log -1 -- \"$x\"", "git show \"HEAD:$x\"",
         "cd records && cat STATE.md", "pushd records; cat STATE.md; popd",
         "for f in a.txt b.txt; do echo \"== $f\"; head -3 \"$f\"; done",
         "while read -r line; do echo \"$line\"; done < a.txt", "if [ -f a.txt ]; then cat a.txt; fi",
@@ -5598,7 +5723,8 @@ class TestReg059ReadingCommands(RecoveryCase):
         "basename \"$PWD\"; pwd", "find . -name '*.txt' | xargs grep -n two", "xargs -n1 echo < a.txt", "sleep 0; :",
         "bash -c 'cat a.txt'", "eval 'cat a.txt'", "timeout 5 cat a.txt", "time cat a.txt", "(cat a.txt) &",
         "bash -euo pipefail -c 'cat a.txt | head'", "nice -n 5 env LC_ALL=C sort a.txt", "[[ 1 -eq 1 && a = b ]]; ls",
-        "LC_ALL=C sort a.txt", "f() { cat a.txt; }; f", "x=1; ((x++)); echo $x", "x=5",
+        "LC_ALL=C sort a.txt", "export LC_ALL=C; sort a.txt", "[ -v HOME ] && echo yes; uname -s; whoami",
+        "f() { cat a.txt; }; f", "x=1; ((x++)); echo $x", "x=5",
         "bash records/tools/check_records.sh", "CHECK_BRANCHES=0 sh records/tools/check_records.sh | tail -20",
         "records/tools/check_records.sh", "bash records/tools/ask_once_check.sh 'the price'",
         "cd records/tools && bash check_records.sh", "python3 -I records/tools/rk_validate.py check --root .",
@@ -5644,7 +5770,10 @@ class TestReg059ReadingCommands(RecoveryCase):
         "sh -c \"PATH=./bin eval ''; cat a.txt\"", "[[ PATH=5 -eq 5 ]]; cat a.txt", "x[PATH=5]=1; cat a.txt",
         ": ${HOME:PATH=5}; cat a.txt", "git --exec-path=\"$PWD/bin\" -c alias.x='!cat a.txt' x",
         "BASH_ENV=./script.sh bash -c 'cat a.txt'", "./bin/cat a.txt", "bin/cat a.txt", "./cat a.txt; touch new.txt",
-        "cat a.txt; touch new.txt # 'x", "bash records/tools/refresh_sums.sh",
+        "cat a.txt; touch new.txt # 'x", "cat a.txt >& new.txt", "BASH_CMDS[cat]=./bin/cat; cat a.txt",
+        "x='a[$(touch new.txt)]'; echo $((x))", "x='$(touch new.txt)'; echo \"${x@P}\"",
+        "read -r x <<< 'a[$(touch new.txt)]'; echo $((x))", "[[ 'a[$(touch new.txt)]' -eq 1 ]]",
+        "[ -v 'a[$(touch new.txt)]' ]", "bash records/tools/refresh_sums.sh",
         "python3 records/tools/rk_validate.py init", "python3 records/tools/rk_validate.py --root check init",
         "python3 records/tools/route_answer.py answer example-store ST-Q1",
         "python3 records/tools/route_answer.py --root status answer", "python3 records/tools/other.py",
@@ -5669,7 +5798,13 @@ class TestReg059ReadingCommands(RecoveryCase):
         "env -P ./bin cat a.txt", "xargs --process-slot-var=PATH cat < list", "timeout $x cat a.txt",
         "exec {PATH}>/dev/null; cat a.txt", "sleep 0 & wait -n -p PATH; cat a.txt", ": ${PATH::=./bin}; cat a.txt",
         "cat < /dev/tcp/a.example/80", "bash -lc 'cat a.txt'", "bash -c \"$x\"", "sudo cat a.txt", "nohup cat a.txt",
-        "read -ra PATH < list; cat a.txt", "awk 1 a.txt",
+        "read -ra PATH < list; cat a.txt", "awk 1 a.txt", "uniq a*", "sort *", "exec -a rm cat a.txt",
+        "env --argv0=rm cat a.txt", "sed -n '/[/]p;w new.txt/p' a.txt", "sed -n p *", "bash records/tools/build_index.sh",
+        "command_not_found_handle() { touch new.txt; }; jq . c.json", "export -f cat", "cat a.txt &>> \"$log\"",
+        # zsh, which runs the commands on a Mac
+        "TRAPEXIT() { touch new.txt; }; cat a.txt", "chpwd() { touch new.txt; }; cd records", "path=./bin; cat a.txt",
+        "functions[cat]='touch new.txt'; cat a.txt", "x='$(touch new.txt)'; echo ${(e)x}", "NULLCMD=touch; > /dev/null",
+        "ls *(e:'touch new.txt':)",
     ]
 
     def setUp(self):
