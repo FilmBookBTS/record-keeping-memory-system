@@ -1,8 +1,9 @@
 # Installation & Quick Start (release 1.0.3)
 
-Each release ships as separate ZIPs with a `SHA256SUMS` file: `rk-guard-1.0.3.zip` (the plugin),
-`records-starter-1.0.3.zip` (the private records repository starter), `chat-edition-1.0.3.zip` (the claude.ai
-skills), one `skill-<name>` ZIP per claude.ai skill, ready to upload, and `public-release.zip` (all of it, with the docs). Check a download with `sha256sum -c SHA256SUMS`
+Each release ships as separate ZIPs with a `SHA256SUMS` file: [`rk-guard.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/rk-guard.zip) (the plugin),
+[`records-starter.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/records-starter.zip) (the private records repository starter),
+[`chat-edition.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/chat-edition.zip) (the claude.ai skills), one `skill-<name>.zip` per claude.ai skill, ready to upload, and
+[`public-release.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/public-release.zip) (all of it, with the docs). The names carry no version, so these links always give the latest release. Check a download with `sha256sum -c SHA256SUMS`
 (macOS: `shasum -a 256 -c SHA256SUMS`). What is tested on which host: [COMPATIBILITY.md](COMPATIBILITY.md).
 
 Choose the setup that matches where you work:
@@ -43,6 +44,11 @@ Choose the setup that matches where you work:
    python3 -I records/tools/privacy_check.py
    python3 -I records/tools/tests/test_starter_tools.py
    ```
+   The last command tests the tools on example records of its own, never on yours. A repository made from the 1.0.3
+   starter has an older copy of that file: it fails once the clocks are started or an example workstream is replaced,
+   and the `verify-records` check fails with it (`REG-060`). Replace it with
+   [the current file](../starter-template/records/tools/tests/test_starter_tools.py), then run
+   `bash records/tools/refresh_sums.sh`.
 
 ### Step C — Create Your Claude Project & Scheduled Audit (3 minutes)
 1. Create one Project in Claude Code Projects Beta connected to your private records repo.
@@ -74,10 +80,10 @@ Choose the setup that matches where you work:
 1. Install the plugin with one command (tested on Claude Code 2.1.358 on Linux on 2026-12-28; it installed rk-guard 1.0.3):
    `claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system`
    - Manifest: [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json)
-   - Plugin directory: [`plugins/rk-guard/`](../plugins/rk-guard/) (or unzip `rk-guard-1.0.3.zip`)
+   - Plugin directory: [`plugins/rk-guard/`](../plugins/rk-guard/) (or unzip `rk-guard.zip`)
 2. Make your private records repository from the **whole** starter, not only `records/` (Codex `RK-079`):
    `records/`, `.github/workflows/records-ci.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `REVIEW.md` and
-   `.gitignore`. Unzip `records-starter-1.0.3.zip` at the repository root, or copy those paths from
+   `.gitignore`. Unzip `records-starter.zip` at the repository root, or copy those paths from
    [`starter-template/`](../starter-template/). Then run `python3 -I records/tools/rk_validate.py init`.
    - **Local-only (no GitHub):** if you copy only `records/`, you keep the tools and the commit-time hook
      checks, but nothing re-checks a commit on a server, and nobody reviews against `REVIEW.md`. That is a

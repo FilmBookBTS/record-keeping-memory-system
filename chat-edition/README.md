@@ -26,8 +26,10 @@ the questions still open. Where you keep that file decides who saves it.
 
 ## Set it up (about five minutes)
 
-1. From the [latest release](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest),
-   download the ZIP file of each skill you want: `skill-record-keeping`, `skill-verify-facts` or `skill-roast`. Don't
+1. Download the ZIP file of each skill you want:
+   [`skill-record-keeping.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-record-keeping.zip),
+   [`skill-verify-facts.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-verify-facts.zip) or
+   [`skill-roast.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-roast.zip). Don't
    unzip it. (On a Mac, Safari may unzip downloads by itself. If you get a folder, right-click it and choose
    **Compress**.) `record-keeping` is the one that keeps your records.
 2. In claude.ai, open **Customize > Skills**, click **+**, then **Create skill**, then **Upload a skill**. If your

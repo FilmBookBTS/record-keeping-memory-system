@@ -193,8 +193,8 @@ PENDING: setup steps and test results for Claude Code Projects, from the 1.0.4 r
    ```bash
    claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system
    ```
-   Or, in Claude Code Projects Beta, add `rk-guard-1.0.3.zip` (or a ZIP of [`plugins/rk-guard/`](plugins/rk-guard/)) as a plugin.
-2. Create a **private** repository for your records from the whole starter (`records-starter-1.0.3.zip`, or [`starter-template/`](starter-template/): `records/`, its CI workflow, `REVIEW.md` and the pull request template), and protect `main` (pull request required, status check `verify-records` required).
+   Or, in Claude Code Projects Beta, add [`rk-guard.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/rk-guard.zip) (or a ZIP of [`plugins/rk-guard/`](plugins/rk-guard/)) as a plugin.
+2. Create a **private** repository for your records from the whole starter ([`records-starter.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/records-starter.zip), or [`starter-template/`](starter-template/): `records/`, its CI workflow, `REVIEW.md` and the pull request template), and protect `main` (pull request required, status check `verify-records` required).
 3. Initialize it once, then check it from the repository root until it prints `PASS`:
    ```bash
    python3 -I records/tools/rk_validate.py init
@@ -216,7 +216,7 @@ The install command above was run on Linux on 2026-12-28 with Claude Code 2.1.35
 
 This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in a folder on your computer that you connect in Claude Desktop.
 
-1. From the [latest release](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest), download the ZIP file of each skill you want: `skill-record-keeping`, `skill-verify-facts` or `skill-roast`. Don't unzip it.
+1. Download the ZIP file of each skill you want: [`skill-record-keeping.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-record-keeping.zip), [`skill-verify-facts.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-verify-facts.zip) or [`skill-roast.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-roast.zip). Don't unzip it.
 2. In claude.ai, open **Customize > Skills** and upload each ZIP file. If your sidebar shows **Plugins** instead, use **Add > Upload plugin**.
 3. In your Project, say "set up record keeping for this project", and follow the two steps Claude gives you.
 

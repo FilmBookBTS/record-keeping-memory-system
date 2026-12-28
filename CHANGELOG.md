@@ -24,6 +24,11 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **The recorded results must cover every suite** (`REG-057`): `tools/record_results.py --check` passed a record with no
   suites, a suite left out or an extra failing suite. It now needs exactly the three suites, in order, with the test
   methods that exist, and names the problem when the record is missing or malformed.
+- **A records repository in use passes its own checks** (`REG-060`): the starter's tool tests ran on the records of the
+  repository they were in, so `verify-records` failed as soon as the clocks were started or an example workstream was
+  replaced, as its setup steps say to do. They now run on example records of their own (`EXAMPLE_RECORDS`, identical
+  to the starter's), with the tools of the repository they are in. A repository made from the 1.0.3 starter gets the fix
+  by replacing `records/tools/tests/test_starter_tools.py` and running `bash records/tools/refresh_sums.sh`.
 
 - **The chat edition works without a records repository** (`REG-080`): with no `records/` folder, the
   `record-keeping` skill told a chat user to fill in `records/workstreams/<slug>/STATE.md` and to ask a "Standing
@@ -35,6 +40,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   skill's folder at the top, so nobody has to unzip and zip again. The skills no longer set `background`, a field the
   Agent Skills format does not define and Anthropic's skill checker rejects. Links in the chat-edition README work
   from inside its ZIP.
+- **Links to the latest download** (`REG-082`): the release ZIPs no longer have a version in their names (`rk-guard.zip`,
+  `records-starter.zip`, `chat-edition.zip`, `skill-<name>.zip`), so `releases/latest/download/<file>` always gives the
+  newest one, and the guides link to the files themselves. The version is in the release tag. Releases up to
+  1.0.3 keep their old names.
 
 ## 1.0.3 — 2026-12-12
 
