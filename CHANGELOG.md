@@ -77,6 +77,21 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **The records are found from every folder of the repository** (`REG-074`): the gates looked for `records/` in the folder
   that the shell was in, so they were off after `cd src`. A folder that is only named `records` no longer asks for a
   re-read that nothing can finish.
+- **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing
+  showed it. The build is the SHA-256 of a list of the files that decide what the plugin does. The hook tells it to
+  Claude at the start of a session, and `rk_guard.py --compat` prints it. A release carries the list as `FILES.sha256`,
+  so a copy names the files that were changed since. `tools/check_installed.py` compares all copies on a computer with
+  the ZIP of a release and runs nothing of them. `tools/verify_release.py` refuses a ZIP without a true list and can
+  check an old release against its tag ([what this proves](docs/LIMITATIONS.md#which-build-is-installed-reg-064)).
+- **The recorded test results name their build** (`REG-069`): after a change of the plugin the old record still passed
+  `--check` as long as the tests kept their names. The record now names the version and the build, and one of another
+  build is refused. One recording is enough; it took two.
+- **The marketplace installs the release** (`REG-075`): the entry led to the plugin's folder on `main`, so the two install
+  commands gave a copy that said 1.0.3 and held unreleased code. It now takes the plugin from the tag of the release.
+- **The same files on Windows** (`REG-075`, `REG-076`): Git for Windows writes other line ends into text files by default.
+  An installed copy was not the released one there, and a clone of a records repository failed its own checks. This
+  repository and the starter now have a `.gitattributes` that prevents it. Copy the starter's into a records repository
+  that was made earlier, and clone that again on Windows ([how](docs/INSTALL.md#2-claude-code-cli-local-repositories)).
 
 ### Changed
 - **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,

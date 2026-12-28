@@ -18,7 +18,8 @@ every session says so). The versioned host matrix is `python3 hooks/rk_guard.py 
   - Hard-blocks reconciled claims lacking a structured receipt, combined multi-workstream dispatches, foreign workstream access, pushes to `main`, force pushes and merges without `RK_OWNER_GO=1`, in any spelling a shell accepts (`sh -c`, aliases, `$(...)`, `git push` while `main` is checked out, `gh api`, `curl`), changes of a repository's settings or protection, and commits failing the records check or `privacy_check.py`, however the `git commit` is written (repositories with `records/rk-config.json` are checked by the bundled validator on exactly the files that the commit will hold; older ones by their own `check_records.sh`)
   - After a compaction only calls that read may run, in every agent of the session, until the skills are loaded and the records read again. What cannot be restored is told to the owner once, and only their own words "release recovery" end such a recovery
   - `RK_GUARD_MODE=observe|enforce|off`, an MCP tool-name discovery log (keys only, no message bodies), `RK_THREAD_SEND_TOOLS` / `RK_THREAD_READ_TOOLS` pinning, and `RK_RECOVERY_READ_TOOLS` for connector tools that may run during a recovery because they only read
-  - A versioned host compatibility matrix (`--compat`), `RK_HOST`, and `--seen`, which prints the hook events that have run on this machine
+  - A versioned host compatibility matrix and the build of this copy (`--compat`), `RK_HOST`, and `--seen`, which prints the hook events that have run on this machine
+- `hooks/rk_build.py` — names the build of this copy: the SHA-256 of a list of the files that decide what the plugin does. `FILES.sha256` is that list as the release had it, so a copy that was changed later can say so ([what that proves](https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/LIMITATIONS.md)). `sha256sum -c FILES.sha256` checks it by hand.
 - `validator/rk_validate.py` — the canonical records validator (standard library only), byte-identical to the records starter's `records/tools/rk_validate.py`.
 - `skills/` — 3 small skills, loaded only when needed:
   - `record-keeping/SKILL.md`
@@ -34,7 +35,7 @@ exception. "Observes" means state is updated after the tool ran and nothing is r
 
 | Event | Runs for | Injects context | Blocks | Advisory | Observes |
 |---|---|---|---|---|---|
-| `SessionStart` (fresh) | — | Boot pointer to the records to read, at most 1 KB | Never | — | Prunes state older than `RK_STATE_TTL_DAYS` (7) |
+| `SessionStart` (fresh) | — | Version and build of this copy, and a boot pointer to the records to read, at most 1 KB | Never | — | Prunes state older than `RK_STATE_TTL_DAYS` (7) |
 | `SessionStart` (after compaction) | — | Recovery instructions and the obligations still open for this `(session, agent)`, or that none is | Never | — | Opens recovery if `PreCompact` did not run or its state was lost; otherwise what was loaded since then still counts (`REG-071`) |
 | `UserPromptSubmit` | — | What Claude goes on without, when the owner ends a recovery | Never | — | The owner's own words "release recovery" while a recovery is open; nothing of any other prompt is kept |
 | `PreCompact` | — | — | Never | — | Opens recovery for this `(session, agent)` only: compaction notice, skill reload, and the scoped `records/` files to re-read |

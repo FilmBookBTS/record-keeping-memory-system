@@ -11,14 +11,18 @@ Choose the setup that matches where you work:
 3. [Regular `claude.ai` Chat (No Coding / No Hooks)](#3-regular-claudeai-chat-chat-edition)
 4. [Migrating Existing Long ChatGPT Chats](#4-migrating-existing-chatgpt-chats)
 
+Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy).
+
 ---
 
 ## 1. Claude Code Projects Beta (Multi-Workstream)
 
 ### Step A — Account Settings (2 minutes)
-1. **Install `rk-guard`:** Zip [`plugins/rk-guard/`](../plugins/rk-guard/) (or install via the
-   plugin marketplace entry in [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json))
-   at `claude.ai/customize/plugins/yours` and toggle **`rk-guard` ON**.
+1. **Install `rk-guard`:** take `rk-guard-1.0.3.zip` from the
+   [releases](https://github.com/FilmBookBTS/record-keeping-memory-system/releases). On claude.ai open **Plugins** (or
+   **Customize > Plugins**), choose **Add > Upload plugin**, and switch **`rk-guard` ON**. A ZIP that you make of the
+   folder on `main` is not the release, though it has the same version number. **Add > Add marketplace** with
+   `FilmBookBTS/record-keeping-memory-system` should install the release too; we have not tried that way yet.
 2. **Pause Shared Auto-Memory:** In Claude Memory settings, set **Generate memory from chats**
    to **Paused** so cloud threads do not cross-pollinate via a shared `MEMORY.md`. You can leave
    **Search and reference past chats** **ON** for personal chats.
@@ -80,13 +84,21 @@ Choose the setup that matches where you work:
 
 ## 2. Claude Code CLI (Local Repositories)
 
-1. Install the plugin from this repository using Claude Code's marketplace / plugin loader:
-   - Manifest: [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json)
-   - Plugin directory: [`plugins/rk-guard/`](../plugins/rk-guard/) (or unzip `rk-guard-1.0.3.zip`)
+1. Install the plugin (Claude Code 2.1.330 or later), then start a new session:
+   ```bash
+   claude plugin marketplace add FilmBookBTS/record-keeping-memory-system
+   claude plugin install rk-guard@record-keeping-memory-system
+   ```
+   This installs the release that [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) names, not the
+   code on `main` (`REG-075`). A plugin that is installed on claude.ai comes to Claude Code by itself, so use one of the
+   two ways, not both.
 2. Make your private records repository from the **whole** starter, not only `records/` (Codex `RK-079`):
-   `records/`, `.github/workflows/records-ci.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `REVIEW.md` and
-   `.gitignore`. Unzip `records-starter-1.0.3.zip` at the repository root, or copy those paths from
+   `records/`, `.github/workflows/records-ci.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `REVIEW.md`, `.gitignore` and
+   `.gitattributes`. Unzip `records-starter-1.0.3.zip` at the repository root, or copy those paths from
    [`starter-template/`](../starter-template/). Then run `python3 -I records/tools/rk_validate.py init`.
+   - **Windows:** Git for Windows changes the line ends of text files unless `.gitattributes` forbids it, and then every
+     check fails in a clone (`REG-076`). A repository made from the 1.0.3 starter has no such file: add
+     [the current one](../starter-template/.gitattributes), then clone the repository again.
    - **Local-only (no GitHub):** if you copy only `records/`, you keep the tools and the commit-time hook
      checks, but nothing re-checks a commit on a server, and nobody reviews against `REVIEW.md`. That is a
      weaker guarantee: run `check_records.sh` and `privacy_check.py` yourself before every commit.
@@ -130,3 +142,48 @@ packet in one shot. Save both to a **private intake folder outside Git**, then u
 thread reviews the packet with you and promotes only the approved, scoped records into the repository. Send
 **only one workstream per Coordinator message** to keep every new thread isolated from birth. Keep original
 ChatGPT chats untouched as a read-only archive.
+
+---
+
+## 5. Check, Update or Remove a Copy
+
+### Which copy is installed
+
+Ask Claude "Which build of rk-guard is running?". At the start of a session the hook tells it the version and the first
+12 digits of the build. The description of a release names the build too, from 1.0.4 on. `CHANGED since it was released`
+means that a file of the copy is not the released one: install the release again. When Claude knows of no rk-guard, none
+is running.
+
+To compare every copy on a computer with a release, unpack its `public-release.zip`, copy `rk-guard-1.0.3.zip` and
+`SHA256SUMS` into that folder, and run there:
+
+```bash
+python3 -I tools/check_installed.py --release rk-guard-1.0.3.zip --sums SHA256SUMS
+```
+
+`OK` means the same files. `DIFFERENT` names those that are not. `NOT USED` is an old copy that an update left behind. The
+command runs nothing of a copy ([what this proves](LIMITATIONS.md#which-build-is-installed-reg-064)).
+
+### Update
+
+- **claude.ai:** open the plugin, choose **Remove** in its menu, and upload the ZIP of the new release.
+- **Claude Code:**
+  ```bash
+  claude plugin marketplace update record-keeping-memory-system
+  claude plugin update rk-guard@record-keeping-memory-system
+  ```
+
+An update counts for sessions that start afterwards. A thread that is already running keeps the old copy.
+
+### Switch off or remove
+
+- **claude.ai:** the switch of the plugin, or **Remove** in its menu.
+- **Claude Code:** `claude plugin disable rk-guard@record-keeping-memory-system` switches it off and `enable` on again.
+  To remove it:
+  ```bash
+  claude plugin uninstall rk-guard@record-keeping-memory-system
+  claude plugin marketplace remove record-keeping-memory-system
+  ```
+
+What the hook noted about your sessions stays in `~/.local/state/rk-guard` (or `$XDG_STATE_HOME/rk-guard`). You can delete
+that folder once the plugin is gone. The checks of your records repository on GitHub go on without the plugin.

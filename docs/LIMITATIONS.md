@@ -16,7 +16,7 @@ ran.
 
 | Event | Injects context | Blocks (hard) | Blocks (soft) | Advisory | Observes |
 |---|---|---|---|---|---|
-| `SessionStart` (fresh) | A boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
+| `SessionStart` (fresh) | The version and the build of this copy ([which build](#which-build-is-installed-reg-064)) and a boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
 | `SessionStart` (after compaction) | The recovery steps still open, or that none is | never | never | — | opens recovery if `PreCompact` did not run |
 | `UserPromptSubmit` | What Claude goes on without, when the owner ends a recovery | never | never | — | the owner's words "release recovery" while a recovery is open |
 | `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
@@ -242,6 +242,27 @@ did not see the compaction begin, it asks for everything and says why.
 **What it holds back although nothing would happen**: a command that only reads but is not on its list (`awk`, `less`,
 `gh pr view`), one with an unknown word where an option could stand (`git show "$x"`), and a test run. Load the skills
 and read the records first, then run them.
+
+---
+
+## Which build is installed (`REG-064`)
+
+A version number does not say what a copy holds: a ZIP that somebody makes of the folder on `main` has the number of the
+last release. So every copy has a build as well. It is the SHA-256 of a list with one line, the SHA-256 and the path, for
+each file that decides what the plugin does. A release carries this list as `FILES.sha256`. At the start of a session the
+hook tells Claude the version, the first 12 digits of the build and which files are not as in the list
+([how to look it up](INSTALL.md#which-copy-is-installed)).
+
+**What it does not say.**
+
+- It finds a mixed-up, half-updated or edited copy. It does not stop somebody who changes the plugin on purpose, because a
+  changed hook can say what it likes. `tools/check_installed.py` runs nothing of the copy and compares it with the ZIP of
+  the release.
+- A hook that does not run says nothing. When Claude knows of no rk-guard at the start of a session, none is running.
+- `README.md`, `REGRESSIONS.md`, `LICENSE` and `tests/` do not count: they change nothing that the plugin does. Compiled
+  files in `__pycache__/` are not compared either.
+- The repository keeps the list of the last release. A plugin that runs from a checkout of `main` says CHANGED, and it is.
+- 1.0.3 has no list. The hook says so when a copy has none; `tools/check_installed.py` can compare it all the same.
 
 ---
 

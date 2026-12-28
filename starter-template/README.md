@@ -5,6 +5,7 @@
 ## Layout
 - `REVIEW.md` — Tamper-proof review rubric read from `main` (max 3 review rounds).
 - `.github/workflows/records-ci.yml` — Full-history (`fetch-depth: 0`) CI running `check_records.sh`, `privacy_check.py`, and the automated tool test suite.
+- `.gitattributes` — Keeps every clone byte for byte the same. Without it, Git for Windows changes the line ends and the checks fail there.
 - `records/REGISTRY.md` — One-line index of all active workstream threads.
 - `records/REGRESSIONS.md` — **Tier 1** system & coordination regressions (mapped 1-to-1 to automated tests).
 - `records/workstreams/<slug>/` — One isolated folder per project/workstream (`example-store`, `example-podcast`, etc.), each with its own `STATE.md`, `REGRESSIONS.md` (**Tier 2** workstream invariants), `WORK_LEDGER.csv`, `DECISION_LOG.md`, `QUESTION_ROUTING.csv`, and `EXTERNAL_HASHES.tsv`.
