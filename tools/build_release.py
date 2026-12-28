@@ -6,7 +6,8 @@ Usage: python3 -I tools/build_release.py --out DIR
 Reads tools/release/ALLOWLIST and writes into DIR (which must be empty or not exist yet, and outside the
 repository):
   public-release.zip           every "+" file, under record-keeping-memory-system-<version>/
-  rk-guard-<version>.zip       plugins/rk-guard/ at the top level, plus LICENSE
+  rk-guard-<version>.zip       plugins/rk-guard/ at the top level, plus LICENSE and FILES.sha256, the list of the files
+                               that decide what the plugin does; its SHA-256 is the build that every session names
   records-starter-<version>.zip  starter-template/ at the top level, plus LICENSE
   chat-edition-<version>.zip   chat-edition/ at the top level, plus LICENSE
   SHA256SUMS                   one "<sha256>  <file>" line per ZIP
@@ -27,6 +28,8 @@ import sys
 import zipfile
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from check_installed import rk_build  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALLOWLIST = os.path.join(REPO, "tools", "release", "ALLOWLIST")
 RELEASE_DATE = (2026, 12, 12, 0, 0, 0)
@@ -103,7 +106,7 @@ def mode_of(rel):
 
 
 def write_zip(path, entries):
-    """entries: list of (name in zip, repository path)."""
+    """entries: list of (name in zip, repository path), or the content itself as bytes instead of the path."""
     names = [n for n, _ in entries]
     if len(set(names)) != len(names):
         fail(f"{os.path.basename(path)}: duplicate entry")
@@ -112,9 +115,12 @@ def write_zip(path, entries):
             info = zipfile.ZipInfo(name, date_time=RELEASE_DATE)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
-            info.external_attr = (0o100000 | mode_of(rel)) << 16
-            with open(os.path.join(REPO, rel), "rb") as f:
-                z.writestr(info, f.read(), compresslevel=9)
+            written = isinstance(rel, bytes)
+            info.external_attr = (0o100000 | (0o644 if written else mode_of(rel))) << 16
+            if not written:
+                with open(os.path.join(REPO, rel), "rb") as f:
+                    rel = f.read()
+            z.writestr(info, rel, compresslevel=9)
     return path
 
 
@@ -159,6 +165,9 @@ def build(out):
     for pattern, prefix in COMPONENTS:
         entries = [(f[len(prefix):], f) for f in plus if f.startswith(prefix)]
         entries.append(("LICENSE", "LICENSE"))
+        if prefix == "plugins/rk-guard/":
+            runs = {name: sha256(os.path.join(REPO, rel)) for name, rel in entries if rk_build.counts(name)}
+            entries.append((rk_build.LIST, rk_build.listing(runs).encode("utf-8")))
         built.append(write_zip(os.path.join(out, pattern.format(v=v)), entries))
     with open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
         for path in built:
@@ -168,6 +177,7 @@ def build(out):
             print(f"{os.path.basename(path)}: {len(z.infolist())} files, {os.path.getsize(path)} bytes")
     print(f"SHA256SUMS: {len(built)} files; version {v}; {len(plus)} published, "
           f"{len([f for f in files if excluded(f, minus)])} left out")
+    print(f"rk-guard {v}, build {rk_build.digest(runs)}")
     return built
 
 

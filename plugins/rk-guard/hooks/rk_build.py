@@ -58,10 +58,11 @@ def digest(found):
     return hashlib.sha256(listing(found).encode("utf-8", "surrogateescape")).hexdigest()
 
 
-def read_listing(text):
-    """{path: SHA-256} from such a text, None when it is no whole list."""
-    lines = [line.partition("  ") for line in text.split("\n")[:-1]]
-    found = {path: value for value, _, path in lines}
+def own_list(plugin):
+    """The list that the release put into this folder, as {path: SHA-256}. None when it is damaged."""
+    with open(os.path.join(plugin, LIST), encoding="utf-8", errors="surrogateescape", newline="") as f:
+        text = f.read()
+    found = {path: value for value, _, path in (line.partition("  ") for line in text.split("\n")[:-1])}
     return found if listing(found) == text else None
 
 
@@ -71,8 +72,7 @@ def build(plugin):
     found = files(plugin)
     told = {"digest": digest(found), "files": len(found), "release_list": False, "differs": []}
     try:
-        with open(os.path.join(plugin, LIST), encoding="utf-8", errors="surrogateescape", newline="") as f:
-            released = read_listing(f.read())
+        released = own_list(plugin)
     except FileNotFoundError:
         return told
     paths = [LIST] if released is None else [p for p in {**found, **released} if found.get(p) != released.get(p)]

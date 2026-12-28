@@ -106,6 +106,7 @@
 + tests/test_repository.py
 + tools/build_release.py
 + tools/build_site.py
++ tools/check_installed.py
 + tools/check_regression_refs.py
 + tools/demo_fixture.py
 + tools/privacy_check.py

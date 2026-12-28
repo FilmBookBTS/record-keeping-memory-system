@@ -4,6 +4,7 @@
 Usage:
   python3 -I tools/verify_release.py --dist DIR [--python PATH ...] [--deny-file FILE] [--allow TEXT ...]
                                      [--positive-control DIR] [--report FILE]
+  python3 -I tools/verify_release.py --historical VERSION --dist DIR [--github-json FILE] [--report FILE]
 
 DIR holds what tools/build_release.py wrote: public-release.zip, rk-guard-<v>.zip, records-starter-<v>.zip,
 chat-edition-<v>.zip and SHA256SUMS. The checks:
@@ -19,7 +20,8 @@ chat-edition-<v>.zip and SHA256SUMS. The checks:
     repository's address) before deny words are matched. Findings print as kind and location only.
  3. Each ZIP is unpacked into its own new, empty temporary folder outside the repository and tested there with
     every --python interpreter (default: the one running this script):
-      rk-guard        its own test suite, with nothing else present
+      rk-guard        FILES.sha256 is the list of its files, and its hook names the same build; its own test suite,
+                      with nothing else present
       records-starter made into a fresh Git repository, then check_records.sh, privacy_check.py and its test
                       suite with the clock set to 2026-12-12, 2026-12-14, 2026-12-15 and 2027-12-15
       chat-edition    the three skills are present, well formed and identical to the plugin's
@@ -29,10 +31,16 @@ chat-edition-<v>.zip and SHA256SUMS. The checks:
  4. --positive-control DIR runs the same text scan over a folder known to hold private data (for example the
     private archive) and fails unless it finds something, so a scanner that has gone blind cannot pass.
 
+--historical checks files that were published earlier: the tag v<VERSION> of this clone, unpacked into a temporary
+folder, must build every one of them again, byte for byte, with the build tool of that tag. --github-json compares them
+also with what GitHub says about the release: gh api repos/OWNER/REPO/releases/tags/v<VERSION> > FILE. Nothing is
+downloaded.
+
 Exit 0 when everything passes, 1 otherwise. Standard library only; changes nothing in DIR or the repository.
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -45,8 +53,10 @@ from collections import Counter
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import privacy_check  # noqa: E402  (tools/privacy_check.py: the same base checks CI runs on the repository)
+from check_installed import list_fault, read_release, rk_build  # noqa: E402
 
 RELEASE_DATE = (2026, 12, 12, 0, 0, 0)
 DATES = ["2026-12-12", "2026-12-14", "2026-12-15", "2027-12-15"]
@@ -188,6 +198,8 @@ def unpack(zip_path, parent):
         raise SystemExit(f"temporary folder {dest} is not empty")
     with zipfile.ZipFile(zip_path) as z:
         for info in z.infolist():
+            if info.filename.endswith("/"):
+                continue
             out = os.path.join(dest, *info.filename.split("/"))
             os.makedirs(os.path.dirname(out), exist_ok=True)
             with open(out, "wb") as f:
@@ -228,9 +240,17 @@ def unittest_ok(rc, out):
 def check_rk_guard(zpath, pythons, scratch):
     d = unpack(zpath, scratch)
     say(sorted(os.listdir(d)) == sorted([".claude-plugin", "LICENSE", "README.md", "REGRESSIONS.md", "hooks", "skills",
-                                         "tests", "validator"]), "rk-guard: top level is the plugin folder plus LICENSE")
+                                         "tests", "validator", rk_build.LIST]),
+        f"rk-guard: top level is the plugin folder plus LICENSE and {rk_build.LIST}")
+    fault = list_fault(zpath)
+    want = {"digest": rk_build.digest(read_release(zpath)[0]), "release_list": True, "differs": []}
+    say(not fault, f"rk-guard: {fault or rk_build.LIST + ' is the list of its files, build ' + want['digest']}")
     for py in pythons:
         env = base_env(py, scratch)
+        rc, out = run([py, "-I", "hooks/rk_guard.py", "--compat"], d, env)
+        told = json.loads(out)["build"] if rc == 0 else {}
+        say({k: told.get(k) for k in want} == want, f"rk-guard: the hook names the same build (Python {pyver(py)})") \
+            or print(tail(out))
         rc, out = run([py, "-I", "tests/test_rk_guard.py"], d, env)
         ok, n = unittest_ok(rc, out)
         say(ok, f"rk-guard: {n} tests, all pass on Python {pyver(py)} with no sibling folders") or print(tail(out))
@@ -326,7 +346,50 @@ def check_public(zpath, dist, pythons, scratch):
                 or print(tail(out + out2))
 
 
+# ---------------------------------------------------------------- an old release
+
+def check_historical(version, dist, github, scratch):
+    """The published files of an old release are what its tag builds, and what GitHub says they are."""
+    tag = "v" + version
+    packed = os.path.join(scratch, "tag.zip")
+    p = subprocess.run(["git", "archive", "--format=zip", "-o", packed, tag], cwd=REPO, capture_output=True, text=True)
+    if not (say(p.returncode == 0, f"tag {tag} is in this clone") or print(tail(p.stderr))):
+        return
+    out = os.path.join(scratch, "built")
+    rc, text = run([sys.executable, "-I", "tools/build_release.py", "--out", out], unpack(packed, scratch),
+                   base_env(sys.executable, scratch))
+    if not (say(rc == 0, f"the build tool of tag {tag} runs") or print(tail(text))):
+        return
+    built = {}
+    for name in sorted(os.listdir(out)):
+        with open(os.path.join(out, name), "rb") as f:
+            built[name] = f.read()
+        published = os.path.join(dist, name)
+        data = b""
+        if os.path.isfile(published):
+            with open(published, "rb") as f:
+                data = f.read()
+        say(data == built[name], f"{name}: published as tag {tag} builds it, sha256 {hashlib.sha256(data).hexdigest()}")
+    say(sorted(n for n in os.listdir(dist) if n.endswith(".zip")) == sorted(n for n in built if n.endswith(".zip")),
+        "no other ZIP in the folder")
+    if github:
+        with open(github, encoding="utf-8") as f:
+            listed = {a["name"]: a.get("digest") for a in json.load(f)["assets"]}
+        say(listed == {n: "sha256:" + hashlib.sha256(data).hexdigest() for n, data in built.items()},
+            f"GitHub names exactly these {len(built)} files, with the same SHA-256 ({', '.join(sorted(listed))})")
+
+
 # ---------------------------------------------------------------- main
+
+def finish(report):
+    failed = [w for ok, w in RESULTS if not ok]
+    summary = f"{len(RESULTS) - len(failed)} of {len(RESULTS)} checks pass"
+    print(summary)
+    if report:
+        with open(report, "w", encoding="utf-8") as f:
+            f.write("\n".join(f"{'PASS' if ok else 'FAIL'}  {w}" for ok, w in RESULTS) + "\n" + summary + "\n")
+    sys.exit(1 if failed else 0)
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -336,9 +399,18 @@ def main(argv=None):
     ap.add_argument("--allow", action="append", default=[], help="approved public text, removed before deny words match")
     ap.add_argument("--positive-control", help="folder known to hold private data; the scan must find something")
     ap.add_argument("--report", help="also write the PASS/FAIL lines to this file")
+    ap.add_argument("--historical", metavar="VERSION", help="check published files of this release against its tag")
+    ap.add_argument("--github-json", metavar="FILE", help="with --historical: the release as GitHub's API describes it")
     a = ap.parse_args(argv)
 
     dist = os.path.abspath(a.dist)
+    if a.historical:
+        scratch = tempfile.mkdtemp(prefix="rk_release_history_")
+        try:
+            check_historical(a.historical, dist, a.github_json, scratch)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        finish(a.report)
     pythons = [os.path.abspath(shutil.which(p) or p) for p in (a.python or [sys.executable])]
     deny = load_deny(a.deny_file)
     print(f"deny list: {len(deny)} words; approved public texts: {len(a.allow)}")
@@ -386,13 +458,7 @@ def main(argv=None):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
-    failed = [w for ok, w in RESULTS if not ok]
-    summary = f"{len(RESULTS) - len(failed)} of {len(RESULTS)} checks pass"
-    print(summary)
-    if a.report:
-        with open(a.report, "w", encoding="utf-8") as f:
-            f.write("\n".join(f"{'PASS' if ok else 'FAIL'}  {w}" for ok, w in RESULTS) + "\n" + summary + "\n")
-    sys.exit(1 if failed else 0)
+    finish(a.report)
 
 
 if __name__ == "__main__":
