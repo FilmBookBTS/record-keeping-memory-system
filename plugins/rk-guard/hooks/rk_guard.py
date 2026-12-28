@@ -77,8 +77,12 @@ DECISION_TOOLS = {"mcp__hearthbot__request_decision", "AskUserQuestion"}
 FILE_TOOLS = {"Read", "Write", "Edit", "MultiEdit", "Glob", "Grep"}
 MUTATING_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 OTHER_TOOLS = {"Bash", "Skill"}
-HANDLED_TOOLS = set(MESSAGE_FIELDS) | DECISION_TOOLS | FILE_TOOLS | MUTATING_TOOLS | OTHER_TOOLS
+# Both run a command in the shell. Claude Code gives the one of Monitor, as a Bash call, to an entry in hooks.json that
+# names Bash and not Monitor, but not when another entry with the same command line matches Monitor (REG-067).
+SHELL_TOOLS = {"Bash", "Monitor"}
+HANDLED_TOOLS = set(MESSAGE_FIELDS) | DECISION_TOOLS | FILE_TOOLS | MUTATING_TOOLS | OTHER_TOOLS | SHELL_TOOLS
 READ_TOOLS = {"Read"}
+REPORT_TOOLS = {"SubagentHandback", "StructuredOutput"}  # how an agent hands in its report in some sessions
 
 THREAD_READ_RE = re.compile(
     r"(read_thread|list_threads|get_thread|read_project_chat|list_events|thread_status)",
@@ -450,7 +454,12 @@ def mark_seen(event: str, source: str) -> None:
 def seen_events() -> dict:
     """{host: {event: the day it last ran}}"""
     seen: dict = {}
-    for path in sorted(state_dir().glob("rk_guard_seen_*.json")):
+    try:
+        paths = sorted(state_dir().glob("rk_guard_seen_*.json"))
+    except StateError as e:
+        diag(e.code, str(e))
+        return seen
+    for path in paths:
         try:
             mark = json.loads(path.read_text(encoding="utf-8"))
             seen.setdefault(mark["host"], {})[mark["event"]] = mark["day"]
@@ -502,6 +511,17 @@ def default_state(session_id: str, agent_id: str) -> dict:
         "unverified_observations": 0,
         "state_recovered": None,
     }
+
+
+def strange_field(data: dict) -> str:
+    """The first field of a saved state that does not hold what this version writes there, or "" (REG-059)."""
+    for key, value in default_state("", "").items():
+        got = data.get(key, value)
+        names = key in ("needs_reload", "records_required", "records_reread", "active_skills", "workstreams_read")
+        if not isinstance(got, (str, type(None)) if value is None else type(value)) or (
+                names and not all(isinstance(name, str) for name in got)):
+            return key
+    return ""
 
 
 class StateLock:
@@ -572,6 +592,8 @@ def read_state(path: Path) -> tuple:
         data = json.loads(path.read_bytes().decode("utf-8"))
         if not isinstance(data, dict):
             raise ValueError("state is not a JSON object")
+        if strange_field(data):
+            raise ValueError(f"the field {strange_field(data)} holds something else than it should")
     except FileNotFoundError:
         return "fresh", None, ""
     except OSError as e:
@@ -749,11 +771,11 @@ def record_files(home: str):
     """The names of all records in the records/ folder of HOME, such as records/STATE.md."""
     base = Path(home) / "records"
     for name in RECORD_NAMES:
-        if (base / name).is_file():
+        if os.path.isfile(base / name):
             yield "records/" + name
     for folder in sorted(base.glob("workstreams/*")):
         for name in WORKSTREAM_NAMES:
-            if (folder / name).is_file():
+            if os.path.isfile(folder / name):
                 yield f"records/workstreams/{folder.name}/{name}"
 
 
@@ -765,17 +787,18 @@ def records_home(cwd: str) -> str:
     Every gate gets this folder as its cwd. Only what a command or a path means depends on where the shell is."""
     folders = []
     if cwd:
-        above = [Path(cwd).resolve(), *Path(cwd).resolve().parents]
-        top = next((k for k, folder in enumerate(above) if (folder / ".git").exists()), 0)
+        here = Path(os.path.realpath(cwd))
+        above = [here, *here.parents]
+        top = next((k for k, folder in enumerate(above) if os.path.exists(folder / ".git")), 0)
         folders = above[:top + 1]
     started = os.environ.get("CLAUDE_PROJECT_DIR", "").strip()
     folders += [Path(started)] if started else []
-    having = [folder for folder in folders if (folder / "records").is_dir()]
+    having = [folder for folder in folders if os.path.isdir(folder / "records")]
     return str(next((folder for folder in having if any(record_files(str(folder)))), having[0] if having else cwd))
 
 
 def has_records_dir(cwd: str) -> bool:
-    return bool(cwd and (Path(cwd) / "records").is_dir())
+    return bool(cwd) and os.path.isdir(os.path.join(cwd, "records"))
 
 
 def enabled_by(cwd: str) -> str:
@@ -1181,9 +1204,9 @@ def live_reads_from_event(tool: str, ti: dict, resp, ok, st: dict) -> None:
     """Record what a recognised live read returned. A read that failed, or whose answer cannot be understood,
     removes what was known about that resource; a write to GitHub removes everything."""
     facts = st.setdefault("live_facts", {})
-    if tool == "Bash":
+    if tool in SHELL_TOOLS:
         cmd = str(ti.get("command") or "")
-        call = parse_gh_api_get(cmd)
+        call = parse_gh_api_get(cmd) if tool == "Bash" else None  # what a Monitor prints comes later, as a message
         target = parse_live_path(call[0]) if call else None
         if not target:
             if may_write_to_github(cmd):
@@ -2809,7 +2832,7 @@ def required_records(cwd: str, scope: str | None) -> list:
         cands = [f"records/workstreams/{scope}/STATE.md", f"records/workstreams/{scope}/REGRESSIONS.md"]
     else:
         cands = ["records/STATE.md", "records/REGISTRY.md", "records/REGRESSIONS.md"]
-    have = [c for c in cands if (Path(cwd) / c).is_file()]
+    have = [c for c in cands if os.path.isfile(os.path.join(cwd, c))]
     # a folder that only has the name holds nothing that could ever be read again (REG-074)
     return have or ["records:any"] * any(record_files(cwd))
 
@@ -2912,8 +2935,8 @@ def end_compaction(st: dict, cwd: str, scope: str | None, session_id: str, agent
     seen = within(st.get("compaction_began_utc"), COMPACTION_MAX_S)
     st["compaction_began_utc"], st["compaction_ended_utc"] = None, utc_iso()
     if not seen:
-        begin_recovery(st, cwd, scope, "rk-guard did not see this compaction begin (its PreCompact hook did not run, or "
-                                       "could not save), so it asks for everything again.")
+        begin_recovery(st, cwd, scope, "rk-guard did not see this compaction begin (its PreCompact hook did not run, "
+                                       "or could not save), so it asks for everything again.")
         log_audit({"action": "RECOVERY_REOPENED", "session_id": session_id, "agent_id": agent_id,
                    "records_required": st["records_required"]})
 
@@ -2978,7 +3001,7 @@ def check_recovery(tool: str, ti: dict, cwd: str, home: str, st: dict, mode: str
     that read go on, also in the other agents of the session (MAIN_WAITS). Messages and cards of the agent itself have
     their own rules (gates 2 and 3)."""
     due = recovery_obligations(st, cwd=cwd)
-    if not (due or main_waits) or mode == "off":
+    if not (due or main_waits) or mode == "off" or tool in REPORT_TOOLS and ev_meta["agent_id"] != "main":
         return 0
     what = may_change(tool, ti, cwd, home, read)
     if what and due and tool not in POST_MSG_TOOLS | DECISION_TOOLS:
@@ -3009,7 +3032,8 @@ def report_recovery(event: str, due: tuple, st: dict, kept: bool, ev_meta: dict)
         if kept:
             log_audit({"action": "RECOVERY_RELEASED", "skills": skills, "records": records, **ev_meta})
         tell(f"The owner ended the recovery. Go on without {names}. Where that matters, say that you work without it."
-             if kept else "The owner wants to end the recovery, but this could not be saved. Ask them to write it again.")
+             if kept else
+             "The owner wants to end the recovery, but this could not be saved. Ask them to write it again.")
     elif not kept:
         tell(f"This did not count for {names}, because the state of the session could not be saved. Load or read it "
              "again.")
@@ -3264,7 +3288,7 @@ def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str
             stamp_check(st, home, m_ws.group(1).lower() if m_ws else None)
 
     # REG-055: keep what a live read returned. A thread, chat, file or records read is never one.
-    if tool == "Bash" or tool.startswith("mcp__") and not is_thread_read_tool(tool):
+    if tool in SHELL_TOOLS or tool.startswith("mcp__") and not is_thread_read_tool(tool):
         live_reads_from_event(tool, ti, resp, ok, st)
 
     # Track Coordinator thread reads
@@ -3670,9 +3694,9 @@ def check_bash_command(cmd: str, cwd: str, mode: str, ev_meta: dict, read) -> in
 
 
 def check_tool_doors(tool: str, ti: dict, cwd: str, mode: str, ev_meta: dict, read) -> int:
-    """Gate 6: one-way doors and commits, of Bash and behind a connector. The checks of a commit take seconds, so this
-    gate runs when the state is free again (REG-071)."""
-    if tool == "Bash":
+    """Gate 6: one-way doors and commits, in the shell and behind a connector. The checks of a commit take seconds, so
+    this gate runs when the state is free again (REG-071)."""
+    if tool in SHELL_TOOLS:
         return check_bash_command(str(ti.get("command", "") or ""), cwd, mode, ev_meta, read)
     if tool.startswith("mcp__"):
         return check_connector_doors(tool, ti, mode, ev_meta, read)
@@ -3738,8 +3762,8 @@ def handle_pretool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str,
         if rc != 0:
             return rc
 
-    # Gate 5: Workstream file-scope lock (Read/Write/Edit/Glob/Grep/Bash)
-    if tool in FILE_TOOLS or tool in MUTATING_TOOLS or tool == "Bash":
+    # Gate 5: Workstream file-scope lock (Read/Write/Edit/Glob/Grep/Bash/Monitor)
+    if tool in FILE_TOOLS or tool in MUTATING_TOOLS or tool in SHELL_TOOLS:
         return check_workstream_scope(tool, ti, home, st, mode, ev_meta, cwd)
     return 0
 

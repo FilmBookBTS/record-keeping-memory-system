@@ -47,7 +47,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(?:Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|Bash|Skill|AskUserQuestion|SendUserMessage|PushNotification|mcp__.*)$",
+        "matcher": "^(?:Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|Bash|Monitor|Skill|AskUserQuestion|SendUserMessage|PushNotification|mcp__.*)$",
         "hooks": [
           {
             "type": "command",
@@ -62,7 +62,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(?:Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|Bash|Skill|AskUserQuestion|SendUserMessage|PushNotification|mcp__.*)$",
+        "matcher": "^(?:Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|Bash|Monitor|Skill|AskUserQuestion|SendUserMessage|PushNotification|mcp__.*)$",
         "hooks": [
           {
             "type": "command",
@@ -76,7 +76,7 @@
         ]
       },
       {
-        "matcher": "^(?!(?:Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|Bash|Skill|AskUserQuestion|SendUserMessage|PushNotification)$|mcp__).*",
+        "matcher": "^(?!(?:Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep|Bash|Monitor|Skill|AskUserQuestion|SendUserMessage|PushNotification)$|mcp__).*",
         "hooks": [
           {
             "type": "command",
