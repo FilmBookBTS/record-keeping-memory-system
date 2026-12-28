@@ -5799,8 +5799,9 @@ class TestReg059ReadingCommands(RecoveryCase):
         "exec {PATH}>/dev/null; cat a.txt", "sleep 0 & wait -n -p PATH; cat a.txt", ": ${PATH::=./bin}; cat a.txt",
         "cat < /dev/tcp/a.example/80", "bash -lc 'cat a.txt'", "bash -c \"$x\"", "sudo cat a.txt", "nohup cat a.txt",
         "read -ra PATH < list; cat a.txt", "awk 1 a.txt", "uniq a*", "sort *", "exec -a rm cat a.txt",
-        "env --argv0=rm cat a.txt", "sed -n '/[/]p;w new.txt/p' a.txt", "sed -n p *", "bash records/tools/build_index.sh",
-        "command_not_found_handle() { touch new.txt; }; jq . c.json", "export -f cat", "cat a.txt &>> \"$log\"",
+        "env --argv0=rm cat a.txt", "sed -n '/[/]p;w new.txt/p' a.txt", "sed -n p *", "cat a.txt &>> \"$log\"",
+        "command_not_found_handle() { touch new.txt; }; jq . c.json", "export -f cat",
+        "bash records/tools/build_index.sh",
         # zsh, which runs the commands on a Mac
         "TRAPEXIT() { touch new.txt; }; cat a.txt", "chpwd() { touch new.txt; }; cd records", "path=./bin; cat a.txt",
         "functions[cat]='touch new.txt'; cat a.txt", "x='$(touch new.txt)'; echo ${(e)x}", "NULLCMD=touch; > /dev/null",

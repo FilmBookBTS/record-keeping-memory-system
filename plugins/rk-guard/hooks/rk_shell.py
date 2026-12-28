@@ -4,10 +4,14 @@ rk-guard: reads the text of one Bash call the way a shell does, and lists the co
 
 read(text, folder, env) returns a Script:
   commands  every simple command the text runs or may run, in reading order (see Command)
-  sure      False when the text holds something this reader does not follow, such as an open quote
+  sure      False when the text holds something this reader does not follow, such as an open quote, or a command in the
+            value of a variable that the shell calculates with
   masked    the text at the same length, with the words that nothing runs blanked out: a commit message, what echo
             prints on the screen, a comment. The text itself when sure is False.
   differs   True when bash and zsh read a word differently: read(..., zsh=True) gives what zsh does
+  sets      (name, value) for every variable that the text itself gives a value: x=1, for x in ..., ${x:=1}, ((x=1)),
+            also in the index of a list. What read, export, declare or printf -v set stands in their words
+  outer     the words of every command that only starts another one, such as timeout 5 ..., bash -c ..., eval ...
 
 A piece of a word that only the shell will know, such as $X or $(date), is UNKNOWN. A step can fail: after "cd new;"
 the next command gets both folders it may run in, after "cd new &&" only the new one. When this reader has to choose,
@@ -18,12 +22,14 @@ rk_guard.py loads it for the Bash calls that need it.
 """
 from __future__ import annotations
 
+import functools
 import posixpath
 import re
 
 UNKNOWN = "\0"  # in a word: a piece only the shell will know
 BRANCH = "\1"   # in a word or in Command.branches: the branch that is checked out now
 PERHAPS = UNKNOWN * 2  # as the value of an exported variable: it may not be exported at all
+PIPED = 2  # as Command.hushed: the next part of the pipeline reads the output
 
 MAX_DEPTH = 30     # substitutions, groups and scripts inside each other
 MAX_STEPS = 60000  # commands and words read
@@ -58,12 +64,21 @@ WRAPPERS = {
              "--process-slot-var",
 }
 WRAPPERS = {name: frozenset(options.split()) for name, options in WRAPPERS.items()}
+_STARTS = SHELLS | set(WRAPPERS) | {"eval", "ssh", "su", "flock", "watch"}  # see Script.outer
 SSH_VALUED = frozenset("-B -b -c -D -E -e -F -I -i -J -L -l -m -O -o -P -p -Q -R -S -W -w".split())
 GIT_VALUED = frozenset("-C -c --git-dir --work-tree --namespace --super-prefix --config-env --attr-source".split())
 _FINDS = {("command", "-v"), ("type", "-p"), ("type", "-P"), ("which", "-a")}
 GIT_READS = frozenset("log show diff grep shortlog rev-list blame reflog status ls-files whatchanged".split())
 GIT_RUNS = ("--exec", "--output", "-O", "--open-files-in-pager", "--ext-diff", "--textconv")
 STDIN = ("-", "/dev/stdin", "/dev/fd/0")
+_DECLARES = frozenset("export declare typeset local readonly integer float".split())
+# Commands that take words for the names of variables. The shell calculates with an index in them: read 'a[i + 1]'.
+_NAMING = _DECLARES | frozenset("test [ read mapfile readarray getopts let unset printf wait".split())
+_ALSO = {"read": "REPLY", "mapfile": "MAPFILE", "readarray": "MAPFILE", "getopts": "OPTARG"}  # set without a word
+_LETTERS = {"readonly": "r", "integer": "i", "float": "F"}  # what they stand for: declare -r
+_COUNTING = frozenset("-eq -ne -lt -le -gt -ge".split())
+_TABLES = frozenset(  # lists that say what the name of a command stands for
+    "BASH_ALIASES BASH_CMDS aliases commands dis_aliases dis_functions functions galiases saliases".split())
 # Commands that git has itself. It ignores an alias with such a name.
 _GIT_COMMANDS = frozenset((
     "add am apply archive bisect blame branch bundle cat-file checkout cherry-pick clean clone commit config describe "
@@ -86,11 +101,17 @@ _IN_QUOTES = re.compile(r"[^\"\\$`]+")
 _IN_BRACES = re.compile(r"[^}'\"\\$`]+")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _SPECIAL = re.compile(r"[@*#?$!0-9-]")
-_PARAMETER = re.compile(r"([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])(\[[^\]\n]*\])?")
+_PARAMETER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-]")
 _DEFAULT = re.compile(r":?[-=+?]")
-_INDEX = re.compile(r"\[[^\]\n]*\]")
+_KEYS = re.compile(r"!\w+(?:\[[@*]\]|[@*])")  # ${!list[@]} and ${!start*} give names, not values
+_EXPANDS = re.compile(r"\([^)]*[eP]")  # ${(e)x} in zsh: the value is read like a piece of the text
+_POSITION = re.compile(r"0|[1-9]\d{0,5}")
 _PATTERN = re.compile(r"[*?]|\[[^\]]+\]")  # what the shell turns into file names
 _ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^\]\s]*\])?(\+?)=")
+_SETTING = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:(\+?)=|(?=\[))")
+_ADDING = re.compile(r"(\+?)=")
+_LIST = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=(?=\()")
+_PLACE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[.*?\])?(?:(\+?)=|$)", re.S)  # a word that names a variable
 _REDIRECT = re.compile(r"(\d+|\{[A-Za-z_]\w*\})?(<<<|<<-?|<>|<&|>&|>>|>\||<(?!\()|>(?!\())|&>>?")
 _DOCUMENT = re.compile(r"(?<!<)<<(?!<)")
 _RESERVED = re.compile(r"(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|function|select|time|coproc|\[\["
@@ -106,7 +127,17 @@ _ANSI_LETTERS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n":
 _STRICT = re.compile(r"nounset|\b(?:set|(?:ba|da|z|k)?sh)\s+(?:[-+]\S+\s+)*-[A-Za-z]*u")  # set -u
 _SWITCHES = re.compile(r"checkout|switch|branch|rebase|stash|symbolic|worktree|alias|\$|`|\\\\|[\"']")
 _UNKNOWNS = re.compile("[\0\1]{2,}")
+_TERM = re.compile(r"[^$`'\"\\()\[\]]+")
 _SETS = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)|<<=|>>=")  # in arithmetic: something gets a new value
+_SETS_UNKNOWN = re.compile("\0[\\w\0]*(?:\\[[^\\]]*\\])?\\s*(?:[-+*/%&^|]?=(?!=)|<<=|>>=|\\+\\+|--)"
+                           "|(?:\\+\\+|--)\\s*\\w*\0")  # something that only the shell will know
+_RUNS = re.compile("`|\\$[(\0]")  # a command in a value: it runs when the shell calculates with that value
+# What the shell calls by itself: functions, and in zsh lists of functions.
+_CALLED = re.compile(r"command_not_found_handler?|TRAP[A-Z][A-Z0-9]*"
+                     r"|(?:chpwd|periodic|precmd|preexec|zshaddhistory|zshexit)(?:_functions)?")
+_PROMPTS = re.compile(r"PS[0-4]|PROMPT[234]?|RPROMPT2?|RPS[12]")  # expanded each time they are shown
+# *(e:'x':) and *(+x) in zsh: a pattern for file names that runs a command for each of them
+_QUALIFIER = re.compile(r"\((?:#q)?[^\s|()'\"]*?(?:\+[A-Za-z_]|e(?:\[.*\]|\{.*\}|<.*>|([^\w\s|]).*\1))", re.S)
 _RISKY_FILE = re.compile(r"(?:^|/)(?:hooks?|\.git|\.husky|\.github|bin|\.[a-z]*(?:rc|profile|login|env))(?:/|$)|\0")
 
 
@@ -137,6 +168,7 @@ class Command:
               when nobody knows how often or when: in a loop, with &, for xargs
     gates     a number for each place before it where the shell, the function or the loop it is in may have ended
     pipes     the pipelines it is in: (number, which part of it)
+    hushed    whether its output goes elsewhere than to stdout: PIPED when that is a pipe, None when nobody knows
     away      whether it runs on another machine (ssh)"""
 
     __slots__ = ("args", "env", "folders", "branches", "open", "writes", "files", "stdin", "hushed", "loose", "order",
@@ -145,7 +177,7 @@ class Command:
     def __init__(self, args, env, folders, branches, io, shared):
         self.args, self.env, self.folders, self.branches = args, env, folders, branches
         self.open, self.writes, self.files, self.stdin = io.open, io.writes, io.files, io.stdin
-        self.hushed = io.hushed  # whether its output goes elsewhere than to stdout, None when nobody knows
+        self.hushed = io.hushed
         self.loose = {k: word for k, word in io.loose.items() if k <= len(args)}
         self.order, self.when, self.pipes, self.away = None, shared.when, shared.pipes, False
         self.gates = frozenset(n for f in shared.frames for n in (f.gate, f.skip) if n)
@@ -164,10 +196,11 @@ def ran_before(a, b):
 
 
 class Script:
-    __slots__ = ("commands", "sure", "masked", "differs")
+    __slots__ = ("commands", "sure", "masked", "differs", "sets", "outer")
 
-    def __init__(self, commands, sure, masked, differs):
-        self.commands, self.sure, self.masked, self.differs = commands, sure, masked, differs
+    def __init__(self, shared, masked):
+        self.commands, self.sure, self.masked, self.differs = shared.out, shared.sure, masked, shared.differs
+        self.sets, self.outer = shared.sets, shared.outer
 
 
 class _Flag:
@@ -185,10 +218,11 @@ class _Flag:
 class _IO:
     """The redirects of one command: where it reads and writes."""
 
-    __slots__ = ("stdin", "writes", "hushed", "open", "docs", "file", "files", "loose")
+    __slots__ = ("stdin", "writes", "hushed", "open", "docs", "file", "files", "loose", "names", "lists")
 
     def __init__(self, stdin=None, loose=()):
         self.stdin, self.writes, self.hushed, self.open, self.docs = stdin, [], False, False, []
+        self.names, self.lists = [], {}  # the variables in its words, and the lists: declare -a x=(a b)
         self.loose = dict(loose)  # see Command.loose
         self.files = []  # the files that have to open: without one of them the command does not run at all
         self.file = None  # what the <(...) in its words prints
@@ -322,7 +356,8 @@ class _Frame:
 
 
 class _Word:
-    __slots__ = ("start", "end", "fields", "bare", "fixed", "glob", "brace", "whole", "holes", "flags", "prints")
+    __slots__ = ("start", "end", "fields", "bare", "fixed", "glob", "brace", "whole", "holes", "flags", "names",
+                 "prints")
 
     def __init__(self, start, parent=None, whole=False):
         self.start = self.end = start
@@ -334,6 +369,7 @@ class _Word:
         self.whole = whole           # never split (an assignment, a here-string)
         self.holes = parent.holes if parent else []  # the substitutions in it: they are run
         self.flags = parent.flags if parent else []
+        self.names = parent.names if parent else []  # the variables in it
         self.prints = None           # what <(...) prints, when the text shows it
 
     def add(self, piece):
@@ -402,6 +438,20 @@ class _Word:
             return {k: v if self.bare else None for k, v in enumerate(values) if _PATTERN.search(v)}
         kept = [loose for pieces, quoted, loose in self.fields if quoted or any(pieces)]
         return {k: None for k, loose in enumerate(kept) if loose}
+
+
+def _plain(value):
+    """The VALUE of a variable, but UNKNOWN for a list that says where a word goes: ([2]=b a)."""
+    return UNKNOWN if isinstance(value, tuple) and any(v[:1] == "[" for v in value) else value
+
+
+@functools.lru_cache(maxsize=None)
+def _sum(text):
+    """TEXT, which the shell calculates with: (whether it runs a command that stands in it, the names in it, those of
+    them that may get a new value). UNKNOWN stands for a name that only the shell will know."""
+    names = tuple(_NAME.findall(text))
+    new = names if _SETS.search(text) else ()
+    return _RUNS.search(text) is not None, names, new + ((UNKNOWN,) if _SETS_UNKNOWN.search(text) else ())
 
 
 def _braces(s, depth=0):
@@ -537,7 +587,7 @@ def join_folder(folder, path):
 def _data(name, args):
     """Which words of a command are only data: (their indexes, whether what it reads is data, the files it writes)."""
     everything = set(range(1, len(args)))
-    if name == "echo" or name == "printf" and args[1:2] != ["-v"]:
+    if name == "echo" or name == "printf" and args[1:2] and args[1][:2] != "-v":
         return everything, False, []
     if name in ("cat", "tee"):
         return set(), True, [a for a in args[1:] if name == "tee" and a[:1] != "-"]
@@ -594,13 +644,19 @@ def _texts(args, i, short, long, flags, file_short, file_long):
 class _Shared:
     """What all readers of one text share."""
 
-    def __init__(self, env, is_dir, top, has_branch, alias, zsh, switches, last, strict, known, places, steps):
+    def __init__(self, env, is_dir, top, has_branch, alias, zsh, switches, last, strict, known, places, steps, bent):
         self.env, self.is_dir, self.top, self.has_branch, self.alias = env, is_dir, top, has_branch, alias
         self.zsh = zsh  # whether words are read as zsh reads them
         self.differs = False  # whether that would make a difference
         self.known, self.found = known, []
         self.places = places  # (text, position of a <<) -> where the body starts
         self.out, self.claims = [], []
+        self.sets, self.outer = set(), []  # see Script
+        self.values = {}       # name -> every text that the variable gets as a value, wherever that is
+        self.counted = set()   # the variables that the shell calculates with
+        self.bent = set(bent)  # those that may hold something else than what the text gives them
+        self.numbers, self.links = set(), set()  # those of declare -i, and of declare -n: other names for a variable
+        self.readonly = {}     # those that keep the value they have
         self.meanings = {}    # every meaning the text gives a name, wherever it does
         self.renamed = False  # whether a program of QUIET gets another meaning
         self.shown = False    # whether a function is exported to other shells
@@ -610,7 +666,7 @@ class _Shared:
         self.switches = switches  # whether a command in the text may switch the branch
         self.last = last  # whether the text uses $_
         self.steps = steps
-        self.turns = self.calls = self.loud = self.size = self.loops = self.numbers = 0
+        self.turns = self.calls = self.loud = self.size = self.loops = self.count = 0
         self.when, self.pipes = frozenset(), ()  # see Command
         self.trips = False  # whether the text switches set -e on
         self.switched = 0  # how often the text switches a branch
@@ -626,8 +682,8 @@ class _Shared:
         self.quiet = _Flag(True)  # every program in the text is in QUIET
 
     def number(self):
-        self.numbers += 1
-        return self.numbers
+        self.count += 1
+        return self.count
 
     def step(self):
         self.steps += 1
@@ -678,6 +734,20 @@ class _Shared:
             found.after = _join(found.after, st)
             found.gate = found.gate or self.number()
         return True
+
+    def sums(self, names):
+        """What the shell calculates with when it does with the variables NAMES: a _sum for each value of them and of
+        the variables in it. x='a[$(date)]'; y=x; ((y)) runs date."""
+        todo, done, out = list(names), set(), []
+        while todo:
+            name = todo.pop()
+            if name not in done:
+                done.add(name)
+                self.step()
+                found = [_sum(text) for text in self.values.get(name, ())]
+                out += found
+                todo += [other for _, others, _ in found for other in others]
+        return out
 
     def may_stop(self):
         """An error may end the shell that the text is in: what follows in it may not run."""
@@ -814,12 +884,14 @@ class _Reader:
 
     def pattern(self, w):
         """Reads the rest of an extended pattern: @(a|b)."""
-        level = 0
+        level, start = 0, self.i
         while self.i < self.n:
             c = self.text[self.i]
             level += {"(": 1, ")": -1}.get(c, 0)
             self.i += 1
             if not level:
+                if self.text[start - 1] in "*?" and _QUALIFIER.match(self.text, start, self.i):
+                    self.shared.sure = False
                 w.glob, w.bare, pieces = True, False, w.fields[-1][0]
                 pieces[-1] = pieces[-1][:-1] + "*"
                 return None
@@ -885,12 +957,12 @@ class _Reader:
             if not m:
                 self.i += 1
                 return w.add("$")
-            self.i, name, index = m.end(), m.group(), None
+            self.i, name, index = m.end(), m.group(), ""
+            w.names.append(name)
             if m.re is _NAME and self.at("["):  # $a[1]
                 self.shared.differs = True
-                index = _INDEX.match(t, self.i, self.n) if self.shared.zsh else None
-                self.i = index.end() if index else self.i
-            value, many = self.value(st, name, index.group() if index else ""), name == "@"
+                index = self.subscript(st, w) if self.shared.zsh else ""
+            value, many = self.value(st, name, index), name == "@"
             joined = name == "*" or isinstance(value, tuple) and not many
         self.shared.size += len(value) if isinstance(value, str) else sum(map(len, value or ()))
         if self.shared.size > MAX_TEXT:
@@ -924,6 +996,8 @@ class _Reader:
             if not k or not isinstance(given, tuple) or any(UNKNOWN in word for word in given[:k]):
                 return None  # a word that nobody knows may be more than one
             return given[k - 1] if k <= len(given) else ""
+        if name in self.shared.bent:
+            return UNKNOWN
         value, zsh = st.vars.get(name), self.shared.zsh
         if name == "_":  # the last word of the command before
             return value if isinstance(value, str) else UNKNOWN
@@ -941,19 +1015,26 @@ class _Reader:
         if index in ("[@]", "[*]"):
             return words
         self.shared.differs = True  # bash counts from 0, zsh from 1. There a plain text is a list of letters
-        if index[1:-1].isdigit() and UNKNOWN not in "".join(words):
-            k, words = int(index[1:-1][:6]) - zsh, tuple(value) if zsh else words
+        if _POSITION.fullmatch(index[1:-1]) and UNKNOWN not in "".join(words):
+            k, words = int(index[1:-1]) - zsh, tuple(value) if zsh else words
             return words[k] if 0 <= k < len(words) else ""
         return UNKNOWN
 
     def braced(self, st, w, quoted):
         """Reads ${...} from after its {. Returns (value, whether its words are joined, whether it stays one word)."""
-        m = _PARAMETER.match(self.text, self.i, self.n)
-        if not m or m.group(1) in ("#", "!") and not self.text.startswith("}", m.end(), self.n):
-            self.until_brace(st, w, quoted)
+        m, first = _PARAMETER.match(self.text, self.i, self.n), len(w.names)
+        if not m or m.group() in ("#", "!") and not self.text.startswith("}", m.end(), self.n):
+            text = self.until_brace(st, w, quoted)[0]
+            if text[:1] == "!" and not _KEYS.fullmatch(text):  # ${!x}: the value of x is the name of a variable
+                self.counts(text[1:], w.names[first:])
+            elif text[:1] == "#" and "[" in text:
+                self.counts(text[text.index("["):], w.names[first:])
+            elif _EXPANDS.match(text):
+                self.shared.sure = False
             return UNKNOWN, False, quoted
-        name, index = m.group(1), m.group(2) or ""
-        self.i = m.end()
+        name, self.i = m.group(), m.end()
+        w.names.append(name)
+        first, index = len(w.names), self.subscript(st, w) if self.at("[") else ""
         value = self.value(st, name, index)
         joined = "*" in (name, index[1:-1]) or isinstance(value, tuple) and "@" not in (name, index[1:-1])
         if self.at("}"):
@@ -961,15 +1042,25 @@ class _Reader:
             return value, joined, quoted
         op = _DEFAULT.match(self.text, self.i, self.n)
         if not op:
-            self.until_brace(st, w, quoted)
+            text = self.until_brace(st, w, quoted)[0]
+            if text.startswith("::="):  # zsh: always gives it that value
+                self.shared.sets.add((name, UNKNOWN))
+                self.gives(name, text[3:], w.names[first:])
+                self.side["vars"] = {**self.side.get("vars", {}), name: UNKNOWN}
+            elif text[:1] == ":":  # ${x:FROM:LENGTH}
+                self.counts(text, w.names[first:])
+            elif text == "@P":  # expanded like a prompt
+                self.shared.sure = False
             return UNKNOWN, joined, quoted
         self.i = op.end()
-        other, whole = self.until_brace(st, w, quoted)
+        other, whole, spaced = self.until_brace(st, w, quoted)
+        other = UNKNOWN if whole and spaced else other
         missing = value is None or op.group()[0] == ":" and not value
         kind = op.group()[-1]
         if kind in "-=" and missing:
             if kind == "=":
-                self.side["vars"] = {**self.side.get("vars", {}), name: other}
+                self.shared.sets.add((name, other))
+                self.side["vars"] = {**self.side.get("vars", {}), name: self.gives(name, other, w.names[first:])}
             return other, False, quoted or whole
         if kind == "+":
             unsure = isinstance(value, str) and UNKNOWN in value
@@ -979,14 +1070,13 @@ class _Reader:
         return value, joined, quoted
 
     def until_brace(self, st, w, quoted):
-        """Reads up to the } of a ${...}. Returns the text and whether quotes keep it one word."""
+        """Reads up to the } of a ${...}. Returns the text, and whether there are quotes and blanks without them."""
         t, inner, marks, spaced = self.text, _Word(self.i, w, whole=True), False, False
         while self.i < self.n:
             c = t[self.i]
             if c == "}":
                 self.i += 1
-                text = "".join(inner.values(t))
-                return (UNKNOWN if marks and spaced else text), marks
+                return "".join(inner.values(t)), marks, spaced
             if c == '"':
                 self.i += 1
                 marks = True
@@ -1017,33 +1107,155 @@ class _Reader:
         """Reads the rest of $((...)), ((...)) or $[...] from START. False, with nothing read, when a ) comes that
         does not fit: then $(( opens a substitution with a group in it."""
         self.shared.step()
-        out, claims = self.shared.out, self.shared.claims
-        before, level = (self.i, len(out), len(claims)), 0
+        out, claims, inner = self.shared.out, self.shared.claims, _Word(start, w)
+        before, level, first = (self.i, len(out), len(claims)), 0, len(w.names)
         self.i = start
         while self.i < self.n:
             c = self.text[self.i]
             if c == "$":
-                self.dollar(st, _Word(self.i, w), True)
+                self.dollar(st, inner, True)
                 continue
             if c == "`":
-                self.backticks(st, _Word(self.i, w), True)
+                self.backticks(st, inner, True)
                 continue
             if c in "([":
                 level += 1
             elif c in ")]":
                 if not level:
                     if self.at(close):
-                        names = _NAME.findall(self.text, start, self.i)
-                        if names and _SETS.search(self.text, start, self.i):
-                            self.side["vars"] = {**self.side.get("vars", {}), **dict.fromkeys(names, UNKNOWN)}
+                        self.counts(" ".join(inner.values(self.text)), w.names[first:])
                         self.i += len(close)
                         return True
                     self.i = before[0]
                     del out[before[1]:], claims[before[2]:]
                     return False
                 level -= 1
-            self.i += 2 if c == "\\" else 1
+            self.term(inner)
         raise _Open
+
+    def term(self, w):
+        """Adds the next characters of a sum as they stand there."""
+        m = _TERM.match(self.text, self.i, self.n)
+        end = m.end() if m else min(self.i + (2 if self.at("\\") else 1), self.n)
+        w.add(self.text[self.i:end])
+        self.i = end
+
+    def subscript(self, st, w):
+        """Reads the [...] behind the name of a variable. The shell calculates with it. Returns it."""
+        t, inner, level, first = self.text, _Word(self.i, w), 0, len(w.names)
+        self.i += 1
+        while self.i < self.n:
+            c = t[self.i]
+            if c == "$":
+                self.dollar(st, inner, True)
+            elif c == "`":
+                self.backticks(st, inner, True)
+            elif c == '"':
+                self.i += 1
+                self.quoted(st, inner)
+            elif c == "'":
+                j = t.find("'", self.i + 1, self.n)
+                if j < 0:
+                    break
+                inner.add(t[self.i + 1:j])
+                self.i = j + 1
+            elif c == "]" and not level:
+                self.i += 1
+                text = " ".join(inner.values(t))
+                if text not in ("@", "*"):
+                    self.counts(text, w.names[first:])
+                return f"[{text}]"
+            else:
+                level += {"[": 1, "]": -1}.get(c, 0)
+                self.term(inner)
+        raise _Open
+
+    # ---- values
+
+    def counts(self, text, names=()):
+        """The shell calculates with TEXT: it runs a command that comes out of it, and may give variables a value.
+        NAMES: the variables in the unknown pieces of TEXT."""
+        shared, sums = self.shared, [_sum(text)]
+        names = (*sums[0][1], *(names if UNKNOWN in text else ()))
+        shared.counted.update(names)
+        sums += shared.sums(names)
+        shared.sure = shared.sure and not any(runs for runs, _, _ in sums)
+        new = {name for _, _, given in sums for name in given}
+        if new:
+            shared.sets.update((name, UNKNOWN) for name in new)
+            self.side["vars"] = {**self.side.get("vars", {}), **dict.fromkeys(new - {UNKNOWN}, UNKNOWN)}
+
+    def gives(self, name, value, names=()):
+        """The text gives the variable NAME this VALUE. NAMES: the variables in the unknown pieces of VALUE. Returns
+        what is known of the variable then."""
+        shared, texts = self.shared, value if isinstance(value, tuple) else (value,)
+        known = shared.values.setdefault(name, set())
+        known.update(texts)
+        if any(UNKNOWN in text for text in texts):
+            known.add(" ".join(names))
+        if shared.readonly.get(name, value) != value:
+            shared.bent.add(name)
+        for text in texts if name in shared.numbers else ():
+            self.counts(text, names)
+        for text in texts if name in shared.links else ():
+            self.place(text, names)
+            shared.bent.update(_NAME.findall(text))
+        if (_CALLED.fullmatch(name) or name == "PROMPT_COMMAND" and any(texts)
+                or _PROMPTS.fullmatch(name) and any(map(_RUNS.search, texts))
+                or name in _TABLES and isinstance(value, tuple)):
+            shared.sure = False
+        return UNKNOWN if name in shared.bent else _plain(value)
+
+    def place(self, word, names):
+        """A command takes WORD for the name of a variable: the shell calculates with the index in it. Returns what
+        _PLACE finds in it."""
+        m = _PLACE.match(word)
+        if m and m.group(2):
+            self.counts(m.group(2), names)
+            self.shared.sure = self.shared.sure and m.group(1) not in _TABLES
+        elif not m and UNKNOWN in word:
+            self.counts(word, names)
+        return m
+
+    def naming(self, st, name, args, io):
+        """What a command of _NAMING does with the words that it takes for the names of variables."""
+        shared, words, given = self.shared, args[1:], None
+        if name == "let":
+            for word in words:
+                self.counts(word, io.names)
+            return
+        if name in ("test", "["):
+            words = [b for a, b in zip(words, words[1:]) if a in ("-v", "-R")]
+        elif name == "printf":
+            i, got = options(args, frozenset(("-v",)))
+            words, given = [v for o, v in got if o == "-v"], (_ansi("".join(args[i:])), " ".join(args[i:]))
+        elif name in ("read", "mapfile", "readarray"):
+            words, given = words + [_ALSO[name]], io.stdin or ""
+        letters = set(_LETTERS.get(name, ""))
+        if name in _DECLARES and name != "export":
+            letters.update(*(a for a in words if a[:1] in ("-", "+")))
+        for word in words:
+            m = self.place(word, io.names)
+            if not m:
+                continue
+            variable, value = m.group(1), given
+            if "i" in letters:
+                shared.numbers.add(variable)
+            if "n" in letters:
+                shared.links.add(variable)
+            if letters & set("cilnuEFLRTZ"):  # it does not store the text as it stands there
+                shared.bent.add(variable)
+            if name in _DECLARES and m.group(3) is not None:
+                value = io.lists.get(variable, word[m.end():])
+                if value[:1] == "(" and _RUNS.search(value):  # declare -a 'x=($(date))'
+                    shared.sure = False
+            old = st.vars.get(variable)
+            if value is not None:
+                self.gives(variable, value, io.names)
+                if m.group(3) and isinstance(old, str) and isinstance(value, str):
+                    self.gives(variable, old + value)
+            if "r" in letters and (name == "readonly" or st.locals is None or "g" in letters):
+                shared.readonly.setdefault(variable, old if value is None else value)
 
     def substitution(self, st, w, start):
         """Reads $(...) from after its (. Returns what it prints, when the text shows that."""
@@ -1204,7 +1416,9 @@ class _Reader:
                 w.add(t[start:end])
             else:
                 limit, side, mark, self.i, self.n = self.n, self.side, len(self.shared.out), start, end
+                self.side = {}
                 self.quoted(d.state, w, body=True)
+                self.shared.bent.update(self.side.get("vars", ()))  # it stands behind what may use them already
                 self.n, self.side = limit, side
                 for c in self.shared.out[mark:]:
                     c.order = 0  # it runs before the command that reads the text
@@ -1232,6 +1446,9 @@ class _Reader:
     def redirect(self, m, st, io):
         fd, op = m.group(1) or "", m.group(2) or m.group()
         self.i = m.end()
+        if fd[:1] == "{":
+            self.shared.sets.add((fd[1:-1], UNKNOWN))
+            self.shared.bent.add(fd[1:-1])
         if op in ("<<", "<<-"):
             return self.document(st, io, op == "<<-")
         self.space()
@@ -1239,6 +1456,7 @@ class _Reader:
         if w.end == w.start:
             self.shared.sure = False
             return None
+        io.names += w.names
         value = "".join(w.values(self.text))
         if op == "<<<":
             io.stdin = value
@@ -1435,7 +1653,7 @@ class _Reader:
             self.blank()
             self.feed, loud = self.printed(mark), self.shared.loud
             for c in self.shared.out[mark:]:
-                c.hushed = True
+                c.hushed = c.hushed or PIPED
             mark = len(self.shared.out)
             flags.append(_Flag(True))
             self.flags.append(flags[-1])
@@ -1471,7 +1689,7 @@ class _Reader:
         self.flags.pop()
         if feed is not None or not word or self.given is inside:  # else exec in it gave the shell another input
             self.given = given
-        io, out, end = _IO(), self.shared.out, len(self.shared.out)
+        io, out, end, before = _IO(), self.shared.out, len(self.shared.out), self.side.get("vars", {})
         while True:
             self.space()
             m = _REDIRECT.match(self.text, self.i, self.n)
@@ -1479,6 +1697,7 @@ class _Reader:
                 break
             self.redirect(m, st, io)
         out[mark:] = out[end:] + out[mark:end]  # what stands in the redirects runs first
+        self.shared.bent.update(k for k in self.side.get("vars", ()) if k not in before)
         self.shared.found[number] = io.stdin
         if io.writes:
             flag.needs = (self.shared.quiet,)
@@ -1551,14 +1770,24 @@ class _Reader:
         return self.command(st) if word == "coproc" and self.i < self.n else (st, st)
 
     def test(self, st):
+        """Reads the rest of [[ ... ]]. The shell calculates with the words around -eq and the like."""
+        words = []
         while not re.compile(r"\]\](?=[\s;&|<>()]|$)").match(self.text, self.i, self.n):
             if self.i >= self.n:
                 raise _Open
             if self.text[self.i] in " \t\r\n;&|()<>" and not self.at("<(") and not self.at(">("):
                 self.i += 1
             else:
-                self.word(st, whole=True)
+                w = self.word(st, whole=True)
+                words.append(("".join(w.values(self.text)), w.names))
         self.i += 2
+        for (a, a_names), (b, b_names) in zip(words, words[1:]):
+            if a in _COUNTING:
+                self.counts(b, b_names)
+            elif b in _COUNTING:
+                self.counts(a, a_names)
+            elif a in ("-v", "-R"):
+                self.place(b, b_names)
 
     def own_shell(self, st, reading, inside=None):
         """Reads commands that run in a shell of their own. Only what they do to the repository stays."""
@@ -1628,7 +1857,7 @@ class _Reader:
             self.i += 3 if self.at(";;&") else 2 if self.at(";") else 0
 
     def loop_for(self, st, word):
-        name, values = None, [UNKNOWN]
+        name, values, names = None, [UNKNOWN], []
         self.space()
         if self.at("((") and word == "for":
             found, st = self.apart(st, self.arithmetic, _Word(self.i), self.i + 2, "))")
@@ -1648,11 +1877,13 @@ class _Reader:
                     if self.i >= self.n or self.text[self.i] in "\n;&|()":
                         break
                     w, st = self.apart(st, self.word)
+                    names += w.names
                     values += [UNKNOWN] if w.glob else w.values(self.text)
                     if w.glob:
                         self.shared.may_stop()  # zsh does when a pattern fits no file
             else:
                 values = list(st.vars.get("@") or [UNKNOWN])
+            st = self.apart(st, lambda _: self.gives(name, tuple(values), names))[1]
         self.blank()
         self.i += self.at(";")
         self.blank()
@@ -1661,7 +1892,10 @@ class _Reader:
 
         def turn(state, value=UNKNOWN):
             self.i, self.docs = start, docs + [d for d in self.docs if d not in docs]
-            return self.then("do", state.set(**{name: value}) if name else state, ("done",))
+            if name:
+                self.shared.sets.add((name, value))
+                state = state.set(**{name: UNKNOWN if name in self.shared.bent else value})
+            return self.then("do", state, ("done",))
 
         known = values and not any(UNKNOWN in v for v in values) and len(values) <= MAX_TURNS - self.shared.turns
         frame = self.shared.enter("loop")
@@ -1712,10 +1946,11 @@ class _Reader:
 
     def define(self, name, st):
         """Reads the body of a function without listing its commands: they count when it is called."""
+        self.shared.sure = self.shared.sure and not _CALLED.fullmatch(name)
         self.blank()
         start, docs, mark = self.i, list(self.docs), self.shared.mark()
         self.shared.enter("function")
-        self.command(st)
+        self.command(st.but(locals={}))
         self.shared.frames.pop()
         self.shared.back_to(mark)
         end, later = self.i, self.docs
@@ -1791,17 +2026,31 @@ class _Reader:
                         self.side = outer
                         return self.define(t[words[0].start:words[0].end], st)
                     break
-                m = None if words else _ASSIGN.match(t, self.i, self.n)
-                if m:
-                    now = now.set(**new) if new else now
-                    name, value = m.group(1), self.assignment(m, now)
-                    if m.group(3):  # +=
+                at, found = self.i, None if words else self.setting(now.set(**new) if new else now)
+                if found:
+                    name, part, adds = found
+                    now = self.changed(st, self.side).set(**new)
+                    value, names = self.assignment(now)
+                    value = self.gives(name, value, names)
+                    if part:
+                        value = UNKNOWN
+                    elif adds:
                         old = now.vars.get(name)
-                        value = old + value if isinstance(old, type(value)) else UNKNOWN
-                    new[name] = UNKNOWN if m.group(2) else value
-                    before.append(t[m.start():self.i])
+                        value = self.gives(name, old + value) if isinstance(old, type(value)) else UNKNOWN
+                    new[name] = value
+                    self.shared.sets.add((name, value))
+                    before.append(t[at:self.i])
+                    continue
+                m = _LIST.match(t, self.i, self.n) if words and t[words[0].start:words[0].end] in _DECLARES else None
+                if m:  # declare -a x=(a b)
+                    w, self.i = _Word(self.i), m.end()
+                    io.lists[m.group(1)], w.names = self.assignment(now)
+                    w.add(m.group() + UNKNOWN)
+                    w.bare, w.end = False, self.i
                 else:
-                    words.append(self.word(now))
+                    w = self.word(now)
+                words.append(w)
+                io.names += w.names
         except (_Open, _Stop):  # list what was read, then stop
             args = [v for w in words for v in w.values(t)]
             if args:
@@ -1847,17 +2096,35 @@ class _Reader:
             done = [s and s.set(_=args[-1] if args[0] not in st.meanings else UNKNOWN) for s in done]
         return done
 
-    def assignment(self, m, st):
-        """Reads the value after NAME=."""
+    def setting(self, st):
+        """Reads NAME=, NAME+= or NAME[...]= in front of a command. Returns (the name, whether only a part of the
+        variable gets a value, whether that is added), or None when something else stands there."""
+        m = _SETTING.match(self.text, self.i, self.n)
+        if not m:
+            return None
+        name, adds = m.groups()
+        spot, self.i = self.spot(), m.end()
+        if adds is not None:
+            return name, False, bool(adds)
+        self.subscript(st, _Word(self.i))
+        m = _ADDING.match(self.text, self.i, self.n)
+        if not m:
+            self.again(spot)
+            return None
         self.i = m.end()
+        self.shared.sure = self.shared.sure and name not in _TABLES
+        return name, True, bool(m.group(1))
+
+    def assignment(self, st):
+        """Reads the value after NAME=. Returns it and the variables in it."""
         if self.at("("):
             self.i += 1
-            values = []
+            values, names, inside = [], [], False
             while True:
                 self.blank()
                 if self.at(")"):
                     self.i += 1
-                    return tuple(values)
+                    return tuple(values), names
                 if self.i >= self.n:
                     raise _Open
                 w = self.word(st)
@@ -1865,8 +2132,14 @@ class _Reader:
                     raise _Open
                 found = w.values(self.text)
                 loose = w.loose(found)
+                if found and (inside or found[0][:1] == "["):  # [INDEX]=VALUE
+                    index, end, _ = found[0].partition("]=")
+                    self.counts(index, w.names)
+                    inside = not end
                 values += [UNKNOWN if k in loose else v for k, v in enumerate(found)]
-        return "".join(self.word(st, whole=True).values(self.text))
+                names += w.names
+        w = self.word(st, whole=True)
+        return "".join(w.values(self.text)), w.names
 
     def claim(self, words, args, origin, io):
         """Marks the words of this command that are only data. They count as data in the end only if they go nowhere
@@ -1953,6 +2226,10 @@ class _Reader:
             both = self.once if len(meanings) == 1 else self.perhaps
             done = both(self.seeing, env, st, lambda s: self.call(bodies, args, s, io))
             return tuple(map(_join, done, both(self.run, args, st, env, io, glob, False))) if None in meanings else done
+        if name in _STARTS:
+            self.shared.outer.append(_settled(args, io.loose))
+        if name in _NAMING:
+            st = self.apart(st, self.naming, name, args, io)[1]
         if name in WRAPPERS:
             return self.wrapper(name, args, st, env, io)
         if name in SHELLS:
@@ -1974,14 +2251,15 @@ class _Reader:
             if any(a[:1] == "-" and "f" in a for a in args[1:]):
                 self.shared.shown = True
                 return st, st
-            return self.declare(name, args, st)
+            return self.declare(name, args, st, io.lists)
         if name == "alias":
             for a in args[1:]:
                 word, eq, text = a.partition("=")
                 st = self.shared.define(st, word, *st.meanings.get(word, (None,)), text) if eq else st
             return st, st
-        if name in ("read", "mapfile", "readarray", "getopts", "let", "unset") or name == "printf" and "-v" in args:
-            names = [m.group() for m in (_NAME.match(a) for a in args[1:]) if m]
+        words = [a[2:] if name == "printf" and a[:2] == "-v" else a for a in args[1:]]
+        if name in ("read", "mapfile", "readarray", "getopts", "let", "unset", "wait") or words != args[1:]:
+            names = [m.group() for m in map(_NAME.match, words + [_ALSO.get(name, "")]) if m]
             st = st.set(**{k: UNKNOWN for k in names}) if names else st
             if name == "unset" and "IFS" in args:
                 st = st.but(vars={k: v for k, v in st.vars.items() if k != "IFS"})
@@ -2047,7 +2325,7 @@ class _Reader:
                         break
                     found += w.values(packed)
                 rest = found + rest
-            while rest and _ASSIGN.match(rest[0]):
+            while rest and "=" in rest[0]:
                 k, _, v = rest[0].partition("=")
                 env[k] = v
                 rest = rest[1:]
@@ -2172,23 +2450,39 @@ class _Reader:
                 return self.script(args[k + 1], st, env)
         return None
 
+    def run_mapfile(self, args, st, env, io):
+        """mapfile -C runs a text again and again, with a number and a line behind it."""
+        text = dict(options(args, frozenset("-d -n -O -s -u -C -c".split()))[1]).get("-C")
+        if not text:
+            return None
+        self.emit(args, st, env, io)
+        st = st.set(**{m.group(): UNKNOWN for m in map(_NAME.match, args[1:] + ["MAPFILE"]) if m})
+        return (_join(st, _join(*self.often(self.inner, f"{text} {UNKNOWN} {UNKNOWN}", st))),) * 2
+
+    run_readarray = run_mapfile
+
+    def run_compgen(self, args, _st, _env, _io):
+        got = options(args, frozenset("-A -C -F -G -P -S -W -X -o".split()))[1]
+        if any(o in ("-C", "-F") or o == "-W" and _RUNS.search(value) for o, value in got):
+            self.shared.sure = False
+
     # ---- what commands do to the shell and the repository
 
-    def declare(self, name, args, st):
+    def declare(self, name, args, st, lists):
         new, out = {}, name == "export" or any(a[:1] == "-" and "x" in a for a in args[1:])
         if name == "local" and st.locals is None:
             return None, st
         for a in args[1:]:
             m = _ASSIGN.match(a)
             if m and not m.group(2) and not m.group(3):
-                new[m.group(1)] = a[m.end():]
+                new[m.group(1)] = _plain(lists.get(m.group(1), a[m.end():]))
             elif m or _NAME.match(a) and name != "export":
                 new[m.group(1) if m else _NAME.match(a).group()] = UNKNOWN
         if name in ("local", "declare", "typeset") and st.locals is not None and not any(
                 a[:1] == "-" and "g" in a for a in args[1:]):
             st = st.but(locals={**{k: st.vars.get(k) for k in new}, **st.locals})
         names = {m.group() for m in (_NAME.match(a) for a in args[1:]) if m}
-        st = st.set(**new)
+        st = st.set(**{k: UNKNOWN if k in self.shared.bent else v for k, v in new.items()})
         if any(a[:1] == "+" and "x" in a or name == "export" and a[:1] == "-" and "n" in a for a in args[1:]):
             return (st.hide(names),) * 2
         if not out:
@@ -2260,6 +2554,7 @@ class _Reader:
             st = self.started(call, st, env, io, folders)
             return self.switch(call, st, (None,) if call.git_dir or call.work_tree or "GIT_DIR" in env else folders)
         if text.startswith("!"):
+            self.shared.outer.append(_settled(args, io.loose))
             tops = ()
             for f in folders:
                 tops = _either(tops, self.around(f), None)
@@ -2372,9 +2667,9 @@ def read(text, folder="/", env=None, is_dir=None, top=None, has_branch=None, ali
             has_branch or (lambda path, name: True), alias or (lambda path, name: None), zsh)
     last, switches, known, steps = "$_" in text or "${_" in text, _SWITCHES.search(text) is not None, [], 0
     strict = _STRICT.search(text) is not None
-    places = {}
+    places, bent = {}, set()
     for _ in range(MAX_READINGS):
-        shared = _Shared(*asks, switches, last, strict, known, places, steps)
+        shared = _Shared(*asks, switches, last, strict, known, places, steps, bent)
         reader = _Reader(text, shared, 0, main=True)
         try:
             end = _join(_join(*reader.list(_State((folder,)))), shared.frames[0].after)
@@ -2386,24 +2681,28 @@ def read(text, folder="/", env=None, is_dir=None, top=None, has_branch=None, ali
                 (reader.often if trap in shared.sudden else reader.perhaps)(reader.inner, trap, state)
                 for c in shared.out[mark:] if trap in shared.sudden else ():
                     c.order = 0
+            for runs, _, new in shared.sums(shared.counted):  # with the values that came later
+                shared.sure = shared.sure and not runs
+                shared.sets.update((name, UNKNOWN) for name in new)
         except (_Open, _Stop, RecursionError):
             shared.sure = False
         if reader.docs:
             shared.sure = False
-        if (shared.found == known or not any(shared.found) and not any(known)) and (switches or not shared.switched):
+        if ((shared.found == known or not any(shared.found) and not any(known)) and (switches or not shared.switched)
+                and shared.bent == bent):
             break
         switches = switches or shared.switched > 0  # by an alias of the user
-        known, steps = shared.found, shared.steps
+        known, steps, bent = shared.found, shared.steps, shared.bent
     else:
         shared.sure = False
     for k, c in enumerate(shared.out, 1):
         c.order = k if c.order is None else c.order
     if not shared.sure or shared.renamed or shared.last:
-        return Script(shared.out, shared.sure, text, shared.differs)
+        return Script(shared, text)
     chars = None
     for start, end, holes, flags in shared.claims:
         if all(f.holds() for f in flags):
             chars = chars or list(text)
             for a, b in zip([start] + [h[1] for h in sorted(holes)], [h[0] for h in sorted(holes)] + [end]):
                 chars[a:b] = "_" * (b - a)
-    return Script(shared.out, True, "".join(chars) if chars else text, shared.differs)
+    return Script(shared, "".join(chars) if chars else text)
