@@ -10,7 +10,7 @@ in code: `python3 plugins/rk-guard/hooks/rk_guard.py --compat` prints it as JSON
 | `claude-code-projects` | Claude Code Projects Beta (cloud threads and Project Coordinator) | **supported** | `SessionStart`, `UserPromptSubmit`, `PreCompact`, `PreToolUse`, `PostToolUse` | Offline tests replay Claude Code hook payloads. The Coordinator's send and read tool names are pinned with `RK_THREAD_SEND_TOOLS` / `RK_THREAD_READ_TOOLS` after `observe`-mode discovery. | `Stop` is skipped in cloud threads. A hook sees tool calls, not the context the server assembles for a thread, so it cannot establish workstream isolation end to end. |
 | `claude-code-cli` | Claude Code CLI (local), and every other session that runs the hooks of a plugin | **supported** | `SessionStart`, `UserPromptSubmit`, `PreCompact`, `PreToolUse`, `PostToolUse`, `Stop` | Offline tests replay Claude Code hook payloads, including the local `Stop` fallback. | Hooks load in new sessions only. The final reply is seen at `Stop`, after it is shown. |
 | `claude-ai-chat` | claude.ai chat without the unified Claude experience (`chat-edition/` skills) | **prompt-only** | none | Nothing is enforced by code. The chat-edition skills are instructions only. | No hooks, no Git, and no commands unless the chat has a code tool. Every rule is guidance. |
-| `codex-cli` | Codex CLI (local) | **experimental** | `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop` | Not verified. No end-to-end Codex install and integration test exists yet. | Codex tool names and payload shapes differ from Claude Code and are not mapped by an adapter. Treat every gate as unverified on Codex until dedicated end-to-end tests pass. |
+| `codex-cli` | Codex CLI (local) | **experimental** | `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop` | Not verified. No end-to-end Codex install and integration test exists yet. | Codex tool names and payload shapes differ from Claude Code and are not mapped by an adapter. It changes files with `apply_patch`, which no check of the hook reads. Treat every gate as unverified on Codex until dedicated end-to-end tests pass. |
 
 ## How the hook picks a host
 
@@ -59,9 +59,11 @@ notice ([what waits](LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
 
 | Environment | Status | Evidence |
 |---|---|---|
-| Linux, Python 3.8 | Tested | GitHub Actions, `ubuntu-22.04` |
-| Linux, Python 3.13 | Tested | GitHub Actions, `ubuntu-latest` |
-| macOS, system `bash` and `python3` | Tested by hand | The `tests-macos` job runs the plugin, starter and repository tests. It is skipped on a private repository unless started by hand, because macOS minutes cost more. |
-| Python 3.9 to 3.12 | Not tested | Expected to work (standard library only), not run in CI |
-| Windows (native) | Not tested | The shell wrappers need `bash`. The state lock falls back to a lock file. |
+| Linux, Python 3.8 | Tested | GitHub Actions on every pull request, `ubuntu-22.04` |
+| Linux, Python 3.13 | Tested | GitHub Actions on every pull request, `ubuntu-latest` |
+| macOS, system `bash` and `python3` | Tested | GitHub Actions on every pull request, the job `tests-macos` |
+| Linux, Python 3.11 and 3.12 | Tested by hand | The tests of the plugin and of the starter, before the release |
+| Linux, Python 3.9 and 3.10 | Not tested with this version | Expected to work, because 3.8 and 3.11 do |
+| Windows with Git for Windows | Not tested | Its shell starts the hooks ([how they start](LIMITATIONS.md#how-the-hooks-start-reg-065)). The state lock falls back to a lock file. Commands that Claude gives to its `PowerShell` tool are not read. |
+| Windows without Git for Windows | Does not work, by Claude Code's documentation | PowerShell cannot start the hooks, so every tool call is refused. Install Git for Windows, or name its `bash.exe` in `CLAUDE_CODE_GIT_BASH_PATH` when Claude Code does not find it. |
 | Windows with WSL | Not tested | Expected to behave like Linux |

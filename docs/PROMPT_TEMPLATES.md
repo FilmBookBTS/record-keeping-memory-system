@@ -2,7 +2,7 @@
 
 ---
 
-## Template A — Claude Code Projects Beta Project Instructions (1,404 characters)
+## Template A — Claude Code Projects Beta Project Instructions (1,475 characters)
 
 Paste into your Claude Project's **Project Instructions** (replace `your-org/your-project-records`
 with your private records repo). The procedures behind each line live in the `record-keeping` skill, so the
@@ -16,7 +16,7 @@ instructions only name the scope, the authority and the owner gates (Codex `RK-0
 - Rapid Fire: when the owner answers several workstreams in one message, echo the per-workstream split and wait for "go". After "go", each owning thread gets only its own part, never the combined message.
 - A question is reconciled only with ANSWER_ACCEPTED(QID,version,owner,remaining,receipt_ref) from its owning thread.
 - Decisions: workstream-prefixed IDs with the owner's exact words. Label claims VERIFIED, INFERRED or UNKNOWN.
-- Workstream threads stay inside records/workstreams/<slug>/ and reject other workstreams' content.
+- A workstream thread first writes its <slug> into .rk_scope in the root of its clone. It stays inside records/workstreams/<slug>/ and rejects other workstreams' content.
 - Records change only through a pull request that passes check_records.sh and privacy_check.py.
 - Owner gates: never push or merge to main, publish, change production or spend money without the owner's explicit go. Stop on a HALT and log it in records/ops/VARIANCE_LOG.md.
 ```
@@ -78,9 +78,10 @@ stays in private intake; only reviewed, scoped content reaches Git (Codex `RK-07
 ```text
 Create the permanent workstream thread `<slug>` (bound to `records/workstreams/<slug>/`; create the folder from the standard workstream template if missing).
 Have `<slug>` ingest the handoff packet I saved to my private intake folder `<intake-folder>/<slug>/` (and any bundle ZIP there):
-1. PRIVATE INTAKE (no Git): read the packet and bundle where they are. Do not copy the verbatim packet, raw transcripts, screenshots or binaries into the repository. Record each intake file's name and SHA-256 in `records/workstreams/<slug>/EXTERNAL_HASHES.tsv`.
-2. REVIEW: list what you propose to promote (decisions with my exact words, open questions, regression rules, the current position) and anything you will leave out (personal data, credentials, other workstreams, unapproved drafts). Wait for my OK on that list.
-3. PROMOTE (after my OK): seed `STATE.md` (<=2 KB), `REGRESSIONS.md`, `DECISION_LOG.md` (`<PREFIX>-D01`, ... with verbatim quotes), `WORK_LEDGER.csv` and `QUESTION_ROUTING.csv` (`<PREFIX>-Q1`, ...) with the approved items only.
-4. Update `records/REGISTRY.md`, refresh `SHA256SUMS`, run `check_records.sh` and `privacy_check.py`, and open a PR for my review (do not merge to main).
-5. List any `EXPIRED IN SANDBOX` files I still need to save, plus my numbered open questions (`<PREFIX>-Q*`).
+1. BIND: write `<slug>` as the only line into the file `.rk_scope` in the root of its clone, before it reads any record. Git ignores that file. From then on the thread cannot open the other workstreams' folders.
+2. PRIVATE INTAKE (no Git): read the packet and bundle where they are. Do not copy the verbatim packet, raw transcripts, screenshots or binaries into the repository. Record each intake file's name and SHA-256 in `records/workstreams/<slug>/EXTERNAL_HASHES.tsv`.
+3. REVIEW: list what you propose to promote (decisions with my exact words, open questions, regression rules, the current position) and anything you will leave out (personal data, credentials, other workstreams, unapproved drafts). Wait for my OK on that list.
+4. PROMOTE (after my OK): seed `STATE.md` (<=2 KB), `REGRESSIONS.md`, `DECISION_LOG.md` (`<PREFIX>-D01`, ... with verbatim quotes), `WORK_LEDGER.csv` and `QUESTION_ROUTING.csv` (`<PREFIX>-Q1`, ...) with the approved items only.
+5. Update `records/REGISTRY.md`, refresh `SHA256SUMS`, run `check_records.sh` and `privacy_check.py`, and open a PR for my review (do not merge to main).
+6. List any `EXPIRED IN SANDBOX` files I still need to save, plus my numbered open questions (`<PREFIX>-Q*`).
 ```

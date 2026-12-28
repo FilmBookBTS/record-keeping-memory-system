@@ -188,6 +188,13 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 - Pushes inside submodules that `git push --recurse-submodules=on-demand` starts.
 - Secrets, variables, releases and Pages, and the tools of other hosts (`glab mr merge`).
 - A web browser, and anything that runs outside Claude.
+- Who wrote the go. `RK_OWNER_GO` in `env` of a settings file counts: in your own `~/.claude/settings.json` and in a file
+  of the project (`.claude/settings.local.json`, `.claude/settings.json`), also when that file came with the clone of
+  somebody else's repository. The same files can switch the plugin off. Claude Code asks you before Claude writes one of
+  them (tried with 2.1.358). In auto mode another model decides that instead, and in the mode that skips all
+  permissions nothing stops it ([Anthropic's
+  table](https://code.claude.com/docs/en/permission-modes#protected-paths), read on 2026-12-28). So look into `.claude/`
+  of a repository that you did not write.
 - For a shell on another machine behind a connector: which branch is checked out there, and its push settings. A push
   has to name its branch there.
 
@@ -266,6 +273,8 @@ pull request's own copies and their tests. So a pull request cannot make records
 - For private repositories GitHub has rulesets and code owners only in its paid plans. With GitHub Free a merge does not
   wait for the check.
 - Only their own tests and the reviewer judge new tools. The pull request that brings the tools in has only its own copies.
+- `SHA256SUMS` says only that no file changed since the list was made. `refresh_sums.sh` makes a new list of whatever is
+  there, so a match does not say that the records are right.
 - When the tools on `main` do not work at all, no pull request passes. The one that repairs them has to take the first step
   out, and the next one puts it back.
 - Compared with `main`, only rows of the evidence, the question routing, its receipts and the variance log are missed when
@@ -304,8 +313,9 @@ last accepted check (`LAST_CHECK`), what was tried after it (`LATER_REPORTS`) an
 - When a check fails while the last accepted one is overdue, its report cannot be committed either, because the records
   fail. Then only Claude's message to the owner tells of it.
 - In a repository without `rk-config.json`, only checksums and secrets can fail the check, and no report counts.
-- Reports that were written for 1.0.3 have no such `LINT:` line. A repository in use logs one check in the new form before
-  it takes the new tools, or their pull request fails.
+- Reports that were written for 1.0.3 have no such `LINT:` line, so none of them counts. Until a check in the new form is
+  logged, the records check fails and the plugin refuses commits in that repository. The new tools and that check come
+  in with the same pull request ([how to update](INSTALL.md#update-a-records-repository)).
 
 ---
 
@@ -432,6 +442,29 @@ hook tells Claude the version, the first 12 digits of the build and which files 
 
 ---
 
+## How the hooks start (`REG-065`)
+
+Claude Code runs `hooks/rk_start.sh` with a shell. That script looks for Python 3.8 or later under the names `python3`,
+`python` and `py -3`, and the first one that works runs the hook. When there is none, Claude is told so at the start of a
+session and every tool call is refused (`NO_PYTHON`), because a hook that cannot run would let everything through in
+silence. The refusal names both ways out: install Python, or switch the plugin off.
+
+Claude Code gives the hook 25 seconds. When they are over it stops the hook and refuses the call (tried on Linux with
+2.1.358).
+
+**What it does not do.**
+
+- On Windows, Claude Code starts hooks with the shell of Git for Windows, and with PowerShell when that is missing
+  ([its documentation](https://code.claude.com/docs/en/hooks), read on 2026-12-28). PowerShell has no `sh`, so every tool
+  call should be refused there, with an error of PowerShell and not with the explanation above. None of it was tried on
+  Windows.
+- `RK_GUARD_MODE=off` and `observe` also switch off the refusal without Python.
+- Python runs a compiled copy of the hook from `hooks/__pycache__/`. It compiles again when the time or the size of the
+  file is another one, so a file that was changed and has the old time and the old size runs in its old form. The check
+  [which copy is installed](INSTALL.md#which-copy-is-installed) reads the file itself.
+
+---
+
 ## D-185 rules, one by one (Codex `RK-082`)
 
 D-185 is the incident where one audit row bundled two fixes and was marked complete after only one shipped. Its
@@ -476,6 +509,9 @@ hook has to know which workstream it is:
 | A file `.rk_scope` in the root of the repository, with the name of the workstream's folder as its only line | for every session in that folder, as long as the file is there. The starter's `.gitignore` keeps it out of Git |
 | The setting `RK_WORKSTREAM_SCOPE=<slug>` | for every session with that setting |
 | By itself: the thread changes a first file of a workstream with `Write` or `Edit` | until the thread reads `records/REGISTRY.md`, or until the hook's notes about it are gone, after seven days or in a new container |
+
+A line `workstream: <slug>` in `records/evidence/SCOPE` binds as well. That file is in Git, so there it binds everybody
+who works in the repository, and the starter's own copy has no such line.
 
 The third way is only a net. A thread that has read `REGISTRY.md` or the files of two workstreams before counts as one
 that looks after all of them and is never bound that way. So tell every worker thread to write `.rk_scope` first, as

@@ -245,6 +245,7 @@ HOSTS = {
         "owner_messages": "final-reply",
         "verified": "Not verified: no end-to-end Codex install and integration test exists yet",
         "limits": "Codex tool names and payload shapes differ from Claude Code and are not mapped by an adapter. "
+                  "It changes files with apply_patch, which no check of the hook reads. "
                   "Treat every gate as unverified on Codex until dedicated end-to-end tests pass.",
     },
 }
