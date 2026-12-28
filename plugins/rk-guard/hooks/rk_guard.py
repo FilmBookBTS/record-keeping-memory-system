@@ -2910,7 +2910,9 @@ def recovery_obligations(st: dict, announce: bool = False, cwd: str = "") -> lis
     With CWD, the folder of the shell, it says where the records are when they are elsewhere (REG-074)."""
     out = []
     if announce and not st.get("compaction_announced", True):
-        out.append("say in one line that the context was compacted")
+        # at the end of a turn the hook sees nothing but the last message of it
+        where = "" if owner_messages_are_tool_calls() else " of your final reply"
+        out.append(f"say in one line{where} that the context was compacted")
     skills, records = outstanding(st)
     if skills:
         out.append("reload skills [" + ", ".join(skills) + "]")
@@ -3011,7 +3013,7 @@ def hold_back(code: str, msg: str, st: dict, mode: str, ev_meta: dict, message: 
         ready = lost_message(st)
         way_out = (" If one of these cannot be loaded or read, send the owner this message as it is, with only the "
                    f"names that are missing: {ready}") * bool(ready)
-    rc = block_or_observe(mode, code, msg + way_out, ev_meta)
+    rc = block_or_observe(mode, code, msg + way_out, ev_meta, st=st)
     if rc:
         st["refused"] = True
     return rc
@@ -3078,6 +3080,8 @@ def report_recovery(event: str, due: tuple, st: dict, kept: bool, ev_meta: dict)
             log_audit({"action": "RECORD_REREAD", "record": name, **ev_meta})
         if not any(left):
             log_audit({"action": "RECOVERY_COMPLETE", **ev_meta})
+            tell("Everything is loaded and read again. The recovery is over, and nothing waits any more."
+                 + "".join(f" Only {step}." for step in recovery_obligations(st, announce=True)))
 
 
 # ---------------------------------------------------------------------------------------------- gate primitives
@@ -3111,8 +3115,12 @@ def refuse(found: list, mode: str, ev_meta: dict, st: dict | None = None, incide
             blocks[key] = min(n + 1, MAX_SOFT_BLOCKS)  # it waits here for a finding that came later
         log_audit({"action": "BLOCKED", "code": code, "hard": hard, "msg": msg, **ev_meta})
     said = "\n".join(f"RK_GUARD[{code}]: {msg}" for _, _, code, msg, _ in counted)
+    at_end = ev_meta["tool"] == "Stop"
+    if at_end and not (st or {}).get("lost_sent"):  # else Claude waits for the owner's answer
+        said += ("\nSettle this, then write your whole reply again, corrected: for the owner, what you write next "
+                 "takes the place of this one.")
     print(said, file=sys.stderr)
-    if ev_meta["tool"] == "Stop":
+    if at_end:
         # Claude Code takes exit code 2 for a missing script when stderr quotes "No such file" and stdout is blank
         print(json.dumps({"decision": "block", "reason": said}))
     return 2
@@ -3132,14 +3140,10 @@ def handle_precompact(ev: dict, st: dict, session_id: str, agent_id: str, cwd: s
     st["compaction_began_utc"], st["compaction_ended_utc"] = utc_iso(), None
     log_audit({"action": "PRECOMPACT", "session_id": session_id, "agent_id": agent_id,
                "records_required": st["records_required"]})
-    reload_str = ", ".join(st["needs_reload"]) if st["needs_reload"] else "record-keeping"
-    rec = ", ".join(RECORDS_SPOKEN.get(r, r) for r in st["records_required"]) or "records/"
-    summary = (
-        f"[rk-guard PreCompact] State saved for agent={agent_id} scope={scope or 'unbound'}. "
-        f"After compaction: (1) announce compaction in 1 line (\"{NOTICE_EXAMPLE}\"), (2) reload skills "
-        f"[{reload_str}], "
-        f"(3) re-read {rec} (STATE.md + REGRESSIONS.md) before mutating or stating status."
-    )
+    # Claude Code hands this to Claude with the task to write the summary, so it names what is due and nothing else
+    summary = (f"[rk-guard PreCompact] State saved for agent={agent_id} scope={scope or 'unbound'}. "
+               f"After the compaction: {'; '.join(recovery_obligations(st, announce=True, cwd=cwd))}.")
+    summary += " Before that nothing may be changed, and no status stated." * any(outstanding(st))
     print(summary[:2800])
     return 0
 
@@ -3164,7 +3168,7 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
                  "the recovery." if agent_id == "main" else "stop and say so in your final report.")
     else:
         todo = "What you loaded and read since it began is still there, so nothing is outstanding."
-        todo += f" Say so in one line before you go on: \"{NOTICE_EXAMPLE}\"" * bool(due)
+        todo += "".join(f" Only {step}." for step in due)
     if source == "compact" or any(outstanding(st)):
         msg = f"Compaction occurred (agent={agent_id}, scope={scope or 'unbound'}). {todo} {reply_gate_status(home)}"
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg[:2800]}}))
@@ -3475,6 +3479,9 @@ def in_short(items: list, most: int = 4) -> str:
     return "; ".join(items[:most]) + f" and {len(items) - most} more" * (len(items) > most)
 
 
+SAY_NOT_CHECKED = "say 'not checked yet' in each statement that you did not check, or right behind it"
+
+
 def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> list:
     """What Gate 2 finds in a reply, for refuse(). Each part looks at it, whatever another one has found (REG-068)."""
     if not rk_enabled(cwd):
@@ -3517,7 +3524,8 @@ def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> 
             f"No live read in this session supports {len(unread)} claim(s): {listed}{more} Read the system itself with "
             f"one plain GET and nothing else on the line, for example gh api repos/OWNER/REPO/pulls/N --jq "
             f"'{PR_JQ}' or, for CI, gh api repos/OWNER/REPO/commits/SHA/check-runs --jq '{CI_JQ}'. Then say what "
-            "the read shows. Records, threads and chat posts are history and never count."))
+            f"the read shows. Records, threads and chat posts are history and never count. Where you cannot read it, "
+            f"{SAY_NOT_CHECKED}."))
     return found + status_findings(text, cwd, st, scope)
 
 
@@ -3679,7 +3687,6 @@ def status_findings(text: str, cwd: str, st: dict, scope: str | None) -> list:
     if not left and _QUALIFIER_RE.search(marked):
         return []
     which = "Unchecked: " + in_short([f'({i}) "{s}"' for i, s in enumerate(left, 1)]) + ". " if left else ""
-    say = "'not checked yet' in each statement that you did not check, or right behind it"
 
     if has_records_dir(cwd):
         fresh_check = is_fresh(st.get("last_check_utc"))
@@ -3688,7 +3695,7 @@ def status_findings(text: str, cwd: str, st: dict, scope: str | None) -> list:
         if not fresh_check or not SOURCE_CITATION_RE.search(text):
             return [("UNCHECKED_STATUS_OR_QUESTION",
                      f"{which}Run ask_once_check.sh / read records/ first and cite 'SOURCE: records@<branch>:<sha>', "
-                     f"or say {say}.")]
+                     f"or {SAY_NOT_CHECKED}.")]
         m = SOURCE_REF_RE.search(text)
         if m:
             cited = m.group(2).lower()
@@ -3700,7 +3707,7 @@ def status_findings(text: str, cwd: str, st: dict, scope: str | None) -> list:
     elif not is_fresh(st.get("last_thread_read_utc")) or not SOURCE_CITATION_RE.search(text):
         return [("COORDINATOR_UNCHECKED_REPLY",  # No-repo Coordinator mode
                  f"{which}Coordinator has no local repo: read the Standing Records Thread / owning worker first and "
-                 f"quote its SOURCE:/PRE-ASK CHECK RUN/ANSWER_ACCEPTED line, or say {say}.")]
+                 f"quote its SOURCE:/PRE-ASK CHECK RUN/ANSWER_ACCEPTED line, or {SAY_NOT_CHECKED}.")]
     return []
 
 

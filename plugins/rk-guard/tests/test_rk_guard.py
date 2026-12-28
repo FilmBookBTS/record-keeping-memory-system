@@ -6001,16 +6001,16 @@ class TestReg059RecoveryLock(RecoveryCase):
     def test_reg059_the_beginning_of_a_compaction_says_what_comes_back(self):
         for name, skills, records, words in (
                 ("both", ("b:second", "a:first"), True,
-                 ("[a:first, b:second]", "re-read records/STATE.md, records/REGRESSIONS.md (")),
-                ("no-skill", (), True, ("[record-keeping]", "re-read records/STATE.md, records/REGRESSIONS.md (")),
-                ("no-records", ("a:first",), False, ("[a:first]", "re-read records/ ("))):
+                 "reload skills [a:first, b:second]; re-read records/STATE.md, records/REGRESSIONS.md. Before that"),
+                ("no-skill", (), True, "re-read records/STATE.md, records/REGRESSIONS.md. Before that"),
+                ("no-records", ("a:first",), False, "reload skills [a:first]. Before that")):
             with self.subTest(name):
                 if not records:
                     shutil.rmtree(self.repo / "records")
                 self.load(*skills, sid=name)
                 code, out, said = self.fire("PreCompact", trigger="auto", sid=name)
                 self.assertEqual((code, said), (0, ""))
-                self.assertEqual([part for part in (*words, self.NOTICE) if part not in out], [], out)
+                self.assertIn(f"After the compaction: say in one line that the context was compacted; {words}", out)
                 self.assertEqual([(e["session_id"], e["records_required"]) for e in self.audit("PRECOMPACT")][-1],
                                  (name, list(self.RECORDS) * records))
         self.assertEqual(len(self.audit("PRECOMPACT")), 3)
@@ -6489,7 +6489,8 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
         self.fire("PreCompact", trigger="auto")
         self.load(self.SKILL)
         self.read()
-        self.assertIn(self.NOTICE, self.told(self.fire("SessionStart", source="compact")[1]))
+        told = self.told(self.fire("SessionStart", source="compact")[1])
+        self.assertIn("nothing is outstanding. Only say in one line that the context was compacted.", told)
         self.assertIn("COMPACTION_ANNOUNCE", self.post("The page is drafted.")[1])
 
     def test_reg071_half_a_recovery_goes_on_where_it_was(self):
@@ -6579,6 +6580,42 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
         self.load(self.SKILL)
         self.read()
         self.assertEqual(len(self.audit("SKILL_RELOADED") + self.audit("RECORD_REREAD")), 3)
+
+    def test_reg071_the_text_before_a_compaction_names_what_is_due_and_nothing_else(self):
+        """It becomes part of the summary, and it named STATE.md beside every list of records. In a live session Claude
+        then looked for a file that does not exist, and asked the owner to end a recovery that was over. Without any
+        records it sent Claude to a folder and a skill that nobody had asked for."""
+        os.rename(self.repo / "records/STATE.md", self.repo / "records/REGISTRY.md")
+        notice = "say in one line of your final reply that the context was compacted"
+        for name, skills, due in (
+                ("records and a skill", [self.SKILL], f"{notice}; reload skills [{self.SKILL}]; re-read records/"
+                                                      "REGISTRY.md, records/REGRESSIONS.md. Before that nothing"),
+                ("records", [], f"{notice}; re-read records/REGISTRY.md, records/REGRESSIONS.md. Before that nothing"),
+                ("nothing", [], f"{notice}.\n")):
+            with self.subTest(name):
+                if name == "nothing":
+                    shutil.rmtree(self.repo / "records")
+                kw = {"env": self.LOCAL, "sid": name}
+                self.load(*skills, **kw)
+                said = self.fire("PreCompact", trigger="auto", **kw)[1]
+                self.assertIn(f"After the compaction: {due}", said)
+                self.assertNotIn("STATE.md", said)
+
+    def test_reg071_claude_is_told_when_a_recovery_is_over(self):
+        notice = " Only say in one line{} that the context was compacted."
+        for name, env, left in (("terminal", self.LOCAL, notice.format(" of your final reply")),
+                                ("projects", self.CLOUD, notice.format("")), ("announced", self.CLOUD, "")):
+            with self.subTest(name):
+                kw = {"env": env, "sid": name}
+                self.load(self.SKILL, **kw)
+                self.compact(**kw)
+                if name == "announced":
+                    self.sent(self.NOTICE, **kw)
+                skill = ("Skill", {"skill": self.SKILL}, {"success": True, "commandName": self.SKILL})
+                reads = [("Read", {"file_path": str(self.repo / rel)}, {"type": "text"}) for rel in self.RECORDS]
+                told = [self.told(self.after(*call, **kw)[1]) for call in (reads[0], skill, reads[1], reads[1])]
+                self.assertEqual(told, ["", "", "rk-guard: Everything is loaded and read again. The recovery is over, "
+                                                f"and nothing waits any more.{left}", ""])
 
     def test_reg071_a_busy_state_does_not_lose_a_reload(self):
         self.load(self.SKILL)
@@ -7572,8 +7609,9 @@ class TestReg068EveryFinding(RecoveryCase):
         self.assertIn("Wait for their answer.", said)
         self.assertNotIn(self.AGAIN, said)
         # with nothing left but the notice, too
-        self.fire("UserPromptSubmit", env=self.LOCAL, prompt="Why?")
+        self.compact(env=self.LOCAL)
         self.load("retired:old-skill", env=self.LOCAL)
+        self.read(env=self.LOCAL)
         said = stop("51")
         self.assertEqual(self.codes(said), ["COMPACTION_ANNOUNCE"])
         self.assertIn(self.AGAIN, said)
