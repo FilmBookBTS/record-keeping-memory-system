@@ -862,6 +862,110 @@ class TestStage5Schemas(Base):
                 p.write_bytes(before)
         self.ok(run([sys.executable, "-I", "records/tools/privacy_check.py"], repo))
 
+    def test_reg078_privacy_check_reads_every_file_that_git_keeps(self):
+        """It left out the folders that tools fill, also when their files were committed."""
+        repo = self.make_repo_copy()
+        fake_token = "ghp" + "_" + "1234567890abcdefghijklmnopqrstuvwxyz1234"
+        scan = [sys.executable, "-I", "records/tools/privacy_check.py"]
+        secret, not_text = "SECRET_DETECTED: {}:1", "UNAPPROVED_CONTENT: {} "
+        for name, said in (("node_modules/a/notes.txt", secret), ("docs/.venv/key.md", secret),
+                           ("records/__pycache__/x.md", secret), ("node_modules/a/b.js", not_text),
+                           ("records/tools/old.pyc", not_text), ("caf\u00e9/node_modules/a b.md", secret)):
+            with self.subTest(name=name):
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(fake_token + "\n", encoding="utf-8")
+                self.ok(run(scan, repo))   # only on this computer: no part of the records
+                self.ok(run(["git", "add", "-f", name], repo))
+                for command, folder in ((scan, repo), ([*scan[:2], repo / scan[2], repo], self.tmp)):
+                    r = run(command, folder)
+                    self.assertEqual(r.returncode, 1, r.stdout)
+                    self.assertEqual(r.stderr.count("PRIVACY_ERROR"), 1, r.stderr)
+                    self.assertIn(said.format(name), r.stderr)
+                path.unlink()
+                self.ok(run(scan, repo))   # a commit of what is in the folder now would take it out
+                self.ok(run(["git", "rm", "-q", "--cached", name], repo))
+
+
+# ------------------------------------------------------------------------------------------- checks that did not run
+
+class TestReg061SkippedChecks(Base):
+    def test_reg061_a_check_that_did_not_run_is_named(self):
+        """A pass said nothing about the checks that were left out."""
+        repo = self.make_repo_copy()
+        self.ok(run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], repo))
+        plain = self.tmp / "plain"
+        shutil.copytree(repo, plain, ignore=shutil.ignore_patterns(".git"))
+        others, base = "COVERAGE OTHER_BRANCHES", "COVERAGE NO_BASE"
+        against = ("--compare-base", "origin/main")
+        for folder, extra, branches, expected in (
+                (repo, against, "1", {}), (repo, (), "1", {base: "--compare-base"}),
+                (repo, against, "0", {others: "CHECK_BRANCHES=0"}),
+                (repo, ("--no-branches",), "1", {others: "--no-branches", base: "--compare-base"}),
+                (plain, (), "1", {others: "Git", base: "--compare-base"})):
+            with self.subTest(folder=folder.name, extra=extra, branches=branches):
+                r = self.ok(self.check(folder, *extra, branches=branches))
+                named = dict(ln.split(":", 1) for ln in r.stdout.splitlines() if ln.startswith("COVERAGE "))
+                self.assertEqual(sorted(named), sorted(expected))
+                self.assertEqual([word for code, word in expected.items() if word not in named[code]], [], named)
+                self.assertTrue(r.stdout.endswith("\nPASS\n"))
+        found = json.loads(self.check(repo, "--json").stdout)["findings"]
+        self.assertEqual({i["code"] for i in found if i["severity"] == "COVERAGE"}, {"OTHER_BRANCHES", "NO_BASE"})
+
+
+class TestReg077MissingFiles(Base):
+    """Against a base a row may not go, but the whole file could, and without rk-config.json most errors are advice."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.make_repo_copy()
+        self.config = self.repo / "records" / "rk-config.json"
+
+    def fails(self, *extra):
+        """The codes of the errors against the first commit, or None for a pass."""
+        self.sums(self.repo)
+        r = self.check(self.repo, *(extra or ("--compare-base", "HEAD")))
+        return re.findall(r"^ERROR (\w+)", r.stdout, re.M) if r.returncode else None
+
+    def clock(self, text):
+        self.config.write_text(json.dumps({"schema_version": 1, "min_validator_version": "1.0.3",
+                                           "initialized_utc": text}) + "\n", encoding="utf-8")
+
+    def test_reg077_the_settings_cannot_be_taken_away(self):
+        self.append(self.repo / "records" / "WORK_LEDGER.csv", "RK-09,1,Ship it,Done partial,Claude,x,2026-12-12\n")
+        self.assertEqual(self.fails(), ["CONTRADICTORY_CLOSURE"])
+        self.config.unlink()
+        self.assertEqual(self.fails(), ["CONFIG_REMOVED"])
+        self.assertIsNone(self.fails("--snapshot", "worktree"))   # no base: a repository from before rk-config.json
+        self.commit(self.repo)
+        self.assertIsNone(self.fails())   # the base is one as well
+        self.clock("")
+        self.assertEqual(self.fails(), ["CONTRADICTORY_CLOSURE"])
+
+    def test_reg077_the_clock_cannot_be_reset(self):
+        """The deadlines count from initialized_utc, so a later or an empty one put them off."""
+        first = self.ok(run(["git", "rev-parse", "HEAD"], self.repo)).stdout.strip()
+        for base, now, refused in (
+                ("2026-12-01T09:00Z", "2026-12-01T09:00Z", False), ("2026-12-01T09:00Z", "", True),
+                ("2026-12-01T09:00Z", "2026-12-12T09:00Z", True), ("2026-12-01T09:00Z", "2026-12-01T09:01Z", True),
+                ("2026-12-01T09:00Z", "2026-11-30T09:00Z", False), ("", "2026-12-12T09:00Z", False), ("", "", False),
+                ("2027-12-01T09:00Z", "2026-12-12T09:00Z", False), ("soon", "2026-12-12T09:00Z", False)):
+            with self.subTest(base=base, now=now):
+                self.ok(run(["git", "reset", "-q", "--hard", first], self.repo))
+                self.clock(base)
+                self.commit(self.repo, "the base " + base)
+                self.clock(now)
+                self.assertEqual("CLOCK_RESET" in (self.fails() or []), refused)
+
+    def test_reg077_a_log_cannot_go_with_its_rows(self):
+        log = self.repo / "records" / "ops" / "VARIANCE_LOG.md"
+        self.append(log, "| V-01 | 2026-12-12 | A | B | C | D | E | Open |\n")
+        self.commit(self.repo)
+        self.assertIsNone(self.fails())
+        log.unlink()
+        self.assertEqual(self.fails(), ["VARIANCE_TRANSITION"])
+        self.assertIsNone(self.fails("--snapshot", "worktree"))
+
 
 # ------------------------------------------------------------------------------------------- kept from 1.0.2
 

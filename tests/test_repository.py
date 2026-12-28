@@ -16,6 +16,7 @@ other, or the documentation with the code, lives here:
     changes (REG-056);
   - a records repository made from the starter passes the starter's own checks once it is in use (REG-060), also in a
     clone on Windows (REG-076);
+  - on GitHub the tools of the base branch judge a pull request in such a repository, not only its own (REG-061);
   - the plugin's hook runs those checks before each git commit in such a repository (REG-058);
   - every tool reads question ids by the one rule in rk_validate.py (REG-066);
   - a release says which build its plugin is, and an installed copy can be compared with it (REG-064).
@@ -624,16 +625,12 @@ class TestReg064Release(unittest.TestCase):
         self.assertEqual(run("git", "status", "--porcelain", cwd=repo, env=self.env).stdout, "")
 
 
-class TestStarterRepositoryInUse(unittest.TestCase):
-    """REG-060: a records repository made from the starter failed the starter's own tests from its first day. They ran
-    on a copy of its live records and expected the untouched examples, so its required GitHub check stayed red."""
+class RecordsRepository(unittest.TestCase):
+    """Records repositories as their owners make them: from the starter, and then used."""
 
-    # What each of these guides tells you to run, in this order.
+    # What the guides tell you to run, in this order.
     CHECKS = ("bash records/tools/check_records.sh", "python3 -I records/tools/privacy_check.py",
               "python3 -I records/tools/tests/test_starter_tools.py")
-    GUIDES = ("docs/INSTALL.md", "starter-template/README.md", "starter-template/.github/workflows/records-ci.yml",
-              "starter-template/records/ops/THREE_DAY_CHECK.md")
-    SUITE = "starter-template/records/tools/tests/test_starter_tools.py"
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="rk_in_use_"))
@@ -709,6 +706,16 @@ class TestStarterRepositoryInUse(unittest.TestCase):
                     ("route_answer.py", "ask", "tea-shop", "TEA-Q2", "--question", "Which cups?")):
             self.do(repo, "python3", "-I", "records/tools/" + cmd[0], *cmd[1:])
         self.commit(repo, "a week of work")
+
+
+class TestStarterRepositoryInUse(RecordsRepository):
+    """REG-060: a records repository made from the starter failed the starter's own tests from its first day. They ran
+    on a copy of its live records and expected the untouched examples, so its required GitHub check stayed red."""
+
+    # Each of these guides names the CHECKS.
+    GUIDES = ("docs/INSTALL.md", "starter-template/README.md", "starter-template/.github/workflows/records-ci.yml",
+              "starter-template/records/ops/THREE_DAY_CHECK.md")
+    SUITE = "starter-template/records/tools/tests/test_starter_tools.py"
 
     def test_reg060_starter_suite_passes_on_an_adopted_copy(self):
         for guide in self.GUIDES:
@@ -831,6 +838,174 @@ class TestStarterRepositoryInUse(unittest.TestCase):
         self.assertEqual(sorted(examples), sorted(shipped))
         self.assertEqual([name for name in shipped if examples[name].encode("utf-8") != shipped[name]], [],
                          f"starter-template/records/ and EXAMPLE_RECORDS in {self.SUITE} must stay the same")
+
+
+class TestReg061RecordsCI(RecordsRepository):
+    """REG-061: only the pull request's own copies of the checks judged it, so one that changed them graded itself.
+
+    The scripts of records-ci.yml run here as GitHub runs them for a pull request: in a clone with every branch, on the
+    merge of the pull request into main, with `bash -e`, one after the other until one fails."""
+
+    WORKFLOW = "starter-template/.github/workflows/records-ci.yml"
+    VALIDATOR = str(ROOT / "starter-template/records/tools/rk_validate.py")
+    TOOLS = ("rk_validate.py", "privacy_check.py")
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.new_repository("records")
+        self.put_to_use(self.repo)
+
+    def steps(self):
+        """The steps that run a script: [{"name": ..., "if": ..., "env": {...}, "run": ...}]."""
+        steps, part = [], ""
+        text = (ROOT / self.WORKFLOW).read_text(encoding="utf-8")
+        for line in text.split("\n    steps:\n")[1].splitlines():
+            if line.startswith("      - "):
+                steps.append({"name": "", "if": "", "env": {}, "run": ""})
+                line = "        " + line[8:]
+            if part == "run" and (line.startswith(" " * 10) or not line):
+                steps[-1]["run"] += line[10:] + "\n"
+            elif line.startswith(" " * 10) and part == "env":
+                name, value = line.strip().split(": ", 1)
+                steps[-1]["env"][name] = value
+            elif re.match(r" {8}\w", line):
+                part, _, value = line.strip().partition(":")
+                if value.strip() not in ("", "|"):
+                    steps[-1][part] = value.strip()
+        return [step for step in steps if step["run"]]
+
+    def save(self, repo, message):
+        """A commit with fresh checksums. The tools in REPO do not make them: a test may have broken those."""
+        self.do(repo, "python3", "-I", self.VALIDATOR, "refresh-sums")
+        self.do(repo, "git", "add", "-A")
+        self.do(repo, "git", "commit", "-q", "-m", message)
+
+    def github(self, change, base="main", before="true"):
+        """What GitHub finds in a pull request that makes CHANGE (a shell text), or in a push of it when BASE is "":
+        (the name of the step that fails or "", what the steps printed). BEFORE runs in the clone in front of them."""
+        clone = Path(tempfile.mkdtemp(prefix="run_", dir=str(self.tmp)))
+        runner = Path(tempfile.mkdtemp(prefix="runner_", dir=str(self.tmp)))
+        self.do(clone, "git", "clone", "-q", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                str(self.repo), ".")
+        self.do(clone, "git", "checkout", "-q", "-b", "change")
+        self.do(clone, "bash", "-ec", change)
+        self.save(clone, "change")
+        if base:
+            self.do(clone, "git", "update-ref", "refs/remotes/origin/change", "change")
+            self.do(clone, "git", "checkout", "-q", "--detach", "origin/main")
+            self.do(clone, "git", "merge", "-q", "--no-ff", "-m", "merge", "change")
+        self.do(clone, "bash", "-ec", before)
+        values = {"${{ github.base_ref }}": base}
+        conditions = {"": True, "github.event_name == 'pull_request'": bool(base)}
+        env, said = {**self.env, "RUNNER_TEMP": str(runner)}, ""
+        for step in self.steps():
+            if not conditions[step["if"]] or self.CHECKS[2] in step["run"]:
+                continue   # test_reg060_starter_suite_passes_on_an_adopted_copy runs the suite
+            for name in ("GITHUB_ENV", "GITHUB_PATH"):
+                (runner / name).write_text("", encoding="utf-8")
+                env[name] = str(runner / name)
+            (runner / "step.sh").write_text(step["run"], encoding="utf-8")
+            p = run("bash", "-e", str(runner / "step.sh"), cwd=clone,
+                    env={**env, **{name: values[value] for name, value in step["env"].items()}})
+            said += p.stdout + p.stderr
+            if p.returncode:
+                return step["name"], said
+            # what a step writes into these files counts for the steps behind it
+            env.update(line.split("=", 1) for line in (runner / "GITHUB_ENV").read_text(encoding="utf-8").splitlines())
+            for folder in (runner / "GITHUB_PATH").read_text(encoding="utf-8").splitlines():
+                env["PATH"] = folder + os.pathsep + env["PATH"]
+        return "", said
+
+    def test_reg061_records_ci_runs_the_base_branch_validator(self):
+        marks = [f"this is the {name} of main" for name in self.TOOLS]
+        for name, mark in zip(self.TOOLS, marks):
+            path, line = self.repo / "records/tools" / name, "from __future__ import annotations\n"
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.count(line), 1)
+            path.write_text(text.replace(line, f"{line}print({mark!r}, flush=True)\n"), encoding="utf-8")
+        self.save(self.repo, "main has tools of its own")
+        old_tools = "git checkout -q HEAD~1 -- records/tools"
+        failed, said = self.github(old_tools)
+        self.assertEqual(failed, "", said)
+        self.assertEqual([mark for mark in marks if mark not in said], [], said)
+        failed, said = self.github(old_tools, base="")
+        self.assertEqual((failed, [mark for mark in marks if mark in said]), ("", []), said)
+        first = self.steps()[0]["name"]
+        failed, said = self.github(old_tools, before="git update-ref -d refs/remotes/origin/main")
+        self.assertEqual(failed, first, said)
+
+    def test_reg061_a_base_without_the_tools_is_named(self):
+        """The pull request that brings the tools in has a base without them. The very first one brings the records
+        as well, and no validator of main is there to judge them by older rules."""
+        with_tools = self.do(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        validator, privacy = ("records/tools/" + name for name in self.TOOLS)
+        for missing, named, together in (((validator, privacy), self.TOOLS, True), ((validator,), self.TOOLS[:1], True),
+                                         ((privacy,), self.TOOLS[1:], False),
+                                         (("records", ".github"), self.TOOLS, True)):
+            with self.subTest(missing=missing):
+                self.do(self.repo, "git", "reset", "-q", "--hard", with_tools)
+                self.do(self.repo, "git", "rm", "-q", "-r", *missing)
+                self.do(self.repo, "git", "commit", "-q", "-m", "main lacks them")
+                for change, passes in (("", True), ("echo '- Open at nine.' >> records/workstreams/tea-shop/STATE.md",
+                                                    together)):
+                    failed, said = self.github(f"git checkout -q {with_tools} -- .; {change}")
+                    self.assertEqual(failed, "" if passes else self.steps()[0]["name"], said)
+                    self.assertEqual([line.split(":")[0] for line in said.splitlines() if line.startswith("COVERAGE ")],
+                                     ["COVERAGE " + name for name in named], said)
+
+    def test_reg061_a_stubbed_check_cannot_pass_failing_records(self):
+        tools = "records/tools/"
+        shell, python = "printf '#!/bin/sh\\nexit 0\\n' > ", "echo 'raise SystemExit(0)' > "
+        stub = {"check": f"{shell}{tools}check_records.sh; ", "validator": f"{python}{tools}rk_validate.py; ",
+                "privacy": f"{python}{tools}privacy_check.py; ",
+                # the machine of the steps behind it gets a python3 that finds nothing
+                "path": "mkdir bin; " + shell + "bin/python3; chmod +x bin/python3; "
+                        f"echo 'echo \"$PWD/bin\" >> \"$GITHUB_PATH\"' > {tools}check_records.sh; "}
+        stale = ("echo 'Darjeeling, 5 kg a month.' >> docs/supplier.md; ", "STALE_EVIDENCE: RK-03")
+        key = (f"echo {'ghp' + '_' + '1234567890abcdefghijklmnopqrstuvwxyz1234'} > docs/key.md; ",
+               "SECRET_DETECTED: docs/key.md:1")
+        gone = ("grep -v ^RK-03, records/EVIDENCE.csv > new; mv new records/EVIDENCE.csv; ", "EVIDENCE_REMOVED: RK-03")
+        for stubs, *faults in [
+                (["check"], stale), (["validator"], stale), (["privacy"], key), (["path"], stale), (["path"], key),
+                (["check"], gone), (["check", "validator", "privacy"], stale, key)]:
+            with self.subTest(stubs=stubs, faults=[words for _, words in faults]):
+                failed, said = self.github("".join([stub[name] for name in stubs] + [change for change, _ in faults]))
+                self.assertEqual(failed, self.steps()[0]["name"], said)
+                self.assertEqual([words for _, words in faults if words not in said], [], said)
+
+    def test_reg061_tool_and_record_changes_are_separate(self):
+        """The tools of main would judge records that follow the rules of the new ones."""
+        tool = "echo '# a note' >> records/tools/route_answer.py; "
+        record = "echo '- Open at nine.' >> records/workstreams/tea-shop/STATE.md; "
+        other = "echo '# a note' >> .github/workflows/records-ci.yml; echo '# Prices' > docs/prices.md; "
+        moved = "git mv records/SEARCH_ALIASES.tsv records/tools/SEARCH_ALIASES.tsv"
+        for change, both in [
+                (tool, ()), (record, ()), (other, ()), (tool + other, ()), (record + other, ()),
+                (tool + record, ("records/tools/route_answer.py", "records/workstreams/tea-shop/STATE.md")),
+                (moved, ("records/tools/SEARCH_ALIASES.tsv", "records/SEARCH_ALIASES.tsv"))]:
+            with self.subTest(change=change):
+                failed, said = self.github(change)
+                self.assertEqual(failed, self.steps()[0]["name"] if both else "", said)
+                self.assertEqual([name for name in both if name not in said.splitlines()], [], said)
+
+    def test_reg061_the_files_that_check_have_an_owner(self):
+        """Nothing in a run can stop a pull request that takes a step out of the workflow, so a person has to look."""
+        workflow = (ROOT / self.WORKFLOW).read_text(encoding="utf-8")
+        self.assertIn("\n  pull_request:\n", workflow)
+        self.assertNotIn("pull_request_target", workflow)   # it would run with a token that may write
+        self.assertRegex(workflow, r"\npermissions:\n  contents: read\n\n")
+        self.assertIn("persist-credentials: false", workflow)
+        owners = [line.split() for line in (ROOT / "starter-template/.github/CODEOWNERS").read_text(
+            encoding="utf-8").splitlines() if line and not line.startswith("#")]
+        paths = {path for path, *_ in owners}
+        self.assertEqual(paths, {"/records/tools/", "/.github/", "/REVIEW.md"})
+        # an account name has no underscore, so nobody owns a new repository's files by accident
+        self.assertEqual({tuple(names) for _, *names in owners}, {("@YOUR_GITHUB_NAME",)})
+        review = (ROOT / "starter-template/REVIEW.md").read_text(encoding="utf-8")
+        for name in ("`records/tools/`", "`.github/`"):
+            self.assertIn(name, review)
+        for guide in ("docs/INSTALL.md", "starter-template/README.md"):
+            self.assertIn("CODEOWNERS", (ROOT / guide).read_text(encoding="utf-8"), guide)
 
 
 if __name__ == "__main__":
