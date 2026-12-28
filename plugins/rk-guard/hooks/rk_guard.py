@@ -4079,7 +4079,7 @@ def match_done_items(text: str, cwd: str, scope: str | None) -> tuple:
 # What is not one record with a name -> how Claude and the owner read it.
 RECORDS_SPOKEN = {"thread:": "the Standing Records Thread", "records:any": "records/"}
 SAME_EVENT_S = 60          # an event that comes again within this time is the same one
-COMPACTION_MAX_S = 86400   # after this time a compaction that began is not the one that ends now
+COMPACTION_MAX_S = 900     # one that began longer ago is not the one that ends now (the longest measured: 394 seconds)
 
 
 def required_records(cwd: str, scope: str | None) -> list:
@@ -4196,14 +4196,15 @@ def within(ts: str | None, seconds: float) -> bool:
 def end_compaction(st: dict, cwd: str, scope: str | None, session_id: str, agent_id: str) -> None:
     """REG-071: SessionStart (source compact) comes at the end of a compaction, PreCompact at its beginning. What was
     loaded or read in between is still there afterwards, so the recovery goes on where it is. When the hook did not see
-    the compaction begin, it cannot tell what is still there, and everything counts as gone."""
+    the compaction begin, or a long time ago, it cannot tell what is still there, and everything counts as gone."""
     if within(st.get("compaction_ended_utc"), SAME_EVENT_S):
         return
     seen = within(st.get("compaction_began_utc"), COMPACTION_MAX_S)
     st["compaction_began_utc"], st["compaction_ended_utc"] = None, utc_iso()
     if not seen:
-        begin_recovery(st, cwd, scope, "rk-guard did not see this compaction begin (its PreCompact hook did not run, "
-                                       "or could not save), so it asks for everything again.")
+        begin_recovery(st, cwd, scope, f"rk-guard did not see a compaction begin in the last {COMPACTION_MAX_S // 60} "
+                                       "minutes (the PreCompact hook did not run, or could not save), so it asks for "
+                                       "everything again.")
         log_audit({"action": "RECOVERY_REOPENED", "session_id": session_id, "agent_id": agent_id,
                    "records_required": st["records_required"]})
 
