@@ -203,9 +203,10 @@ HOSTS = {
                   "for a thread, so it cannot establish workstream isolation end to end.",
     },
     "claude-code-cli": {
-        "name": "Claude Code CLI (local)",
+        "name": "Claude Code CLI (local), and every other session that runs the hooks of a plugin",
         "status": "supported",
-        "detect": "every session that is not one of a project, in the cloud too (CLAUDE_CODE_ENTRYPOINT=remote); or "
+        "detect": "every session that is not one of a project: in a terminal, in an editor, in the cloud "
+                  "(CLAUDE_CODE_ENTRYPOINT=remote), or a Claude chat with the unified experience; or "
                   "RK_HOST=claude-code-cli",
         "events": ["SessionStart", "UserPromptSubmit", "PreCompact", "PreToolUse", "PostToolUse", "Stop"],
         "owner_messages": "final-reply",
@@ -213,9 +214,9 @@ HOSTS = {
         "limits": "Hooks load in new sessions only. The final reply is seen at Stop, after it is shown.",
     },
     "claude-ai-chat": {
-        "name": "claude.ai regular chat (chat-edition skills)",
+        "name": "claude.ai chat without the unified Claude experience (chat-edition skills)",
         "status": "prompt-only",
-        "detect": "not applicable: plugins and hooks do not run there",
+        "detect": "not applicable: such a chat ignores the hooks of a plugin",
         "events": [],
         "owner_messages": "none",
         "verified": "Nothing is enforced by code; the chat-edition skills are instructions only",

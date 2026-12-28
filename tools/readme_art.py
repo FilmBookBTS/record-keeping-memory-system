@@ -142,7 +142,7 @@ def hero():
             t(152, 397, "Claude Code", 16, BLUE, weight="700", anchor="middle"),
             f'<rect x="254" y="370" width="214" height="42" rx="21" fill="none" stroke="{CARD}" stroke-opacity=".7" stroke-width="1.5"/>',
             t(361, 397, "claude.ai chat*", 16, CARD, weight="700", anchor="middle"),
-            t(64, 446, "* prompt-only: hooks do not run in claude.ai chat", 13, SKY)] + tb
+            t(64, 446, "* skills only: the gates are not verified in claude.ai chat", 13, SKY)] + tb
     desc = ("Record-Keeping Memory System: ask once, recover from the record. A terminal replays real output of the "
             "1.0.3 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and "
             "reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the "

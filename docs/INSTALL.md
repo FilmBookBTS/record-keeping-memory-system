@@ -99,6 +99,9 @@ Choose the setup that matches where you work:
      MCP tool names change.
    - `RK_LIVE_CHECK_TOOLS` — comma-separated names of extra connector tools that read one pull request from GitHub
      and take the owner, repository and number (see [LIMITATIONS.md](LIMITATIONS.md#live-state-claims-reg-055)).
+   - `RK_RECOVERY_READ_TOOLS` — comma-separated names of connector tools that only read. They may run while a session
+     reads its records again after a compaction (see
+     [LIMITATIONS.md](LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
    - `RK_WORKSTREAM_SCOPE=<slug>` — explicitly binds a worker session to one workstream.
    - `RK_HOST` — names the host when it cannot be detected (see [COMPATIBILITY.md](COMPATIBILITY.md)).
 
@@ -112,7 +115,8 @@ starts with an `EXPERIMENTAL` coverage note. Treat every gate as unverified ther
 
 ## 3. Regular `claude.ai` Chat (`chat-edition/`)
 
-Hooks do not run in regular `claude.ai` chat. Use the standalone skills in
+A `claude.ai` chat ignores the hooks of a plugin, unless the account has the unified Claude experience, and there the
+gates are not verified yet ([COMPATIBILITY.md](COMPATIBILITY.md#ordinary-claude-chats)). Use the standalone skills in
 [`chat-edition/`](../chat-edition/) (`record-keeping`, `verify-facts`, `roast`). See
 [`chat-edition/README.md`](../chat-edition/README.md).
 

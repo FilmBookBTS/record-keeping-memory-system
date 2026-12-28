@@ -17,14 +17,15 @@ ran.
 | Event | Injects context | Blocks (hard) | Blocks (soft) | Advisory | Observes |
 |---|---|---|---|---|---|
 | `SessionStart` (fresh) | A boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
-| `SessionStart` (after compaction) | The recovery obligations still open | never | never | — | opens recovery if `PreCompact` did not run |
+| `SessionStart` (after compaction) | The recovery steps still open, or that none is | never | never | — | opens recovery if `PreCompact` did not run |
+| `UserPromptSubmit` | What Claude goes on without, when the owner ends a recovery | never | never | — | the owner's words "release recovery" while a recovery is open |
 | `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
-| `PreToolUse` | — | writes until the skills are reloaded and the scoped records re-read; owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; a push to `main`, a force push or a merge without the owner's go, and any change of a repository's settings or protection ([one-way doors](#one-way-doors-reg-067)); a commit whose records or privacy check fails, is missing or does not finish in time, or whose files the text leaves open ([commits](#commits-reg-058)) | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
-| `PostToolUse` | — | never | never | — | a successful read of a required records file, a records check, a skill load, what a live read returned (a plain `gh api` GET, a GitHub connector read); a failed or unrecognised result never counts |
-| `Stop` (local CLI only) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
+| `PreToolUse` | — | after a compaction, every call that may change something, until the skills are reloaded and the scoped records re-read ([recovery](#recovery-after-a-compaction-reg-059)); owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; a push to `main`, a force push or a merge without the owner's go, and any change of a repository's settings or protection ([one-way doors](#one-way-doors-reg-067)); a commit whose records or privacy check fails, is missing or does not finish in time, or whose files the text leaves open ([commits](#commits-reg-058)) | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
+| `PostToolUse` | Why something does not count as loaded or read again | never | never | — | a successful read of a required records file, a records check, a skill load, what a live read returned (a plain `gh api` GET, a GitHub connector read); a failed or unrecognised result never counts |
+| `Stop` (outside a project) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
 
-What a hook cannot see: tools outside the `hooks.json` matchers, anything the host does before a tool call (such
-as assembling a thread's context), and anything in regular claude.ai chat, where hooks do not run.
+What a hook cannot see: anything the host does before a tool call (such as assembling a thread's context), and anything
+in a claude.ai chat that does not run plugin hooks ([ordinary Claude chats](COMPATIBILITY.md#ordinary-claude-chats)).
 
 ---
 
@@ -89,11 +90,11 @@ whether the reply gates are on, and why. The skill rule and the hand-over rule a
 
 ## One-way doors (`REG-067`)
 
-The hook reads the command of a Bash call the way a shell does and judges every command in it: in `sh -c`, `eval`,
-functions, loops, `$(...)`, here-documents, `xargs`, `find -exec`, git aliases, and variables whose value stands in the
-text. Text that nothing runs, such as a commit message or an `echo`, does not count. When a push does not say which
-branch it pushes, the hook asks git for the current branch and for the push settings. The input of GitHub connector
-tools is judged by the same rules.
+The hook reads the command of a `Bash` or `Monitor` call the way a shell does and judges every command in it: in
+`sh -c`, `eval`, functions, loops, `$(...)`, here-documents, `xargs`, `find -exec`, git aliases, and variables whose
+value stands in the text. Text that nothing runs, such as a commit message or an `echo`, does not count. When a push does not
+say which branch it pushes, the hook asks git for the current branch and for the push settings. The input of GitHub
+connector tools is judged by the same rules.
 
 | Step | Without the owner's go | With `RK_OWNER_GO=1` in the hook's own environment |
 |---|---|---|
@@ -110,7 +111,8 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 
 - What is not in the text: a script file (`bash release.sh`), a sourced file, `make`, `eval "$(cat file)"`, a `curl` config
   file, and code in another language (`python3 -c`).
-- Aliases and functions from the start files of your own shell, and aliases defined in `gh`.
+- Aliases, functions and variables from the start files of your own shell, and aliases defined in `gh`.
+- Claude Code's `PowerShell` tool. On Windows without Git Bash it is the only shell, so nothing of this is checked there.
 - A program that pushes by itself (`jj git push`, a release tool), and command strings given to a program it does not
   know (`parallel`, `tmux send-keys`).
 - `git $COMMAND`, `gh $COMMAND` and `curl $URL` when nothing else in the call says what they do.
@@ -127,12 +129,13 @@ reader cannot follow (an open quote, `select`, `coproc`) when its words name a p
 
 ## Commits (`REG-058`)
 
-In a repository with records, every `git commit` of a Bash call is checked before the call runs, however it is written
-(`git -C`, `sh -c`, an alias, a full path) and from whatever folder. Git builds the files that the commit will hold in a
-temporary folder: what is staged, the `git add` commands in front of it in the same call, and what `-a`, `-i`, `--amend` or
-file names bring in. The plugin's own validator and the repository's `privacy_check.py` run on exactly that. The privacy
-check also still runs on every file in the folder, as before. The repository itself stays as it is. Records of a kit from
-before 1.0.3, without `rk-config.json`, are still checked by their own `check_records.sh` on the files in the folder.
+In a repository with records, every `git commit` of a `Bash` or `Monitor` call is checked before the call runs, however
+it is written (`git -C`, `sh -c`, an alias, a full path) and from whatever folder. Git builds the files that the commit
+will hold in a temporary folder: what is staged, the `git add` commands in front of it in the same call, and what `-a`,
+`-i`, `--amend` or file names bring in. The plugin's own validator and the repository's `privacy_check.py` run on
+exactly that. The privacy check also still runs on every file in the folder, as before. The repository itself stays as
+it is. Records of a kit from before 1.0.3, without `rk-config.json`, are still checked by their own `check_records.sh`
+on the files in the folder.
 
 | The commit | What the hook does |
 |---|---|
@@ -192,6 +195,56 @@ prefix of more than eight characters, and what is in a file that the message onl
 
 ---
 
+## Recovery after a compaction (`REG-059`)
+
+When a session gets too long, the host replaces it by a summary. The texts of the skills and records that Claude had
+loaded are gone then, so Claude would go on from the summary alone. From the beginning of such a compaction until the
+skills are loaded and the records read again, only calls that read may run, in every agent of the session. The records are
+`STATE.md`, `REGISTRY.md` and `REGRESSIONS.md` in `records/`, or `STATE.md` and `REGRESSIONS.md` of the workstream that
+the thread belongs to. A Coordinator without a repository reads one of its threads again instead.
+
+| The call | While the recovery is open |
+|---|---|
+| Loading a skill, reading tools (`Read`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, ...), the reading tools of a project | runs |
+| A Bash call in which every command only reads: `cat`, `git status`, `sed -n 1,20p FILE`, `bash records/tools/check_records.sh` | runs |
+| Any other Bash call: one that writes a file or runs a script, and one that the reader cannot follow | waits, and the message names the command that may change something |
+| `Write`, `Edit`, a new agent, `Monitor`, a connector, every tool that the hook does not know | waits |
+| A message to the owner, a decision card | waits, but the one-line notice may go first ([what else it checks](COMPATIBILITY.md#where-the-hook-sees-owner-messages)) |
+| A call of another agent of the session that may change something | waits until the main agent has finished. Its report passes |
+
+When the context of one of the other agents is compacted, only that agent waits. The setting `RK_RECOVERY_READ_TOOLS`
+names connector tools that only read, separated by commas. They run then too.
+
+**What counts as read again.** The `Read` tool has opened that very file, or a Bash call has printed it: `cat`, `head`,
+`tail`, `sed`, `nl` or `tac` names the file, and a line of the record is in the output. An output that the host cuts off, a
+call in the background and an answer that only says "unchanged" do not count, and the hook says so.
+
+**When something cannot be restored**, such as a skill that was removed, the hook gives Claude a fixed sentence that
+names it. The owner answers "release recovery" and nothing else, and the session goes on without it. In a project the hook
+looks at who wrote the message, so the words count only when they are the owner's own. The audit log keeps every release.
+
+**One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts. When the hook
+did not see the compaction begin, it asks for everything and says why.
+
+**What it does not see.**
+
+- How much of a record was read: one line of it is enough.
+- Whether a prompt outside a project comes from the owner. A prompt that a schedule or another session sends looks the
+  same there, so "release recovery" counts from it too. A prompt that begins with a tag, as the host's own ones do, does not.
+- What a skill runs while it loads, and which skills the owner loaded with a slash command.
+- Agents that run as sessions of their own. They do not wait for the main agent.
+- The text of cards and of files that go to the owner.
+- A session that goes back with `/rewind`, and one that is forked: the state stays, or starts empty.
+- What decides about a command outside its text: programs with an everyday name that do something else, and variables
+  that only the start files of your own shell set.
+- A state folder that cannot be used. The calls go through then, with `RK_GUARD_DIAG[STATE_UNAVAILABLE]`.
+
+**What it holds back although nothing would happen**: a command that only reads but is not on its list (`awk`, `less`,
+`gh pr view`), one with an unknown word where an option could stand (`git show "$x"`), and a test run. Load the skills
+and read the records first, then run them.
+
+---
+
 ## D-185 rules, one by one (Codex `RK-082`)
 
 D-185 is the incident where one audit row bundled two fixes and was marked complete after only one shipped. Its
@@ -232,10 +285,10 @@ or accounts, whose access boundaries the host does enforce.
 |---|---|---|
 | Direct push or merge to `main` | **Hook + GitHub ruleset** | The hook blocks the pushes, merges and settings changes that it sees ([what it does not see](#one-way-doors-reg-067)); branch protection with the required `verify-records` check is the authoritative control. |
 | Workstream file-scope lock (after the first write binds a thread) | **Hook-blocked** | A tool call that names another workstream's folder (`records/workstreams/<slug>`) is refused. Not seen: a path that the call does not write out, such as `../other-store/STATE.md` after a `cd`, and a pattern for all folders, such as `records/workstreams/*/STATE.md`. |
-| Post-compaction recovery | **Hook-blocked** | Writes wait until the skills are reloaded and the scoped records are re-read. Owner messages and decision cards wait for all three steps: until the skills and records are done, only a standalone recovery notice can be sent: one line of at most 160 characters that announces the compaction and the skill reload or records re-read and nothing else, such as "Context was compacted; reloading skills and re-reading records before continuing." It is matched as a whole against an allowlist, so a sentence that only contains a compaction word ("Context was compacted and the rollout is finished.") is blocked. The first message after that must say that the context was compacted unless a notice did. The announcement is checked where the hook sees owner messages: `post_message` calls in cloud threads, and the final reply at `Stop` on the local CLI (once per turn). On the CLI and in subagents a plain-text notice is invisible to the hook before a tool call, so writes never wait for it. See [COMPATIBILITY.md](COMPATIBILITY.md#where-the-hook-sees-owner-messages). |
+| Post-compaction recovery | **Hook-blocked** | Every call that may change something waits until the skills are reloaded and the scoped records are re-read ([what waits and what the hook does not see](#recovery-after-a-compaction-reg-059)). Owner messages and decision cards wait for all three steps: until the skills and records are done, only a standalone recovery notice can be sent: one line of at most 160 characters that announces the compaction and the skill reload or records re-read and nothing else, such as "Context was compacted; reloading skills and re-reading records before continuing." It is matched as a whole against an allowlist, so a sentence that only contains a compaction word ("Context was compacted and the rollout is finished.") is blocked. The first message after that must say that the context was compacted unless a notice did. The announcement is checked where the hook sees owner messages: `post_message` calls in the threads of a project, and the final reply at `Stop` elsewhere (once per turn). On the CLI and in subagents a plain-text notice is invisible to the hook before a tool call, so no call waits for it. See [COMPATIBILITY.md](COMPATIBILITY.md#where-the-hook-sees-owner-messages). |
 | Ledger, decision, question, routing, evidence-digest and registry schemas | **CI-blocked** | `rk_validate.py` via `check_records.sh` on every pull request. |
 | Paraphrased "reconciled" claims | **Heuristic (partial)** | The hook matches explicit phrasing; a creative paraphrase can pass. `QUESTION_ROUTING.csv` and review remain the authority. |
-| `claude.ai` regular chat (`chat-edition/`) | **Prompt-only** | Hooks do not run there. |
+| `claude.ai` chat (`chat-edition/`) | **Prompt-only** | A chat without the unified Claude experience ignores the hooks of a plugin. In one with it the gates are [not verified](COMPATIBILITY.md#ordinary-claude-chats). |
 | Codex CLI | **Experimental** | Not verified end to end; see [COMPATIBILITY.md](COMPATIBILITY.md). |
 
 ---
@@ -252,9 +305,9 @@ Each hook call starts a new Python process. Measured with `plugins/rk-guard/test
 | `PostToolUse`, records file `Read` | 52.4 ms | 73.2 ms |
 | `SessionStart` (fresh) | 51.3 ms | 66.8 ms |
 
-These are environment-specific; run the script on your own machine. A tool outside the `hooks.json` matchers
-starts no process at all. The test suite asserts only a CI ceiling (median under 250 ms, p95 under 500 ms) to
-catch gross regressions. There is no "under 50 ms" guarantee.
+These are environment-specific; run the script on your own machine. Since `REG-059` every tool call starts the hook once
+before it runs; one of a tool without a gate or a tracker starts nothing afterwards. The test suite asserts only a CI
+ceiling (median under 250 ms, p95 under 500 ms) to catch gross regressions. There is no "under 50 ms" guarantee.
 
 ---
 

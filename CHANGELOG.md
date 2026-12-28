@@ -58,12 +58,34 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   the lock of a thread that is bound to one workstream looked for `records/workstreams/<slug>/` in the JSON text of the
   call. A message that named two folders without the slash passed, and so did a search in the folder of another
   workstream and a path with backslashes.
+- **After a compaction nothing changes until the records are read again** (`REG-059`): only the editing tools and messages
+  to the owner waited. A shell command, a connector, a new agent and the other agents of the session could go on changing
+  things. Now every call that may change something waits, in every agent, until the skills are loaded and the records read
+  again, and calls that only read go on. A new part of the hook, `rk_reads.py`, says which shell commands only read. A
+  record counts as read again when its text was shown, not when a command only names it. When a skill or a record is gone
+  for good, Claude tells the owner in a fixed sentence, and the owner's own words "release recovery" end the recovery;
+  before, such a session stayed locked ([how it works](docs/LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
+- **One compaction asks for one recovery** (`REG-071`): the host reports the beginning of a compaction and later its end.
+  When Claude had already loaded its skills in between, the hook took the end for a new compaction, threw the finished
+  recovery away and asked for everything again. What is loaded or read while a compaction runs now counts. When the hook
+  did not see the beginning, it asks for everything and says why. A reload that could not be saved is reported to Claude
+  instead of being lost without a word, and the checks of a commit no longer keep the other events waiting.
+- **A cloud session that is not one of a project gets its replies checked** (`REG-070`): every cloud session counted as a
+  thread of a project, so its final reply was never checked. What Claude sends to the owner by `SendUserMessage`, a push
+  notification, an edited message or a card went around the reply checks too, and so did a message to the coordinator.
+  `rk_guard.py --seen` prints which hook events have run on a machine.
+- **The records are found from every folder of the repository** (`REG-074`): the gates looked for `records/` in the folder
+  that the shell was in, so they were off after `cd src`. A folder that is only named `records` no longer asks for a
+  re-read that nothing can finish.
 
 ### Changed
 - **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
   branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments and Actions
   permissions. The owner makes them on GitHub's own pages. GitHub connector tools and shells behind a connector follow
   the same rules as Bash.
+- **Every tool call starts the hook** (`REG-059`): tools without a gate started none before. The hook looks whether a
+  recovery is open and ends at once when none is. The owner's prompt is a new event of the hook (`UserPromptSubmit`): it
+  only looks for "release recovery" while a recovery is open, and keeps nothing of the text.
 
 ## 1.0.3 — 2026-12-12
 
