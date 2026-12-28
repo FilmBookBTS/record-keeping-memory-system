@@ -70,9 +70,9 @@ _SORT = frozenset("-k -t -S -T --key --field-separator --buffer-size --temporary
 _UNIQ = frozenset("-f -s -w --skip-fields --skip-chars --check-chars".split())
 _DATE = frozenset("-d -r -v --date --reference --rfc-3339".split())
 _DATE_ALL = _DATE | frozenset("-u -R -j -n -I --utc --universal --rfc-email --iso-8601 --".split())
-_SED = frozenset("-e -f -l --expression --file --line-length".split())
-_SED_ALL = frozenset("-e -n -E -r -s -u -z --expression --quiet --silent --regexp-extended --separate --unbuffered "
-                     "--null-data --".split())
+_SED = frozenset(("-e", "--expression"))
+_SED_ALL = _SED | frozenset("-n -E -r -s -u -z --quiet --silent --regexp-extended --separate --unbuffered --null-data "
+                            "--".split())
 _READ = frozenset("-a -d -n -N -p -t -u".split())
 _FIND_WRITES = frozenset("-delete -fprint -fprint0 -fprintf -fls".split())  # what -exec runs is a command of its own
 

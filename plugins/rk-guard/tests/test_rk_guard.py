@@ -6024,7 +6024,8 @@ class TestReg059ReadingCommands(RecoveryCase):
         "xargs -I x echo x < a.txt; xargs -i echo {} < a.txt; xargs --replace echo {} < a.txt",
         "xargs -d x -a a.txt -E y -r -t echo", "xargs --delimiter x --arg-file a.txt --max-chars 500 echo",
         "xargs --max-args 1 --max-procs 2 --no-run-if-empty --verbose --exit echo < a.txt",
-        "xargs --null echo < a.txt; xargs --max-lines echo < a.txt",
+        "xargs --null echo < a.txt; xargs --max-lines echo < a.txt", "find . -name a.txt -print0 | xargs -0 cat",
+        "xargs < a.txt; builtin; exec; nice; time", "/usr/bin/time -p cat a.txt",
         "set -o pipefail -o errexit; set -o nounset; set -o xtrace; set -o verbose; set -o noglob; set -o noclobber",
         "bash --noprofile --posix -c 'cat a.txt'", "sh -c 'cat a.txt'; dash -c 'cat a.txt'; zsh -c 'cat a.txt'",
         # every program that may get any words

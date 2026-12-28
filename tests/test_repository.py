@@ -416,13 +416,18 @@ class TestReg064Release(unittest.TestCase):
         self.assertEqual((said.count(str(synced)), said.count(str(cached)), said.count("the same files as")), (1, 1, 2))
         self.assertNotIn("another", said)
         (cached / "hooks/rk_git.py").write_bytes(b"x")
-        (cached / ".orphaned_at").write_bytes(b"")
         said = self.check(*self.release, code=1)
-        self.assertEqual((said.count("the same files as"), said.count("DIFFERENT")), (1, 1))
-        self.assertIn("Claude Code no longer uses this copy", said)
-        elsewhere = self.home / ".claude"
-        self.assertEqual(self.check(*self.release, code=1, CLAUDE_CONFIG_DIR=str(elsewhere), USERPROFILE="/x"), said)
+        self.assertEqual((said.count("OK "), said.count("DIFFERENT ")), (1, 1))
+        self.assertEqual(self.check(*self.release, code=1, CLAUDE_CONFIG_DIR=str(self.home / ".claude")), said)
         self.assertIn("no installed copy", self.check(*self.release, code=1, CLAUDE_CONFIG_DIR=str(self.tmp)))
+        # Claude Code leaves the old copy behind for some days when it updates a plugin
+        (cached / ".orphaned_at").write_bytes(b"")
+        said = self.check(*self.release)
+        self.assertEqual((said.count("OK "), said.count("DIFFERENT "), said.count("NOT USED ")), (1, 0, 1))
+        self.assertIn("changed: hooks/rk_git.py\n", said)
+        self.assertIn("DIFFERENT ", self.check(*self.release, cached, code=1))  # asked for by name
+        shutil.rmtree(synced)
+        self.assertIn("NOT USED ", self.check(*self.release, code=1))  # no copy that is in use is the release
 
     def test_reg064_an_old_release_is_checked_against_its_tag(self):
         repo = self.home / "repo"

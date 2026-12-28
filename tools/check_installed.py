@@ -4,7 +4,8 @@
 Usage: python3 -I tools/check_installed.py [--release rk-guard-<version>.zip [--sums SHA256SUMS]] [FOLDER ...]
 
 FOLDER is a copy of the plugin: the folder that holds .claude-plugin/ and hooks/. Without one, all copies are checked
-that Claude Code keeps under ~/.claude/plugins (or under CLAUDE_CONFIG_DIR).
+that Claude Code keeps under ~/.claude/plugins (or under CLAUDE_CONFIG_DIR). An update leaves the old copy there for
+some days; it is shown as NOT USED and does not count.
 
 With --release, the files that decide what the plugin does must be those of that ZIP (hooks/rk_build.py says which files
 those are). --sums first looks the ZIP up in the SHA256SUMS of the release. Without --release, a copy is compared with
@@ -70,9 +71,11 @@ def version(manifest):
 
 
 def installed():
+    """(folder, whether Claude Code uses it) for every installed copy."""
     base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     places = (("synced", "*", "rk-guard"), ("cache", "*", "rk-guard", "*"))
-    return [f for place in places for f in sorted(glob.glob(os.path.join(glob.escape(base), "plugins", *place)))]
+    folders = [f for place in places for f in sorted(glob.glob(os.path.join(glob.escape(base), "plugins", *place)))]
+    return [(folder, not os.path.exists(os.path.join(folder, ".orphaned_at"))) for folder in folders]
 
 
 def faults(found, released):
@@ -85,17 +88,7 @@ def faults(found, released):
     return [f"{kind}: {', '.join(printable(p) for p in sorted(paths))}" for kind, paths in kinds if paths]
 
 
-def notes(folder):
-    compiled = sum(name.endswith(".pyc") for place, _, names in os.walk(folder)
-                   if os.path.basename(place) == "__pycache__" for name in names)
-    if compiled:
-        yield (f"not compared: {compiled} compiled file{'s' * (compiled > 1)} in __pycache__ "
-               "(Python makes them again when they are deleted)")
-    if os.path.exists(os.path.join(folder, ".orphaned_at")):
-        yield "Claude Code no longer uses this copy and will delete it"
-
-
-def same(folder, released):
+def same(folder, used, released):
     """Say how a copy differs from the release, or from its own list when none is given. True when it does not."""
     named, against = [], "the release"
     try:
@@ -112,8 +105,14 @@ def same(folder, released):
                    "this is no copy of the plugin"]
     except OSError as error:
         differs = [f"it cannot be read: {printable(error)}"]
-    print(f"{'DIFFERENT' if differs else 'OK':9}  {printable(folder)}")
-    for line in named + (differs or [f"the same files as {against}"]) + list(notes(folder)):
+    lines = named + (differs or [f"the same files as {against}"])
+    compiled = sum(name.endswith(".pyc") for place, _, names in os.walk(folder)
+                   if os.path.basename(place) == "__pycache__" for name in names)
+    if compiled:
+        lines.append(f"not compared: {compiled} compiled file{'s' * (compiled > 1)} in __pycache__ (Python makes them "
+                     "again when they are deleted)")
+    print(f"{'NOT USED' if not used else 'DIFFERENT' if differs else 'OK':9}  {printable(folder)}")
+    for line in lines:
         print("           " + line)
     return not differs
 
@@ -141,13 +140,14 @@ def main(argv=None):
             print(f"           rk-guard {version(content[MANIFEST])}, build {rk_build.digest(released)}")
             if fault:
                 print(f"           an older release: {fault} of its own")
-        folders = a.folder or installed()
-        if not folders:
+        copies = [(folder, True) for folder in a.folder] or installed()
+        if not copies:
             raise Refused("no installed copy of rk-guard found; name its folder")
     except (Refused, OSError, UnicodeDecodeError) as error:
         print("check_installed:", printable(error))
         return 1
-    return 0 if all([same(folder, released) for folder in folders]) else 1
+    answers = [(used, same(folder, used, released)) for folder, used in copies]
+    return 0 if (True, True) in answers and (True, False) not in answers else 1
 
 
 if __name__ == "__main__":
