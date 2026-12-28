@@ -5420,9 +5420,11 @@ class TestReg059RecoveryLock(RecoveryCase):
                            ("mcp__threads__list_events", 0), ("mcp__threads__thread_status", 0),
                            ("mcp__threads__read_thread_and_resolve", 2), ("mcp__threads__unread_thread", 2),
                            ("mcp__threads__mark_read_thread", 2), ("mcp__read_thread__delete", 2),
-                           ("mcp__threads__list_projects", 2)):
+                           ("mcp__threads__list_projects", 2), ("other__threads__read_thread", 2)):
             with self.subTest(tool=tool):
                 self.assertEqual(self.before(tool, {"thread_id": "x"})[0], code)
+        for field in "thread_id session_id id cursor limit order since state full_bodies".split():
+            self.assertEqual(self.before("mcp__threads__read_thread", {field: "x"}), (0, ""), field)
         code, said = self.before("mcp__threads__read_thread", {"thread_id": "x", "archive": True})
         self.assertEqual(code, 2, "a field that nobody knows passes")
         self.assertIn("archive", said)
@@ -5592,7 +5594,8 @@ class TestReg059RecoveryLock(RecoveryCase):
                 "cat records/OTHER.md || cat records/STATE.md", "cat records/STATE.md.bak || cat records/STATE.md",
                 "head -1 records/STATE.md | tr a-z A-Z", "cat records/STATE.md | head -5 > /dev/null",
                 "for f in records/OTHER.md; do cat $f; done", "cat records/[A-R]*.md", "grep -n State records/STATE.md",
-                "cat records/STATE.md >&2", "git show HEAD:records/STATE.md")):
+                "cat records/STATE.md >&2", "git show HEAD:records/STATE.md", "grep State records/STATE.md",
+                "cat records/STATE.md | grep State", "cat records/STATE.md > src/copy; head -1 src/copy")):
             with self.subTest(command=command):
                 kw = {"sid": f"no-{k}"}
                 self.compact(**kw)
@@ -5609,7 +5612,13 @@ class TestReg059RecoveryLock(RecoveryCase):
                 "cat records/{STATE,OTHER}.md", "[ -f records/STATE.md ] && cat records/STATE.md || true",
                 "if [ -f records/STATE.md ]; then cat -n records/STATE.md; fi", "tail -n +1 records/S*.md | cat",
                 "cd src; cat ../records/STATE.md", "cat records/OTHER.md && cat records/STATE.md",
-                "cd src && cd .. && cat records/STATE.md", "{ echo; cat records/STATE.md; } | head -50")):
+                "cd src && cd .. && cat records/STATE.md", "{ echo; cat records/STATE.md; } | head -50",
+                "cat records/STATE.md \"$NOT_SET\"", "cat records/STATE.md $NOT_SET",
+                "cat records/STATE.md; cd \"$NOT_SET\"; cat records/OTHER.md",
+                f"cd \"$NOT_SET\"; cat {self.repo}/records/STATE.md",
+                "[ -n \"$NOT_SET\" ] && cd src; cat records/STATE.md",
+                "cat /*" + str(self.repo)[str(self.repo).index("/", 1):] + "/records/STATE.md",
+                *["tac records/STATE.md"] * bool(shutil.which("tac")))):
             with self.subTest(command=command):
                 kw = {"sid": f"yes-{k}"}
                 self.compact(**kw)
@@ -5630,6 +5639,52 @@ class TestReg059RecoveryLock(RecoveryCase):
             path = str(other / state)
             self.after("Read", {"file_path": path}, {"type": "text", "file": {"filePath": path, "content": "x"}})
             self.assertOpen("re-read " + state)
+
+    def test_reg059_a_line_of_the_record_must_be_in_the_output(self):
+        cat, text = "cat records/STATE.md", self.TEXTS["records/STATE.md"]
+        (self.repo / "records/COPY.md").write_text(text, encoding="utf-8")
+        for k, (record, command, output, counts) in enumerate((
+                (text, cat, text, True), (text, cat, "", False), (text, cat, "Nothing yet\n", False),
+                ("# State\n3 covers are drafted\n", cat, "     2\t3 covers are drafted\n", True),
+                ("# State\n3 covers are drafted\n", cat, "covers are drafted\n", False),
+                # nothing in these can be known again, so the name has to do
+                ("", cat, "", True), ("ab\n", cat, "", True), ("-----\n", cat, "", True),
+                # all of it stands in another file of the same call too
+                (text, "cat records/COPY.md records/STATE.md", "", False),
+                (text, "cat records/COPY.md records/STATE.md", text * 2, True),
+                (text, f"ssh box cat {self.repo}/records/STATE.md", text, False))):
+            with self.subTest(record=record, command=command, output=output):
+                kw = {"sid": f"line-{k}"}
+                (self.repo / "records/STATE.md").write_text(record, encoding="utf-8")
+                self.compact(**kw)
+                self.read("records/REGRESSIONS.md", **kw)
+                self.after("Bash", {"command": command}, {"stdout": output, "stderr": "", "interrupted": False}, **kw)
+                (self.assertOver if counts else self.assertOpen)(**kw)
+
+    def test_reg059_a_sign_in_a_name_stands_for_a_part_of_it(self):
+        """* never goes into a folder."""
+        own = "records/workstreams/store/STATE.md"
+        (self.repo / own).parent.mkdir(parents=True)
+        (self.repo / own).write_text(self.TEXTS["records/STATE.md"], encoding="utf-8")
+        kw = {"env": {"RK_WORKSTREAM_SCOPE": "store"}}
+        self.compact(**kw)
+        self.show("cat records/* 2>/dev/null", **kw)
+        self.assertOpen("re-read " + own, **kw)
+        self.show("cat records/*/*/S*.md", **kw)
+        self.assertOver(**kw)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a named pipe")
+    def test_reg059_the_hook_never_waits_for_a_pipe(self):
+        os.mkfifo(self.repo / "pipe")
+        self.compact()
+        self.read("records/REGRESSIONS.md")
+        text = self.TEXTS["records/STATE.md"]
+        call = threading.Thread(target=self.after, daemon=True, args=(
+            "Bash", {"command": "cat pipe records/STATE.md"}, {"stdout": text, "stderr": "", "interrupted": False}))
+        call.start()
+        call.join(20)
+        self.assertFalse(call.is_alive(), "it waits")
+        self.assertOver()
 
     def test_reg059_text_that_claude_did_not_get_does_not_count(self):
         def told(out):
@@ -5772,7 +5827,9 @@ class TestReg059RecoveryLock(RecoveryCase):
         prompts = [(p, self.CLOUD, False) for p in (
             phrase, relay, note, inside, quoted, real, f'<wake reason="mention">{real}', f"{note}\n{phrase}",
             f'<wake reason="x">{real}</wake><wake reason="mention">{real}</wake>',
-            f'<note><wake reason="mention">{real}</wake></note>')]
+            f'<note><wake reason="mention">{real}</wake></note>',
+            f'<wake reason="mention"><relay>{real}</relay></wake>',
+            '<wake reason="mention">' + real.replace("</", "<b>x</b></") + "</wake>")]
         prompts += [(f'@"/root/.claude/uploads/x/y.txt" <wake reason="mention">{real}</wake>\n<untrusted-uploads '
                      'nonce="1">y.txt</untrusted-uploads>', self.CLOUD, True)]
         prompts += [(p, self.LOCAL, True) for p in (
@@ -5828,9 +5885,15 @@ class TestReg059RecoveryLock(RecoveryCase):
         text = self.LOST.format("reload the skill retired:old-skill", "it")
         self.assertEqual(stop("The page is drafted.")[0], 2)
         self.assertEqual(stop(text), (0, ""))
-        code, said = stop(text)
-        self.assertEqual(code, 2)
-        self.assertIn("already", said)
+        # a program that writes is not the owner, and the text about a selection in an editor is not their answer
+        for prompt, again in (("", False), ("<task-notification>done</task-notification>", True),
+                              ("  <ide_selection>x</ide_selection>  <other>x</other>", True), ("Why?", False)):
+            with self.subTest(prompt=prompt):
+                if prompt:
+                    self.fire("UserPromptSubmit", prompt=prompt, **kw)
+                    code, said = stop(text)
+                    self.assertEqual(code, 2 if again else 0, said)
+                self.assertIn("already", stop(text)[1])
         self.fire("UserPromptSubmit", prompt="release recovery", **kw)
         self.assertEqual(stop("The page is drafted."), (0, ""))
 
