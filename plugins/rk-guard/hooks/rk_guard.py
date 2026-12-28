@@ -3744,7 +3744,7 @@ def match_done_items(text: str, cwd: str, scope: str | None) -> tuple:
     in_scope = [it for it in items if scope is None or it["origin"] in ("shared", scope)]
     for it in in_scope:
         if it["id"] and re.search(r"(?<![A-Za-z0-9-])" + re.escape(it["id"]) + r"(?![A-Za-z0-9-]|-\d)", text):
-            blocking.append((it["id"], f"DONE item {it['id']} ({it['origin']})"))
+            blocking.append((it["id"], f"{it['id']} ({it['origin']})"))
     named = {b[0] for b in blocking}
     for it in in_scope:
         if it["id"] in named:
@@ -3755,7 +3755,7 @@ def match_done_items(text: str, cwd: str, scope: str | None) -> tuple:
             owners = [o for o in items if any(x.lower() == a.lower() for x in o["aliases"])]
             label = it["id"] or a
             if it["id"] and len(owners) == 1 and (scope or it["origin"] == "shared"):
-                blocking.append((label, f"'{a}' = DONE item {it['id']} ({it['origin']})"))
+                blocking.append((label, f"'{a}' = {it['id']} ({it['origin']})"))
             else:
                 why = ("no structured item ID" if not it["id"] else
                        "shared by " + ", ".join(sorted({f"{o['id'] or '?'} ({o['origin']})" for o in owners}))
