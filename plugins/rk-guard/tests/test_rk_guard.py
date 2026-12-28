@@ -6710,6 +6710,179 @@ class TestReg074RecordsFolder(RecoveryCase):
         self.assertOver(**kw)
 
 
+# ------------------------------------------------------------- REG-064: which build of the plugin is this
+
+class TestReg064Builds(unittest.TestCase):
+    """REG-064: two builds with the same version number can be told apart. The build is the SHA-256 of a list with one
+    line for each file that decides what the plugin does: "<SHA-256>  <path>", sorted by path. A release carries that
+    list as FILES.sha256, so that a copy that was changed can say so."""
+
+    RUNS = (".claude-plugin", "hooks", "skills", "validator")
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rk_guard_build_"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.plugin = self.tmp / "rk-guard"
+        for name in self.RUNS:
+            shutil.copytree(HOOK_SCRIPT.parent.parent / name, self.plugin / name,
+                            ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+        (self.tmp / "with" / "records").mkdir(parents=True)
+        (self.tmp / "with" / "records" / "STATE.md").write_text("# State\n", encoding="utf-8")
+        (self.tmp / "without").mkdir()
+
+    def files(self):
+        return sorted(p.relative_to(self.plugin).as_posix() for name in self.RUNS
+                      for p in (self.plugin / name).rglob("*") if p.is_file() and p.suffix != ".pyc")
+
+    def listing(self):
+        return "".join(f"{hashlib.sha256((self.plugin / path).read_bytes()).hexdigest()}  {path}\n"
+                       for path in self.files())
+
+    def release(self):
+        """Makes the copy one that came from a release."""
+        (self.plugin / "FILES.sha256").write_text(self.listing(), encoding="utf-8")
+
+    def write(self, path, text="x\n"):
+        (self.plugin / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.plugin / path).write_text(text, encoding="utf-8")
+
+    def build(self):
+        p = subprocess.run([sys.executable, str(self.plugin / "hooks" / "rk_guard.py"), "--compat"], timeout=15,
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout).get("build", {})
+
+    def note(self, folder="with", source="startup", **env):
+        """What SessionStart tells Claude."""
+        given = {"hook_event_name": "SessionStart", "source": source, "session_id": "s64", "cwd": str(self.tmp / folder)}
+        env = {"RK_STATE_DIR": str(self.tmp / "state"), "RK_MARKER_PATH": str(self.tmp / "no-marker"), **env}
+        with unittest.mock.patch.dict(globals(), HOOK_SCRIPT=self.plugin / "hooks" / "rk_guard.py"):
+            code, out, err = run_hook(given, given["cwd"], env)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+
+    def test_reg064_the_build_is_the_digest_of_the_list(self):
+        build = self.build()
+        self.assertEqual(build, {"digest": hashlib.sha256(self.listing().encode()).hexdigest(),
+                                 "files": len(self.files()), "release_list": False, "differs": []})
+        self.release()
+        self.assertEqual(self.build(), {**build, "release_list": True})
+        self.assertEqual(hashlib.sha256((self.plugin / "FILES.sha256").read_bytes()).hexdigest(), build["digest"])
+
+    def test_reg064_every_change_of_what_runs_gives_another_build(self):
+        self.release()
+        builds = {self.build().get("digest")}
+
+        def another(*paths):
+            with self.subTest(paths=paths):
+                build = self.build()
+                self.assertEqual((build.get("release_list"), build.get("differs")), (True, sorted(paths)))
+                self.assertNotIn(build.get("digest"), builds)
+                builds.add(build.get("digest"))
+
+        for path in self.files():
+            before = (self.plugin / path).read_bytes()
+            (self.plugin / path).write_bytes(before + b"\n")
+            another(path)
+            (self.plugin / path).write_bytes(before)
+        # what Claude Code would load, or what Python would find first
+        for path in (".mcp.json", ".lsp.json", "settings.json", "agents/x.md", "commands/x.md", "monitors/monitors.json",
+                     "bin/git", "hooks/extra.py", "hooks/rk_git.pyc", "hooks/tests/x", "hooks/README.md", "notes.txt",
+                     "skills/more/SKILL.md", "skills/__pycache__/SKILL.md", "skills/.in_use/SKILL.md",
+                     "skills/.DS_Store/SKILL.md", "hooks/a\nb", "hooks/a\\nb"):
+            self.write(path)
+            another(path)
+            (self.plugin / path).unlink()
+        skill = "skills/roast/SKILL.md"
+        (self.plugin / skill).rename(self.tmp / "SKILL.md")
+        another(skill)
+        (self.tmp / "SKILL.md").rename(self.plugin / skill)
+        # the same text now, but it can change outside of the plugin
+        for path in ("hooks/rk_shell.py", "skills/roast"):
+            (self.plugin / path).rename(self.tmp / "moved")
+            (self.plugin / path).symlink_to(self.tmp / "moved")
+            another(path, *[skill] * (path == "skills/roast"))
+            (self.plugin / path).unlink()
+            (self.tmp / "moved").rename(self.plugin / path)
+        os.mkfifo(self.plugin / "hooks" / "pipe")  # reading it would wait for ever
+        another("hooks/pipe")
+
+    def test_reg064_what_does_not_run_does_not_count(self):
+        self.release()
+        first = self.build()
+        self.assertTrue(first)
+        for path in ("README.md", "REGRESSIONS.md", "LICENSE", "tests/test_x.py", "tests/deep/x", ".in_use/123",
+                     ".orphaned_at", ".DS_Store", "skills/.DS_Store", "hooks/__pycache__/x.cpython-38.pyc"):
+            self.write(path)
+            with self.subTest(path=path):
+                self.assertEqual(self.build(), first)
+
+    def test_reg064_a_damaged_list_is_no_proof(self):
+        good = self.listing()
+        lines = good.splitlines(True)
+        paths = self.files()
+        for name, text, differs in (
+                ("empty", "", paths), ("no list", "hello\n", ["FILES.sha256"]), ("cut off", good[:-3], ["FILES.sha256"]),
+                ("one line less", "".join(lines[1:]), paths[:1]), ("one line twice", good + lines[0], ["FILES.sha256"]),
+                ("another digest", "0" * 64 + good[64:], paths[:1]),
+                ("one more file", good + "0" * 64 + "  z.py\n", ["z.py"])):
+            with self.subTest(name):
+                (self.plugin / "FILES.sha256").write_text(text, encoding="utf-8")
+                build = self.build()
+                self.assertEqual((build.get("release_list"), build.get("differs")), (True, differs))
+        (self.plugin / "FILES.sha256").write_bytes(b"\xff\xfe\n")
+        self.assertEqual(self.build().get("differs"), ["FILES.sha256"])
+
+    def test_reg064_the_session_note_names_the_build(self):
+        version = re.search(r'^HOOK_VERSION = "(.+)"', HOOK_SCRIPT.read_text(encoding="utf-8"), re.M).group(1)
+        named = f"rk-guard {version}, build {hashlib.sha256(self.listing().encode()).hexdigest()[:12]}"
+        for folder, gates in (("with", "Reply gates: ON"), ("without", "Reply gates: OFF")):
+            for source in ("startup", "resume", "clear"):
+                with self.subTest(folder=folder, source=source):
+                    said = self.note(folder, source)
+                    self.assertIn(named + " (no FILES.sha256 to compare it with). " + gates, said)
+        self.release()
+        self.assertIn(named + ". Reply gates: ON", self.note())
+        self.assertIn(named + ". Reply gates: OFF", self.note("without"))
+        for number, path in enumerate(("hooks/rk_git.py", "hooks/rk_reads.py", "validator/rk_validate.py")):
+            self.write(path)
+            said = self.note("without")
+            self.assertNotIn(named, said)
+            more = f" and {number} more" if number else ""
+            self.assertIn(f". CHANGED since it was released: hooks/rk_git.py{more}. Tell the owner. Reply", said)
+
+    def test_reg064_the_session_note_stays_short(self):
+        """At most 1000 characters (REG-014), and nothing is cut off, in the longest case."""
+        self.release()
+        self.write("agents/" + "very-long-name/" * 12 + "x.md")
+        self.write("skills/more/SKILL.md")
+        scope = "a" * 64
+        (self.tmp / "with" / "records" / "workstreams" / scope).mkdir(parents=True)
+        for host in ("codex-cli", "some-other-host"):
+            said = self.note(RK_WORKSTREAM_SCOPE=scope, RK_HOST=host)
+            with self.subTest(host=host, said=said):
+                self.assertEqual(said.count(scope), 2)
+                self.assertIn("CHANGED since", said)
+                self.assertIn("very-long-name/x.md and 1 more. Tell the owner.", said)
+                self.assertIn("(REG-055)", said)
+                self.assertIn("[rk-guard host]", said)
+                self.assertLess(len(said), 1000)
+
+    def test_reg064_a_build_that_cannot_be_read_stops_nothing(self):
+        (self.plugin / "FILES.sha256").mkdir()
+        self.assertIn(", build unknown (IsADirectoryError: FILES.sha256). Reply gates: ON", self.note())
+        self.assertEqual(self.build(), {"error": "(IsADirectoryError: FILES.sha256)"})
+        (self.plugin / "FILES.sha256").rmdir()
+        # a folder that is no plugin may hold anything, so it is not read
+        (self.plugin / ".claude-plugin" / "plugin.json").rename(self.tmp / "plugin.json")
+        self.assertIn(", build unknown (FileNotFoundError: plugin.json).", self.note())
+        (self.tmp / "plugin.json").rename(self.plugin / ".claude-plugin" / "plugin.json")
+        (self.plugin / "hooks" / "rk_build.py").rename(self.tmp / "rk_build.py")
+        for folder in ("with", "without"):
+            self.assertIn(", build unknown (FileNotFoundError: rk_build.py). Reply gates: O", self.note(folder))
+        self.assertEqual(self.build(), {"error": "(FileNotFoundError: rk_build.py)"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
