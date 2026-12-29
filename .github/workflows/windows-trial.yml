@@ -41,7 +41,7 @@ jobs:
           python -I trial/probe.py ..\old\plugins\rk-guard
 
   suites:
-    if: contains(github.event.head_commit.message, "[suites]")
+    if: contains(github.event.head_commit.message, '[suites]')
     name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 90
