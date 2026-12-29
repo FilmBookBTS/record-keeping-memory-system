@@ -45,7 +45,7 @@ mean that nothing gets past: the sections below say for each check what it does 
 | Nothing is kept only in a chat or a summary, and a worker acts only on its own approved part | **guidance** | The `record-keeping` skill, the project instructions, `REVIEW.md` | |
 | Everything, in a chat with only the skills of `chat-edition/` | **guidance** | No hook runs there | |
 | The hook in [ordinary Claude chats](COMPATIBILITY.md#ordinary-claude-chats) | **unverified** | Accounts with the unified Claude experience | |
-| The hook on [Windows](COMPATIBILITY.md#python-and-operating-systems) | **unverified** | It needs Git for Windows or WSL | |
+| The hook on [Windows](COMPATIBILITY.md#windows) | **experimental** | Not supported yet: it does not read commands for PowerShell | |
 | The context of a worker thread holds nothing of another workstream | **unverified** | [The host puts it together](#the-go-protocol-what-is-and-is-not-isolated-codex-35), and no hook sees it | |
 | Codex CLI | **experimental** | [What is known](COMPATIBILITY.md) | |
 
@@ -223,8 +223,8 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 - A command that comes out of a `$(...)` which may print nothing or stop half-way:
   `bash -c "$(test -f x && echo 'git push origin main')"`, or one that `set -e` or `set -u` ends early.
 - Aliases, functions and variables from the start files of your own shell, and aliases defined in `gh`.
-- Claude Code's `PowerShell` tool on Windows. Without Git Bash the hooks cannot start there at all
-  ([how the hooks start](#how-the-hooks-start-reg-065)).
+- Claude Code's `PowerShell` tool, which Claude usually takes on Windows. So
+  [Windows isn't supported yet](COMPATIBILITY.md#windows).
 - A program that pushes by itself (`jj git push`, a release tool), and command strings given to a program it does not
   know (`parallel`, `tmux send-keys`).
 - `git $COMMAND`, `gh $COMMAND` and `curl $URL` when nothing else in the call says what they do.
@@ -512,9 +512,9 @@ Claude Code gives the hook 25 seconds. When they are over it stops the hook and 
 **What it does not do.**
 
 - On Windows, Claude Code starts hooks with the shell of Git for Windows, and with PowerShell when that is missing
-  ([its documentation](https://code.claude.com/docs/en/hooks), read on 2026-12-28). PowerShell has no `sh`, so every tool
-  call should be refused there, with an error of PowerShell and not with the explanation above. None of it was tried on
-  Windows.
+  ([its documentation](https://code.claude.com/docs/en/hooks), read on 2026-12-28). With Git for Windows they started
+  ([what was tried](COMPATIBILITY.md#windows)). PowerShell has no `sh`, so without it every tool call should be refused, with
+  an error of PowerShell and not with the explanation above. That was not tried.
 - `RK_GUARD_MODE=off` and `observe` also switch off the refusal without Python.
 - Python runs a compiled copy of the hook from `hooks/__pycache__/`. It compiles again when the time or the size of the
   file is another one, so a file that was changed and has the old time and the old size runs in its old form. The check
