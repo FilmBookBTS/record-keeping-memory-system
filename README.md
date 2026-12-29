@@ -226,7 +226,7 @@ The install command above was run on Linux on 2026-12-28 with Claude Code 2.1.35
 ### Use it in Claude chats (no coding)
 
 > [!NOTE]
-> **Tested so far (interim):** in simulation only, with headless Claude Code, one model and invented data. The skill loaded when it should in 68 of 75 runs in a project with a records repository and in 51 of 75 runs with only a `RECORDS.md`, and in 0 of 55 runs where it should not. It has not been tested in the live Claude app. PENDING: final results from the release check.
+> **Tested so far:** in simulation only, with headless Claude Code, one model and invented data. The skill loaded when it should in 68 of 75 runs in a project with a records repository and in 51 of 75 runs with only a `RECORDS.md`, and in 0 of 55 runs where it should not. It has not been tested in the live Claude app.
 
 This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in a folder on your computer that you connect in Claude Desktop.
 
