@@ -5670,6 +5670,29 @@ class TestReg067OneWayDoors(unittest.TestCase):
                 self.assertEqual(self.hook(command, **env)[0], 0)
                 self.assertEqual(marker.exists(), asks)
 
+    def test_reg067_a_long_row_of_folder_changes_is_read_in_time(self):
+        """Each "cd a" goes one folder deeper, into folders that are not there. For every command the reader looked for
+        the last folder that is there, step by step, so a few thousand of them took longer than Claude Code waits."""
+        reader = _load_git_reader()
+        for step in ("cd a; ", "cd a && ", "pushd a; "):
+            with self.subTest(step=step):
+                start = time.process_time()
+                call = reader.Call(step * 3000 + "git push origin main", str(self.tmp / "topic"), self.env)
+                self.assertEqual([d.kind for d in call.doors()], ["push"])
+                self.assertLess(time.process_time() - start, 4)
+
+    def test_reg067_the_search_for_a_folder_that_is_there_ends(self):
+        """Nothing is around "gone", nor around a Windows drive that is not there: each is its own last parent. The
+        search upwards went on until Claude Code stopped the hook and refused the call."""
+        code = ("import os, sys; sys.path.insert(0, sys.argv[1]); import rk_git; print([door.kind for door in "
+                "rk_git.Call('cd a; git push origin main', 'gone', os.environ).doors()])")
+        try:
+            p = subprocess.run([sys.executable, "-B", "-c", code, str(GIT_READER.parent)], cwd=str(self.tmp),
+                               env=self.env, capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            self.fail("the search does not end")
+        self.assertEqual(p.stdout.strip(), "['push']", p.stderr)
+
 
 # ------------------------------------------------------------------------------- the commit gate (hooks/rk_commit.py)
 
