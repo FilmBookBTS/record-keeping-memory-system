@@ -1,0 +1,55 @@
+# A trial on a throwaway branch: how do the hooks and the tests of rk-guard behave on Windows? Not a part of rk-guard, and
+# never meant for the main branch.
+
+name: Windows trial
+
+on:
+  push:
+    branches: ["claude/windows-trial-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-trial
+  cancel-in-progress: true
+
+jobs:
+  look:
+    name: Hooks on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Start the hooks as Claude Code does
+        shell: pwsh
+        run: python -I trial/probe.py
+
+  suites:
+    name: ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["plugin 0", "plugin 1", "plugin 2", "plugin 3", "starter 0", "repository 0"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Git identity for the throwaway test repositories
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Tests, one class after the other
+        run: bash trial/suites.sh ${{ matrix.part }}

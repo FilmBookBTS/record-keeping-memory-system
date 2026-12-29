@@ -1,0 +1,159 @@
+"""Tries the hooks of rk-guard on this computer the way Claude Code starts them there: the command of hooks.json, through
+bash, with the event as UTF-8 on stdin. Prints one line for each case. A throwaway file of a trial, not a part of rk-guard."""
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PLUGIN = ROOT / "plugins" / "rk-guard"
+WINDOWS = os.name == "nt"
+BASH = r"C:\Program Files\Git\bin\bash.exe" if WINDOWS else shutil.which("bash")
+HOOKS = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+TMP = Path(os.path.realpath(tempfile.mkdtemp(prefix="rk_trial_")))
+HOME = TMP / "home"
+HOME.mkdir()
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("RK_", "CLAUDE", "PYTHON", "GIT_"))}
+ENV.update(HOME=str(HOME), USERPROFILE=str(HOME), CLAUDE_CODE_ENTRYPOINT="cli")
+odd, times = [], []
+
+
+def git(folder, *words):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *words], cwd=str(folder), env=ENV,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
+
+
+def fire(event, plugin=None, env=None, sid="s1", cwd=None, **fields):
+    given = {"hook_event_name": event, "session_id": sid, "cwd": str(cwd or TMP), **fields}
+    command = HOOKS[event][0]["hooks"][0]["command"]
+    began = time.monotonic()
+    p = subprocess.run([BASH, "-c", command], input=json.dumps(given, ensure_ascii=False).encode("utf-8"), capture_output=True,
+                       cwd=str(TMP), env={**ENV, "CLAUDE_PLUGIN_ROOT": str(plugin or PLUGIN), **(env or {})}, timeout=120)
+    times.append(time.monotonic() - began)
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
+def case(name, got, code, word=""):
+    rc, out, err = got
+    good = rc == code and word in out + err
+    if not good:
+        odd.append(name)
+    said = " ".join((err.strip().splitlines() or out.strip().splitlines() or [""])[-1 if "Traceback" in err else 0].split())
+    print(f"{'as intended' if good else 'ODD        '} | {name} | exit {rc}{'' if rc == code else f', wanted {code}'} | {said[:170]}", flush=True)
+
+
+def bash(name, command, code, word="", **kw):
+    case(name, fire("PreToolUse", tool_name="Bash", tool_input={"command": command}, **kw), code, word)
+
+
+def msys(path):
+    """The spelling of a path in Git Bash: /c/Users/me for C:\\Users\\me."""
+    text = str(path).replace("\\", "/")
+    return re.sub(r"^([A-Za-z]):", lambda m: "/" + m[1].lower(), text)
+
+
+print("computer:", sys.platform, sys.version.split()[0], "| bash:", BASH)
+print("programs that bash finds:", " ".join(subprocess.run([BASH, "-c", "command -v sh python3 python py git"], env=ENV,
+                                                          capture_output=True, text=True).stdout.split()))
+
+print("\n== start and ordinary calls")
+case("the session starts", fire("SessionStart", source="startup"), 0)
+bash("a command that only looks", "git status", 0)
+for name, plugin in (("backslashes", str(PLUGIN)), ("slashes", str(PLUGIN).replace("\\", "/")), ("Git Bash", msys(PLUGIN))):
+    bash(f"the plugin's folder written with {name}", "git push origin main", 2, "ONE_WAY_DOOR_PUSH", plugin=plugin)
+bash("a force push", "git push --force origin topic", 2, "ONE_WAY_DOOR_PUSH")
+bash("a merge", "gh pr merge 3", 2, "ONE_WAY_DOOR_MERGE")
+bash("a merge through the API", "gh api -X PUT repos/o/r/pulls/3/merge", 2, "ONE_WAY_DOOR_MERGE")
+bash("rm of everything", "rm -rf /", 2, "ONE_WAY_DOOR_RM")
+bash("rm of the drive, Git Bash", "rm -rf /c", 2, "ONE_WAY_DOOR_RM")
+bash("rm of the drive, slashes", "rm -rf C:/", 2, "ONE_WAY_DOOR_RM")
+
+print("\n== letters beyond ASCII")
+for text in ("plain words", "He said \u201cyes\u201d to it \u2013 twice", "Z\u00fcrich", "\u65e5\u672c\u8a9e \U0001f389", "\u0141\u00f3d\u017a \u010d\u00e1rka"):
+    ti = {"file_path": str(TMP / "a.txt"), "content": text}
+    case(f"Write: {text.encode('unicode_escape').decode()}", fire("PreToolUse", tool_name="Write", tool_input=ti), 0)
+    case(f"message: {text.encode('unicode_escape').decode()}",
+         fire("PreToolUse", tool_name="mcp__hearthbot__post_message", tool_input={"text": text}), 0)
+bash("a push behind such letters", "echo \u201cdone\u201d; git push origin main", 2, "ONE_WAY_DOOR_PUSH")
+
+print("\n== folders: here a branch of its own, there main")
+here, there = TMP / "here", TMP / "there"
+for folder in (here, there):
+    folder.mkdir()
+    git(folder, "init", "-q", "-b", "main")
+    git(folder, "commit", "-q", "--allow-empty", "-m", "x")
+    git(folder, "remote", "add", "origin", "https://github.com/o/r.git")
+git(here, "switch", "-q", "-c", "topic")
+bash("a plain push on a branch of its own", "git push", 0, cwd=here)
+bash("a plain push on main", "git push", 2, "ONE_WAY_DOOR_PUSH", cwd=there)
+bash("the event's folder in the spelling of Git Bash", "git push", 2, "ONE_WAY_DOOR_PUSH", cwd=msys(there))
+for name, path in (("backslashes", str(there)), ("slashes", str(there).replace("\\", "/")), ("Git Bash", msys(there)), ("relative", "../there")):
+    bash(f"cd to main, {name}", f"cd '{path}' && git push", 2, "ONE_WAY_DOOR_PUSH", cwd=here)
+    bash(f"git -C main, {name}", f"git -C '{path}' push", 2, "ONE_WAY_DOOR_PUSH", cwd=here)
+for name, path in (("backslashes", str(here)), ("slashes", str(here).replace("\\", "/")), ("Git Bash", msys(here)), ("relative", "../here")):
+    bash(f"cd to the branch, {name}", f"cd '{path}' && git push", 0, cwd=there)
+
+print("\n== records check before a commit")
+book = TMP / "book"
+shutil.copytree(ROOT / "starter-template", book)
+git(book, "init", "-q", "-b", "topic")
+git(book, "add", "-A")
+git(book, "commit", "-q", "-m", "x")
+(book / "notes.txt").write_text("x\n", encoding="utf-8")
+git(book, "add", "-A")
+bash("a commit with good records", "git commit -m x", 0, cwd=book)
+for name, path in (("slashes", str(book).replace("\\", "/")), ("Git Bash", msys(book))):
+    bash(f"the same from another folder, {name}", f"cd '{path}' && git commit -m x", 0, cwd=here)
+book_file = book / "records" / "REGISTRY.md"
+book_file.write_bytes(book_file.read_bytes() + b"- one more line\n")
+git(book, "add", "-A")
+bash("a commit with a file that has another checksum", "git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=book)
+for name, path in (("slashes", str(book).replace("\\", "/")), ("Git Bash", msys(book))):
+    bash(f"the same from another folder, {name}", f"cd '{path}' && git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=here)
+
+print("\n== a compaction")
+write = {"tool_name": "Write", "tool_input": {"file_path": str(book / "a.txt"), "content": "x"}}
+skill = {"tool_name": "Skill", "tool_input": {"skill": "rk-guard:record-keeping"}}
+kw = {"sid": "s2", "cwd": book}
+fire("SessionStart", source="startup", **kw)
+fire("PostToolUse", tool_response={"success": True, "commandName": "rk-guard:record-keeping"}, **skill, **kw)
+case("before the compaction", fire("PreCompact", trigger="auto", **kw), 0, "State saved")
+case("after it", fire("SessionStart", source="compact", **kw), 0, "ompact")
+case("a file cannot be written", fire("PreToolUse", **write, **kw), 2, "COMPACTION_RELOAD_LOCK")
+case("a skill can be loaded", fire("PreToolUse", **skill, **kw), 0)
+fire("PostToolUse", tool_response={"success": True, "commandName": "rk-guard:record-keeping"}, **skill, **kw)
+for name in ("REGISTRY.md", "REGRESSIONS.md", "WORK_LEDGER.csv"):
+    path = book / "records" / name
+    read = {"tool_name": "Read", "tool_input": {"file_path": str(path)}}
+    case(f"{name} can be read", fire("PreToolUse", **read, **kw), 0)
+    fire("PostToolUse", tool_response={"type": "text", "file": {"filePath": str(path), "content": "x"}}, **read, **kw)
+case("the reply needs the notice", fire("Stop", last_assistant_message="All done.", **kw), 2, "RK_GUARD[")
+case("a file can be written again", fire("PreToolUse", **write, **kw), 0)
+
+print("\n== a reply at the end of a turn")
+case("a reply with an open question that was not checked", fire("Stop", sid="s3", cwd=book, last_assistant_message=(
+    "The next step is still open: should I publish?")), 2, "RK_GUARD[")
+
+print("\n== without a Python")
+bare = {"PATH": os.pathsep.join(p for p in ENV.get("PATH", ENV.get("Path", "")).split(os.pathsep)
+                                if not re.search(r"python|WindowsApps", p, re.I) and not (Path(p) / "py.exe").exists())} if WINDOWS else {}
+if WINDOWS:
+    ENV.pop("Path", None)
+    left = subprocess.run([BASH, "-c", "command -v python3 python py"], env={**ENV, **bare}, capture_output=True, text=True).stdout.split()
+    print("still found:", left)
+    case("a call without a Python", fire("PreToolUse", tool_name="Bash", tool_input={"command": "ls"}, env=bare), 2 if not left else 0,
+         "NO_PYTHON" if not left else "")
+
+print("\n== what is left behind")
+for path in sorted(HOME.rglob("*")):
+    if path.is_file():
+        print("  ", path.relative_to(HOME), path.stat().st_size)
+print(f"\ntime of a call: median {statistics.median(times) * 1000:.0f} ms, longest {max(times) * 1000:.0f} ms, {len(times)} calls")
+print(f"{len(odd)} of the cases are not as intended" + "".join(f"\n  - {name}" for name in odd))
+shutil.rmtree(TMP, ignore_errors=True)
