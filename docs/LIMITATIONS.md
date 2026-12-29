@@ -450,7 +450,9 @@ plain text before a tool call is invisible to the hook: no call waits for it, an
 **One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts: in the
 sessions that were looked at, Claude Code kept those messages word for word. It does not promise that in writing, and
 another version may do it differently. When the hook did not see a compaction begin in the last 15 minutes, it asks for
-everything and says why. The longest of 115 compactions that were measured took six and a half minutes.
+everything and says why. Of 145 compactions that were measured, the longest took less than ten minutes from its first
+signal to its last. Claude Code can write the summary ahead, while the work goes on, so a session that rests in between
+can take longer. Everything is asked for again then.
 
 **What it does not see.**
 

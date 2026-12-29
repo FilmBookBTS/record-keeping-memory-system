@@ -4305,7 +4305,7 @@ def match_done_items(text: str, cwd: str, scope: str | None) -> tuple:
 # What is not one record with a name -> how Claude and the owner read it.
 RECORDS_SPOKEN = {"thread:": "the Standing Records Thread", "records:any": "records/"}
 SAME_EVENT_S = 60          # an event that comes again within this time is the same one
-COMPACTION_MAX_S = 900     # one that began longer ago is not the one that ends now (the longest measured: 394 seconds)
+COMPACTION_MAX_S = 900     # one that began longer ago is not the one that ends now (the longest of 145: 579 seconds)
 
 
 def required_records(cwd: str, scope: str | None) -> list:
@@ -4436,8 +4436,8 @@ def end_compaction(st: dict, cwd: str, scope: str | None, session_id: str, agent
     st["compaction_began_utc"], st["compaction_ended_utc"] = None, utc_iso()
     if not seen:
         begin_recovery(st, cwd, scope, f"rk-guard did not see a compaction begin in the last {COMPACTION_MAX_S // 60} "
-                                       "minutes (the PreCompact hook did not run, or could not save), so it asks for "
-                                       "everything again.")
+                                       "minutes (the PreCompact hook did not run, could not save, or ran before "
+                                       "that), so it asks for everything again.")
         log_audit({"action": "RECOVERY_REOPENED", "session_id": session_id, "agent_id": agent_id,
                    "records_required": st["records_required"]})
 
