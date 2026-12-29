@@ -4031,7 +4031,11 @@ class TestReg072WholeSentences(unittest.TestCase):
                              (f"I merged PR 1 in backend {note} and PR 2.",
                               f"PR 1 {note} in backend is merged, and so is PR 2."))
         self._only_when_true("...M", (f"I merged PR 1 here {note} and PR 2 in backend.",))
-        self._only_when_true("....", (f"I merged PR 1 here and PR 2 in backend {note}.",))
+        self._only_when_true("....", (f"I merged PR 1 here and PR 2 in backend {note}.",
+                                      f"I merged PR 1 (backend) and PR 2 {note}.", f"Merged: PR 1 (backend), PR 2 {note}.",
+                                      f"PR 1 (backend) and PR 2 {note} are merged."))
+        self._only_when_true("..M.", (f"I merged PR 2 {note} and PR 1 (backend).",
+                                      f"PR 1 (backend) is merged, and PR 2 {note} is next."))
 
     def test_reg072_each_line_of_a_list_keeps_its_own_repository(self):
         self._checkout()
@@ -4163,6 +4167,28 @@ class TestReg072WholeSentences(unittest.TestCase):
             facts = self._facts(passed=passed, failed=failed, pending=pending)
             self._table(facts, passed < 3, texts)
             self._table(facts, failed != 1, ("2 of 3 checks passed on PR 1 (failed: 1).",))
+
+    def test_reg072_a_count_of_zero_is_a_claim_too(self):
+        pending = ("CI on PR 1: pending: 0.", "CI on PR 1: queued: 0.", "CI on PR 1: running: 0.", "CI: pending: 0",
+                   "CI (queued: 0) on PR 1.")
+        failing = ("CI on PR 1: failing: 0.", "CI: failing: 0", "PR 1: failing: 0", "CI (failing: 0) on PR 1.")
+        self._table({}, True, pending + failing)
+        for passed, failed, waiting in ((3, 0, 0), (2, 1, 0), (2, 0, 1)):
+            facts = self._facts(passed=passed, failed=failed, pending=waiting)
+            self._table(facts, waiting > 0, pending)
+            self._table(facts, failed > 0, failing)
+            self._table(facts, passed < 3, ("CI is green on PR 1 (failing: 0, pending: 0).",))
+        self._table({}, False, ("Tests: failing: 0", "The queue: pending: 0"))
+
+    def test_reg072_a_list_of_bare_numbers_is_read_in_time(self):
+        """The space behind each comma could be read in two ways, so every number doubled the time."""
+        for sign in ("", "#"):
+            numbers = ", ".join(sign + str(n) for n in range(1, 25))
+            with self.subTest(sign=sign):
+                start = time.process_time()
+                self._hook().check_live_claims(f"I merged PRs {numbers} today, PR 27, the docs fix, are open.", {},
+                                               str(self.tmp))
+                self.assertLess(time.process_time() - start, 1)
 
     def test_reg072_long_lists_are_read_in_time(self):
         hook, facts = self._hook(), self._two_repos("MMMM")
@@ -9406,6 +9432,11 @@ class TestReg068EveryFinding(RecoveryCase):
         "Please finish the copy, the banner and the photos, not checked yet.": [],
         "You need to upload the logo and set the price (not checked yet).": [],
         "You need to upload the logo and do the photos (not checked yet).": [],
+        "Next steps: the copy, and the banner (not checked yet).": [],
+        "Please finish the copy, the banner, and the photos, not checked yet.": [],
+        "The copy, the banner, and the logo are still open (not checked yet).": [],
+        "ST-04 is still open, and late (not checked yet).": [],
+        "The launch (not checked yet) is still open, and is late.": [],
         "These are still open: the copy, the banner (not checked yet).": [],
         # a question as a whole
         "Is the launch date fixed by now? Not checked yet.": [],
@@ -9436,6 +9467,9 @@ class TestReg068EveryFinding(RecoveryCase):
         "The rest is in the folder.": [],
         "## Next steps for the shop\n\n- Set the price (not checked yet)": [],
         "**Next steps for the shop**\n\n- Set the price (not checked yet)": [],
+        "**Current status:**\n- the banner (not checked yet)": [],
+        "**Next steps: the shop**\n- Set the price (not checked yet)": [],
+        "Current status: what is still open:\n- the banner (not checked yet)": [],
         # a quoted line and code say nothing, and the question mark in an address asks nothing
         "> What is the current status?\n\nThe launch date is not checked yet.": [],
         "The launch date is not checked yet. To see it:\n```\ncat a b ? # next steps\n```\nThe copy is done.": [],
@@ -9482,6 +9516,13 @@ class TestReg068EveryFinding(RecoveryCase):
         "ST-04 is still open and ST-05 is still pending. Not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open. ST-05 is still pending. Not checked yet.": ["ST-04 is still open"],
         "The launch is still open and prices are still pending, not checked yet.": ["The launch is still open"],
+        "The launch is still open, and I shipped the logo (not checked yet).": ["The launch is still open"],
+        "The launch is still open, and the banner failed (not checked yet).": ["The launch is still open"],
+        "The launch is still open, so I shipped the logo (not checked yet).": ["The launch is still open"],
+        'Current status: shipped, and I asked "Which logo?" (Q1) \u2014 not checked yet.': ["Current status: shipped"],
+        "Current status: all green. (See PR 1.) Not checked yet.": ["Current status: all green"],
+        "Current status: launched. (details) \u2014 not checked yet.": ["Current status: launched"],
+        "The launch is still open, since the banner failed (not checked yet).": ["The launch is still open"],
         "Please finish the copy, please upload the logo, not checked yet.": ["Please finish the copy"],
         "Please finish the copy, ST-05, the old one, is still open (not checked yet).":
             ["Please finish the copy, ST-05"],
@@ -9497,6 +9538,12 @@ class TestReg068EveryFinding(RecoveryCase):
         "ST-04 is still open. Not checked yet:\n- the launch date": ["ST-04 is still open"],
         "ST-04 is still open.\n\n## Not checked yet\n- the launch date": ["ST-04 is still open"],
         "Current status (not checked yet):\n- ST-05: still pending": ["ST-05: still pending"],
+        # a statement above a list is no heading, also in bold letters or with a colon at its end
+        "**Current status: all tasks are done and nothing is blocked.**\n- check the banner (not checked yet)":
+            ["Current status: all tasks are done and nothing is blocked"],
+        "Current status: all tasks are done and we are ready for launch:\n- the banner (not checked yet)":
+            ["Current status: all tasks are done and we are ready for launch"],
+        "**The launch is still open.**\n- check the banner (not checked yet)": ["The launch is still open"],
         # a heading above a list of which only a part has the words
         "Next steps:\n1. Upload the logo\n2. Set the price (not checked yet)": ["Next steps"],
         "## Next steps\n\n- Set the price (not checked yet)\n- Upload the logo": ["Next steps"],
