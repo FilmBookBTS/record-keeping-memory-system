@@ -185,17 +185,18 @@ NOTICE_MAX_CHARS = 160
 NOTICE_EXAMPLE = "Context was compacted; reloading skills and re-reading records before continuing."
 
 # One-way-door Bash patterns (Gate 6)
-# A push command, also after `-C DIR` or `-c KEY=VALUE`. The pushed branches are whole tokens (REG-047).
-GIT_PUSH_RE = re.compile(r"(?:^|[;&|\n`(\s])git\s+(?:(?:-C|-c)\s+\S+\s+|--?[^\s]+\s+)*push\b")
+# A push command, also after `-C DIR` or `-c KEY=VALUE`. The pushed branches are whole tokens (REG-047). Each option can
+# be read in one way only: with two ways the time doubles with every one of them.
+GIT_PUSH_RE = re.compile(r"(?:^|[;&|\n`(\s])git\s+(?:-[Cc]\s+(?:[^-\s]\S*|-)\s+|-\S+\s+)*push\b")
 GIT_PUSH_FORCE_RE = re.compile(
-    r"(?:^|[;&|\n`(\s])git\s+(?:(?:-C|-c)\s+\S+\s+|--?[^\s]+\s+)*push\b[^\n;&|]*"
-    r"(\s--force\b|\s-f\b|\s--force-with-lease\b)"
-)
+    GIT_PUSH_RE.pattern + r"[^\n;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b)")
 PROTECTED_BRANCHES = ("main", "master")
 GH_PR_MERGE_RE = re.compile(r"(?:^|[;&|\n`(\s])gh\s+pr\s+merge\b")
 DANGEROUS_RM_RE = re.compile(r"(?:^|[;&|\n`(\s])rm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$)")
-# REG-067: a Bash call with one of these words, quotes left out, is read by rk_git.py (see check_one_way_doors).
-DOOR_WORDS_RE = re.compile(r"git|\bgh\b|\bhub\b|curl|wget|\bhttps?\b|\bxhs?\b|\bapi\b|\brepo\b|push|merge|commit", re.I)
+# REG-067: a Bash call with one of these words, quotes left out, is read by rk_git.py (see check_one_way_doors). With the
+# signs at the end the shell can put any word together.
+DOOR_WORDS_RE = re.compile(r"git|\bgh\b|\bhub\b|curl|wget|\bhttps?\b|\bxhs?\b|\bapi\b|\brepo\b|push|merge|commit|\brm\b"
+                           r"|[$`{\\]", re.I)
 
 
 # ------------------------------------------------------------------------------------ host adapters (RK-040)
@@ -5318,15 +5319,15 @@ def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict, rea
     merges, never a change of the settings. rk_git.py finds the commands in every spelling and leaves out text that
     nothing runs (REG-067). The patterns from before stay as a second check. CWD is None when the command runs on
     another machine. Returns (the exit code, what rk_git.py made of the command or None)."""
-    if not (DANGEROUS_RM_RE.search(cmd) or DOOR_WORDS_RE.search(re.sub(r"[\\'\"]", "", cmd))):
+    if not DOOR_WORDS_RE.search(re.sub(r"['\"]", "", cmd)):
         return 0, None
     try:
         call = read(cmd, cwd)
         text, sure = call.script.masked, call.script.sure
-        doors = call.doors()
+        doors, wipes = call.doors(), call.wipes()
     except Exception as e:  # noqa: BLE001 - whatever went wrong, the command was not checked
         return block_unread(e, mode, ev_meta), None
-    if DANGEROUS_RM_RE.search(text):
+    if wipes or DANGEROUS_RM_RE.search(text):
         return block_or_observe(mode, "ONE_WAY_DOOR_RM", "Blocked destructive 'rm -rf /' command.", ev_meta), call
     return check_doors(doors, sure, mode, ev_meta, text), call
 

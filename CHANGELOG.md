@@ -36,7 +36,8 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   only mentioned a push was blocked. Two new parts of the hook, `rk_shell.py` and `rk_git.py`, find the commands that a
   call really runs and what they push, merge or change. GitHub's newer request that merges in the background
   (`.../merge-async`) counts too. A push whose branch the text leaves open is blocked, and the message says how to write
-  it. Without the two files, or when one is damaged, such a call is refused
+  it. Without the two files, or when one is damaged, such a call is refused. `rm -rf /` is blocked in other spellings
+  too, such as `rm -r -f /` and `cd / && rm -rf *`
   ([what it does not see](docs/LIMITATIONS.md#one-way-doors-reg-067)).
 - **Commits in other spellings get the records checks too** (`REG-058`): the hook looked for `git commit` at the start
   of a command in the root folder and checked the staged files. A commit with `git -C`, by a full path or from a
@@ -44,8 +45,9 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   staged and then deleted from the folder passed; and without `privacy_check.py` that check was left out without a word.
   A new part of the hook, `rk_commit.py`, now finds the commits of a call, has git build the files that it will hold,
   and runs the checks on them. What the text leaves open is refused, and the message says how to write it. So a commit
-  no longer runs behind a command that may change files, such as a test run or `refresh_sums.sh`: it needs a call of its
-  own ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that
+  no longer runs behind a command that may change files, such as a test run or `refresh_sums.sh`, or behind a git
+  setting that starts a program it does not know: it needs a call of its own
+  ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that
   failed. It was cut after 200 characters, often in the middle of what to do.
 - **The privacy check reads every file** (`REG-058`): the starter's `privacy_check.py` skipped the search for secrets in
   any file named like one of its tools (`rk_validate.py`, `check_records.sh`, ...), in any folder.

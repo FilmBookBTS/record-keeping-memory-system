@@ -212,6 +212,7 @@ connector are judged by the same rules, by their name and their input. The usual
 | A merge on GitHub: `gh pr merge`, auto-merge, the REST calls (`merge`, `merge-async`) and the GraphQL calls | blocked | allowed |
 | A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, permissions and policies of Actions | blocked | blocked: the owner does it on GitHub's own pages |
 | One of these that the text leaves open, such as `git push origin $BRANCH` | blocked, and the message says how to write it | allowed, except for the settings |
+| `rm -r` of the top folder of the computer or of all that is in it | blocked | blocked |
 
 **It applies in every repository**, also in one without records, wherever the plugin is installed. A setting in the
 command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
@@ -223,6 +224,9 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 - A command that comes out of a `$(...)` which may print nothing or stop half-way:
   `bash -c "$(test -f x && echo 'git push origin main')"`, or one that `set -e` or `set -u` ends early.
 - Aliases, functions and variables from the start files of your own shell, and aliases defined in `gh`.
+- Another program with the name `git`, `gh` or `curl`, such as one in a folder that a changed `PATH` puts first.
+- A new branch or tag through the GitHub API whose name the text leaves open. GitHub creates only names that are not
+  there yet, so it cannot change `main`.
 - Claude Code's `PowerShell` tool, which Claude usually takes on Windows. So
   [Windows isn't supported yet](COMPATIBILITY.md#windows).
 - A program that pushes by itself (`jj git push`, a release tool), and command strings given to a program it does not
@@ -265,6 +269,7 @@ on the files in the folder.
 | The records or the privacy check fails, or does not finish within 20 seconds | blocks |
 | `rk-config.json`, `privacy_check.py` or the validator is missing, or the commit would take one of the first two out of the repository | blocks |
 | Another command runs before it in the same call and may change a file: a test run, a script, `sed -i`, `git pull`, a redirect into the repository | blocks: run the commit in a call of its own |
+| A git setting in the same call starts a program that rk-guard does not know: `core.sshCommand`, `GIT_EDITOR`, a credential helper, a filter | blocks |
 | The text does not say which files it holds (`git commit $FILES`, `-p`), or which repository it goes to while records are near (`git -C "$DIR" commit`) | blocks, and the message says how to write it |
 | Commands that change no file run before it: reading and searching, `git add`, `git status`, `git diff`, `git fetch`, `git push`, a new branch, the records checks themselves | checks the commit |
 | It goes to a repository without records | leaves it alone |
@@ -276,7 +281,7 @@ So `bash records/tools/refresh_sums.sh && git add -A && git commit -m "..."` tak
 
 - Commits that other git commands make: `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`.
 - Commits by a script file, by another program, through the GitHub API or a connector, and in a shell on another machine.
-- What the git hooks of the repository change in a commit.
+- What the git hooks of the repository change in a commit, and the programs that its own settings start.
 - Records in a folder beside the one that the commit starts in. It looks in that folder, in the folder of the shell and of
   the session, and in every folder above them.
 - Records that the same call only just creates, such as the first commit after `cp -r .../records .`.

@@ -26,6 +26,7 @@ import glob
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -53,15 +54,30 @@ SPLIT = "Split the text into simple commands, with the commit in a call of its o
 NO_VALIDATOR = ("the validator of the plugin (validator/rk_validate.py)", "is missing", "Install the plugin again.")
 FAILED, UNSAFE = "RECORDS_CHECK_FAILED", "PRIVACY_CHECK_FAILED"
 
-# Settings of git that change nothing in what a commit holds.
+# Settings of git that change nothing in what a commit holds. Some of them name a program: see quiet().
 _ASIDE = re.compile(
     r"GIT_(?:(?:AUTHOR|COMMITTER|TRACE|SSH|MERGE|PS1|HTTP|CURL|SSL|PROMPT)\w*|EDITOR|SEQUENCE_EDITOR|PAGER|PAGER_IN_USE"
     r"|ASKPASS|TERMINAL_PROMPT|PROGRESS_DELAY|REFLOG_ACTION|ADVICE|OPTIONAL_LOCKS|EXTERNAL_DIFF|DIFF_OPTS)")
 _WHERE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")  # these say which repository it is
 _HARMLESS_KEY = re.compile(
+    r"(?!gpg\..*defaultkeycommand|remote\..*\.vcs|http\..*savecookies|gc\.recentobjectshook)"
     r"(?:user|author|committer|commit|gpg|tag|push|pull|fetch|remote|branch|init|advice|color|safe|log|status|http"
     r"|credential|gc)\.|core\.(?:pager|editor|quotepath|askpass|sshcommand|abbrev)\b|protocol\.version\b"
     r"|diff\.(?!external)\w+(?![\w.-])", re.I)
+_PROGRAM_KEY = re.compile(r"core\.(?:pager|editor|askpass|sshcommand)|credential\.(?:.*\.)?helper"
+                          r"|gpg\.(?:.*\.)?program|remote\..*\.(?:uploadpack|receivepack)", re.I | re.S)
+_PROGRAM_NAME = frozenset("PAGER GIT_PAGER EDITOR VISUAL GIT_EDITOR GIT_SEQUENCE_EDITOR GIT_ASKPASS SSH_ASKPASS "
+                          "GIT_SSH GIT_SSH_COMMAND".split())
+# The programs of such a setting that change no file of a repository, with the words that they may have there.
+_CALM_PROGRAM = re.compile(
+    r"(?:cat|true|false|echo|:)(?:\n.*)?|gpg2?|gpgsm|ssh-keygen|op-ssh-sign|git-(?:upload|receive)-pack"
+    r"|(?:less|more|vim?|nvim|nano|emacs|code|subl)(?:\n(?:-[A-NP-Za-np-z0-9]+|--(?!log)[a-z-]+))*", re.S)
+_CALM_HELPER = re.compile(r"(?:cache(?:\n--timeout[\n=]\d+)?|store|osxkeychain|manager(?:-core)?|libsecret|wincred)?"
+                          r"|!(?:/.*/)?(?:gh|glab)\nauth\ngit-credential")
+_CALM_SSH = re.compile(
+    r"-[ipl]=.*|-F=/dev/null|-[vqTxaAC46]=|-o=(?:\w*KnownHostsFile=/dev/null|(?:StrictHostKeyChecking|Identit\w+"
+    r"|LogLevel|BatchMode|Connect\w+|ServerAlive\w+|Port|User|HostName|\w+Authentications?|\w*Algorithms)=.*)", re.I)
+_FILTERS = r"^(core\.fsmonitor|filter\..*\.(clean|smudge|process))$"  # git starts these while it reads files
 # What takes settings of the hook's own environment away: env -i, unset with a name that is not written out, sudo.
 _CLEARS = re.compile(r"\benv\s+(?:(?:-[uC]\s+\S+|-\S*)\s+)*?(?:-(?=\s)|-\w*i|--i)|\bunset\s[^;&|\n]*[$`]")
 _OTHER_USER = re.compile(r"\b(?:sudo|su|doas)\b")
@@ -111,7 +127,9 @@ _LOOKS = frozenset((
     "describe rev-parse cat-file ls-tree ls-remote show-ref merge-base name-rev for-each-ref count-objects var "
     "version help check-ignore check-attr diff-tree diff-index diff-files cherry range-diff").split())
 _AWAY = frozenset("fetch push tag branch remote".split())  # they change neither the files nor the index
-_RUNS = ("--upl", "--rec", "--ou", "--ext-", "--textc", "--fil")  # options with which one of these runs or writes more
+# Options with which one of these runs or writes more. git takes them in a shorter form too.
+_RUNS = ("--upl", "--rec", "--ou", "--ext-", "--textc", "--fil")
+_RUNS_TOO = {"push": ("--e",), "ls-remote": ("--exe", "--u"), "cat-file": ("--t", "--fi"), "grep": ("--op",)}
 _CONFIG_READS = frozenset("--get --get-all --get-regexp --get-urlmatch --get-color --get-colorbool -l --list".split())
 _CONFIG_SETS = frozenset("--global --local --worktree --system --add --replace-all --unset --unset-all --type --bool "
                          "--int --bool-or-int --path --append --all --fixed-value --comment --value".split())
@@ -306,7 +324,7 @@ class Commits:
         given = [option for option, _ in self.sh.options(words[:first], self.sh.GIT_VALUED)[1]]
         if any(option in _SAYS for option in given) or "--exec-path" in words[:first]:
             return None
-        if git.sub == "commit":
+        if git.sub == "commit" or self.sh.may_be(git.sub, "commit"):
             return "commit" if self.runs_commit(git.rest) else None
         if git.sub == "commit-tree":
             return "tree"
@@ -358,6 +376,7 @@ class Commits:
         adds = self.earlier(command, place)
         if place.open:
             raise not_checked(f"only the shell will know a setting of it ({', '.join(place.open)})", "Write it out.")
+        self.own_programs(place)
         if command.order == 0 or min(command.when, default=1) < 0 or command.open:
             raise not_checked("nobody can say yet when it runs, how often, or with which words",
                               "Write it as a plain command.")
@@ -602,8 +621,8 @@ class Commits:
             valued = "-k -t -S -T -o --key --field-separator --buffer-size --temporary-directory --parallel --sort"
             return not any(option == "-o" or option.startswith(("--o", "--co"))
                            for option, _ in self.split(words, frozenset(valued.split()))[1])
-        if name == "uniq":
-            return len(self.split(words, frozenset(("-f", "-s", "-w")))[0]) < 2
+        if name == "uniq":  # on a Mac the word behind the first name is the file that it writes, also "-x"
+            return len(c.args) - self.sh.options(c.args, frozenset(("-f", "-s", "-w")))[0] < 2
         if name in ("mapfile", "readarray"):
             valued = "-d -n -O -s -u -C -c"
             return not any(option == "-C" for option, _ in self.split(words, frozenset(valued.split()))[1])
@@ -648,10 +667,11 @@ class Commits:
         sub, rest = git.sub, git.rest
         words, first = self.words(c)
         given = self.sh.options(words[:first], self.sh.GIT_VALUED)[1]
-        if "GIT_EXTERNAL_DIFF" in c.env or any(option in ("--config-env", "--exec-path") or option == "-c" and
-                                               not _HARMLESS_KEY.match(value) for option, value in given):
+        if any(option in ("--config-env", "--exec-path") or option == "-c" and not self.quiet(
+                *value.partition("=")[::2]) for option, value in given) or not all(
+                    self.quiet_name(name, value, c, place) for name, value in c.env.items()):
             return False
-        runs = any(word.startswith((*self.sh.GIT_RUNS, *_RUNS)) for word in rest)
+        runs = any(word.startswith((*self.sh.GIT_RUNS, *_RUNS, *_RUNS_TOO.get(sub, ()))) for word in rest)
         if sub == "" or sub in _LOOKS or sub in self.sh.GIT_READS:
             return not runs
         if sub in _AWAY:
@@ -682,6 +702,50 @@ class Commits:
                 return False
         return True
 
+    def quiet(self, key, value):
+        """Whether a setting of git changes no file by itself. Some name a program, which git starts for a fetch, a tag
+        or a log: only those pass that are known to change nothing."""
+        return _HARMLESS_KEY.match(key) is not None and (
+            _PROGRAM_KEY.fullmatch(key) is None or self.calm(value, key[:11].lower() == "credential."))
+
+    def quiet_name(self, name, value, c, place):
+        """The same for a name in the environment of C."""
+        if name.startswith("GIT_TRACE"):  # it writes to a file when that is a whole path
+            return value[:1] != "/" and not _open(value) or self.outside(value, c.folders, place)
+        if name.startswith("GIT_CONFIG") or name in ("HOME", "XDG_CONFIG_HOME"):  # other settings of git
+            return name == "GIT_CONFIG_NOSYSTEM" or value == "/dev/null"
+        if name in _PROGRAM_NAME:
+            return self.calm(value)
+        return name not in ("GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_PROXY_COMMAND", "GIT_ALLOW_PROTOCOL")
+
+    def calm(self, value, helper=False):
+        """Whether the program that a setting names is known to change no file of a repository. HELPER: a credential
+        helper, for which git puts "git credential-" in front of its name."""
+        if re.search(r"[;&|<>()`$\\\n]", value):
+            return False
+        try:
+            words = shlex.split(value)
+        except ValueError:
+            return False
+        if helper or not words:
+            return _CALM_HELPER.fullmatch("\n".join(words)) is not None
+        name = self.sh.base_name(words[0]) if words[0][:1] == "/" else words[0]
+        if name != "ssh":
+            return _CALM_PROGRAM.fullmatch("\n".join([name] + words[1:])) is not None
+        i, got = self.sh.options(words, frozenset(("-i", "-p", "-l", "-F", "-o")))
+        return i == len(words) and all(_CALM_SSH.fullmatch(f"{option}={word}") for option, word in got)
+
+    def own_programs(self, place):
+        """Raises Blocked when the settings in front of a git command start a program while git reads the files. It
+        could change them after the checks, and the checks would start it too."""
+        if place.options or place.env != self.env:
+            named = [self.git(place.folder, env, [*options, "config", "--null", "--get-regexp", _FILTERS])[1]
+                     for env, options in ((place.env, place.options), (self.env, []))]
+            new = {item for item in named[0].split(b"\0") if not re.search(
+                rb"\n(?:true|false|yes|no|on|off|[01]?)\Z", item, re.I)} - set(named[1].split(b"\0"))
+            if new - {b""}:
+                raise not_checked("a setting starts a program while git reads the files", "Leave that setting out.")
+
     def mild(self, c, sub, rest):
         """Whether a git command that can change files or settings does not do so with these words."""
         if c.open or None in c.loose.values():
@@ -705,7 +769,8 @@ class Commits:
         if verb in ("get", "list") or given & _CONFIG_READS or not verb and len(names) == 1 and not given - {
                 "--global", "--local", "--worktree", "--system", "--type", "--bool", "--int", "--path"}:
             return True
-        return not given - _CONFIG_SETS and bool(names) and not _open(names[0]) and bool(_HARMLESS_KEY.match(names[0]))
+        return not given - _CONFIG_SETS and bool(names) and not _open(names[0]) and self.quiet(
+            names[0], "".join(names[1:2]))
 
     def starts(self, c, git, rest, place):
         """Whether git init only touches a repository that is no part of PLACE, or starts PLACE once more."""
@@ -748,6 +813,7 @@ class Commits:
         names, got = self.split(words, _ADD_VALUED, _ADD_LONG)
         if own.open or own.new or any(map(_open, words)):
             raise not_checked("only the shell will know what the git add before it adds", ADD_ALONE)
+        self.own_programs(own)
         if any(option in _ADD_ASKS for option, _ in got):
             raise not_checked("git add asks what to add", ADD_ALONE)
         source = [value for option, value in got if option == "--pathspec-from-file"][-1:]

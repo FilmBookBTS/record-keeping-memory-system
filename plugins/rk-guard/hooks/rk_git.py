@@ -57,6 +57,7 @@ _PUSH_LONG = tuple("--" + name for name in (
     "ipv6 verbose quiet repo stdin remote").split())
 _PUSH_VALUED = frozenset("-o --push-option --repo --receive-pack --exec --recurse-submodules --remote".split())
 _SUBTREE_VALUED = frozenset("-P --prefix -m --message -b --branch --annotate --onto".split())
+_TELLS = ("--create", "--force-create", "--force", "--move", "--copy", "--track", "--set-upstream-to")
 _GIT_ENV = re.compile(r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG_\w+)|HOME|XDG_CONFIG_HOME")
 _ASKED = (r"^(alias\..*|push\.default|remote\.pushdefault|remote\..*\.(push|mirror|url)"
           r"|branch\..*\.(merge|remote|pushremote)|branch\.autosetupmerge)$")
@@ -75,8 +76,10 @@ _CREATE_VALUED = frozenset("-s --source -d --description -h --homepage -t --team
 _CURL_VALUED = frozenset((
     "-A -b -c -C -d -D -e -E -F -H -K -m -o -P -Q -r -t -T -u -U -w -x -X -y -Y -z --request --data --data-raw "
     "--data-ascii --data-binary --data-urlencode --json --form --form-string --upload-file --url --header --user "
-    "--output --config --user-agent --cookie --cookie-jar --max-time --connect-timeout --retry --retry-delay "
-    "--retry-max-time --proxy --referer --write-out --cacert --cert --key --resolve --dump-header --range").split())
+    "--output --config --variable --user-agent --cookie --cookie-jar --max-time --connect-timeout --retry "
+    "--retry-delay --retry-max-time --proxy --referer --write-out --cacert --cert --key --resolve --dump-header "
+    "--range").split())
+_CURL_SETS = re.compile(r"(\\[{}\[\]]|\{(?:\\.|[^\\{}\[\]])+\}|\[[\w\0]+-[\w\0]+(?::[\d\0]+)?\])", re.S)
 _CURL_DATA = ("-d", "--data", "--data-raw", "--data-ascii", "--data-binary", "--data-urlencode", "--json")
 _WGET_VALUED = frozenset("-a -A -B -D -e -i -I -l -o -O -P -Q -R -t -T -U -w -X --method --body-data --body-file "
                          "--post-data --post-file --header --output-document --user-agent".split())
@@ -154,7 +157,7 @@ def _split(args, valued=frozenset(), long=()):
             others.append(word)
         elif word[1] == "-":
             name, eq, value = word.partition("=")
-            like = [o for o in long if o.startswith(name)]
+            like = [o for o in long if o.startswith(name)] if name != "--" else []
             name = like[0] if len(like) == 1 and name not in long else name
             if not eq and name in valued and i < len(args):
                 value, i = args[i], i + 1
@@ -179,8 +182,29 @@ def _last(got, *names):
 
 def _main(name):
     """2 when a push to NAME reaches main or master, 1 when it may, because a piece of it is not known, else 0."""
-    pattern = re.compile(".*".join(re.escape(piece) for piece in re.split("[*\0]", name)), re.S)
+    pattern = re.compile(".*".join(re.escape(piece) for piece in re.split("[*\0]+", name)), re.S)
     return (1 if UNKNOWN in name else 2) if any(pattern.fullmatch(main) for main in _MAIN) else 0
+
+
+def _addresses(address):
+    """The addresses that curl makes of one: {a,b} and [1-3] stand for several."""
+    out = [""]
+    for k, piece in enumerate(_CURL_SETS.split(address)):
+        if k % 2 and piece[0] == "{":
+            choices = [re.sub(r"\\(.)", r"\1", c, flags=re.S)
+                       for c in re.findall(r"((?:\\.|[^\\,])*),", piece[1:-1] + ",", re.S)]
+        else:
+            choices = [piece] if not k % 2 else [piece[1]] if piece[0] == "\\" else [UNKNOWN]
+        out = [a + b for a in out for b in (choices if len(out) * len(choices) <= 64 else [UNKNOWN])]
+    return out
+
+
+def _named(key, value, name=""):
+    """The texts that KEY has somewhere in the VALUE of a JSON text, or in a field such as input[KEY]."""
+    if isinstance(value, str):
+        return [value] if re.split(r"[\[\]]+", name.rstrip("]"))[-1] == key else []
+    items = value.items() if isinstance(value, dict) else [(name, v) for v in value] if isinstance(value, list) else ()
+    return [text for name, item in items for text in _named(key, item, name)]
 
 
 def _fits(place, route):
@@ -364,7 +388,8 @@ class Call:
         if self.folder is None:
             return False
         calls = [sh.git_call(c) for c in self.script.commands if not c.away]
-        return any(call and (call.sub in ("commit", "commit-tree") or UNKNOWN in call.sub and "commit" in call.rest)
+        return any(call and (call.sub in ("commit", "commit-tree") or sh.may_be(call.sub, "commit")
+                             or UNKNOWN in call.sub and "commit" in call.rest)
                    for call in calls) or self.names_commit() > 0 or not self.script.sure and "commit" in self.text
 
     def commits(self):
@@ -419,7 +444,8 @@ class Call:
             if sh.base_name(command.args[0]) == "gh" and words[:1] == ["repo"]:
                 self.new += self.made(command.folders, words[2:])
             return
-        names, got = _split(call.rest, frozenset(["-u", "--set-upstream-to"] if call.sub == "branch" else ()))
+        names, got = _split(call.rest, frozenset(["-u", "--set-upstream-to"] if call.sub == "branch" else ()),
+                            ("--set-upstream",) if call.sub in ("fetch", "pull") else _TELLS)
         given = {o for o, _ in got}
         folders = self.where(command, call)[0]
         if call.sub in ("clone", "init"):
@@ -665,7 +691,7 @@ class Call:
         if call and not (name == "hub" and call.sub in ("api", "delete")):
             return self.git(command, call)
         first = next((w for w in words if w[:1] != "-"), "")
-        if name in ("gh", "hub") or UNKNOWN in name and first in ("pr", "api", "repo"):
+        if name in ("gh", "hub") or sh.may_be(name, "gh") or UNKNOWN in name and first in ("pr", "api", "repo"):
             return self.gh(command, words, name)
         if name == "curl" or UNKNOWN in name and any("://" in w for w in words):
             return self.curl(command, words)
@@ -736,7 +762,10 @@ class Call:
         return self.request(command, method, address, body)
 
     def curl(self, command, words):
-        doors, i = [], 0
+        doors, i, words = [], 0, list(words)
+        for k, word in enumerate(words):
+            if word.startswith("--expand-"):  # curl puts its own variables into the value: {{name}}
+                words[k:k + 2] = ["--" + word[9:]] + [re.sub(r"\{\{.*?\}\}", UNKNOWN, w) for w in words[k + 1:k + 2]]
         while i <= len(words):
             j = next((k for k in range(i, len(words)) if words[k] in ("--next", "-:")), len(words))
             others, got = _split(words[i:j], _CURL_VALUED)
@@ -756,7 +785,8 @@ class Call:
             else:
                 body = Body(shown=not data and not given & {"-F", "--form", "--form-string"})
             for address in others + [v for o, v in got if o == "--url"]:
-                doors += self.request(command, method, address, body)
+                for one in [address] if given & {"-g", "--globoff"} else _addresses(address):
+                    doors += self.request(command, method, one, body)
         return doors
 
     def wget(self, command, words):
@@ -883,20 +913,36 @@ class Call:
         doors += [Door("merge", "MERGE", "GraphQL " + name) for name in _GRAPHQL_MERGE.findall(bare)]
         doors += [Door("unknown", "PUSH", "GraphQL " + name) for name in _GRAPHQL_MOVE.findall(bare)]
 
-        def values(pattern):
-            named = [a if not b else body.get(b) or UNKNOWN for a, b in pattern.findall(query)]
-            return named or [UNKNOWN]
+        sent = body.fields.get("variables")
+        sent = _json(sent).fields if isinstance(sent, str) else sent if isinstance(sent, dict) else {}
+        fields = {**body.fields, **sent}
+
+        def values(pattern, key):
+            """The values of KEY in the query, in its variables and in the objects that they hold."""
+            named = [a if not b else fields.get(b) for a, b in pattern.findall(query)] + _named(key, fields)
+            return [value if isinstance(value, str) and value else UNKNOWN for value in named or [UNKNOWN]]
 
         if re.search(r"\bcreateCommitOnBranch\b", bare):
             doors += self.results([(_main(b), False, "GraphQL createCommitOnBranch on " + b)
-                                   for b in values(_GRAPHQL_BRANCH)])
-        if re.search(r"\bcreateRef\b", bare) and any(_main(name) == 2 for name in values(_GRAPHQL_NAME)):
+                                   for b in values(_GRAPHQL_BRANCH, "branchName")])
+        if re.search(r"\bcreateRef\b", bare) and any(_main(name) == 2 for name in values(_GRAPHQL_NAME, "name")):
             doors.append(Door("push", "PUSH", "GraphQL createRef"))
         if not doors and UNKNOWN in bare:
             doors.append(Door("unknown", "SETTINGS", "a GraphQL mutation that the text does not show"))
         return doors
 
     # ---- the whole text
+
+    def wipes(self):
+        """Whether the text deletes everything: rm -r of the top folder, or of all that is in it."""
+        for command in self.script.commands:
+            names, got = _split(command.args[1:], long=("--recursive",))
+            paths = [sh.join_folder(folder, name) or "?" for folder in command.folders for name in names]
+            name = sh.base_name(command.args[0])
+            if (name == "rm" or sh.may_be(name, "rm")) and {"-r", "-R", "--recursive"} & {o for o, _ in got} and any(
+                    not path.strip("/.*") for path in paths):
+                return True
+        return False
 
     def doors(self):
         """Every door in the text. On a Mac zsh runs it, so what zsh would do counts too."""
