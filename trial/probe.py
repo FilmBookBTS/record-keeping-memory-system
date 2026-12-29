@@ -11,6 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = Path(sys.argv[1]).resolve() if sys.argv[1:] else ROOT / "plugins" / "rk-guard"
 WINDOWS = os.name == "nt"
@@ -69,7 +70,7 @@ print("programs that bash finds:", " ".join(subprocess.run([BASH, "-c", "command
 print("the environment that the hook sees:")
 print(subprocess.run([BASH, "-c", "env | grep -iE '^(python|lang|lc_|chere|msys|bash)' | sort; for p in python3 python; do $p -c '"
                       "import sys, locale; print(sys.executable, sys.stdin.encoding, sys.stdin.errors, sys.stdout.encoding, "
-                      "locale.getpreferredencoding(False), sys.flags.utf8_mode, repr(sys.stdin.read()))' < letters.txt; done"],
+                      "locale.getpreferredencoding(False), sys.flags.utf8_mode); print(ascii(sys.stdin.read()))' < letters.txt 2>&1; done"],
                      cwd=str(TMP), env=ENV, capture_output=True).stdout.decode("utf-8", "replace"))
 print("\n== start and ordinary calls")
 case("the session starts", fire("SessionStart", source="startup"), 0)
