@@ -174,9 +174,9 @@ The full design and why each rule exists: [docs/EVOLUTION.md](docs/EVOLUTION.md)
 
 ### Which version is for you?
 
-There are four ways to use the system. They share the same records and rules; they differ in how much is enforced and in how far each one has been tested. Each section below says only what has been tested. None of the four is release-ready yet: each still has open items.
+There are three ways to use the system with Claude. They share the same records and rules; they differ in how much is enforced and in how far each one has been tested. Each section below says only what has been tested.
 
-Not tested on any version: Windows, phones, and uploading the chat skills to the Claude app.
+The Claude Code plugin runs on macOS or Linux. Windows isn't supported yet. Not tested on any version: phones, and uploading the chat skills to the Claude app.
 
 | Version | Where it runs | What enforces the rules | Tested so far |
 |---|---|---|---|
@@ -243,7 +243,8 @@ This edition is the three skills' instructions alone. Your records are one file,
 |---|---|---|
 | A Claude account | required | required |
 | Claude Code | not used | required (`>=2.1.330`, from the plugin manifest) |
-| Python 3.8 or later, as `python3`, `python` or `py -3` | not used | required, standard library only. Without it every tool call is refused, with a message that says how to go on. On Windows also Git for Windows or WSL; nobody has tried Windows yet |
+| Python 3.8 or later, as `python3`, `python` or `py -3` | not used | required, standard library only. Without it every tool call is refused, with a message that says how to go on. |
+| An operating system | any | macOS or Linux. Windows isn't supported yet |
 | `bash` and `git` | not used | required for the starter repository's tools |
 | A private GitHub repository | not used | required for your records; GitHub Actions for CI |
 
