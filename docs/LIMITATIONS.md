@@ -315,7 +315,7 @@ pull request's own copies and their tests. So a pull request cannot make records
 - **What did not run is named.** A `COVERAGE` line stands for checks that a run left out: `NO_BASE` when there is nothing to
   compare with, `OTHER_BRANCHES` without a Git repository or when they are switched off, `COMMITTED_FILES` when Git cannot
   list its files, `NO_RECORDS` when the privacy check runs outside the root of the records repository, and on GitHub a
-  tool that `main` does not have yet. The other tools refuse to run outside that root.
+  tool that `main` does not have yet. `check_records.sh` and `rk_validate.py` refuse to run outside that root.
 
 **What it does not do.**
 
@@ -348,8 +348,10 @@ last accepted check (`LAST_CHECK`), what was tried after it (`LATER_REPORTS`) an
   `rk_validate.py` that passed and the commit it looked at, and when its `NEXT:` date is three days after the check.
 - **Up to five days can lie between two accepted checks** before anything fails, because the day after the due date is
   free. So this is no proof of a check every 72 hours.
-- **A report that waits in an open pull request** turns the error into a warning, until three days after its check. The
-  validator sees the branches that the clone has fetched from `origin`.
+- **A report that waits in an open pull request** turns the error into a warning, until three days after its check. More
+  reports that wait behind it add nothing, and two weeks after the last accepted one it is over. The commit that a
+  report names has to exist, and its branch has to keep the accepted reports. The validator sees the branches that the
+  clone has fetched from `origin`, so delete the branch when you close its pull request without merging it.
 - **Reports stay as they are.** Compared with `main`, a report that is changed, moved or gone fails, and so does a new one
   that was written more than a day after its time.
 - **Nobody is locked out.** An old report that breaks a rule is no error, it only does not count. A new check ends the
@@ -380,7 +382,8 @@ that the records can be checked without a network. With `--strict` it fails for 
 and says what is missing. The scheduled check runs it and lists the items in its report (`UNPROVEN:`). Nothing else uses
 it, so such an item never blocks a commit or a pull request.
 
-- **What counts.** A file or a section that is still as it was when it was reviewed, and a commit that the clone has.
+- **What counts.** A file of the repository, or a section of one, that is still as it was when it was reviewed, and a
+  commit that the clone has.
   Every row of the item has to count, except retired ones.
 - **What does not count.** A web page, a note (kind `manual`, also one with the owner's word), a commit that the clone does
   not have, and evidence that only the ledger row names. A `review_note` cannot turn one of them into proof.

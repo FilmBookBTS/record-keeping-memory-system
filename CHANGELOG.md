@@ -49,8 +49,9 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   setting that starts a program it does not know: it needs a call of its own
   ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that
   failed. It was cut after 200 characters, often in the middle of what to do.
-- **The privacy check reads every file** (`REG-058`): the starter's `privacy_check.py` skipped the search for secrets in
-  any file named like one of its tools (`rk_validate.py`, `check_records.sh`, ...), in any folder.
+- **The search for secrets reads every file** (`REG-058`): the starter's `privacy_check.py` and its validator skipped any
+  file named like one of the tools (`rk_validate.py`, `check_records.sh`, ...), in any folder. Now only the validator
+  leaves some out: the tools themselves.
 - **One rule for question ids in every tool** (`REG-066`): four places said what a question id is, and they disagreed.
   The gate on messages to worker threads did not see `UI2-Q1`, `A-Q1` or `Q-01`, and it saw no id at the start of a line,
   so a list of answers to two workstreams, one per line, reached one worker. `route_answer.py` wrote ids that
@@ -133,9 +134,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   branch that nobody merged or a deleted log kept an overdue check quiet, and reports could be changed, or added later
   with the dates of missed days. Now a placeholder counts as `NONE`, and `BY HAND` is an answer for people without
   scheduled tasks. A report counts when its `LINT:` line names the version and the commit that passed and its `NEXT:` is
-  three days after the check. A report that waits in a pull request counts for three days, the log is append-only, and a
-  report is written within a day of its check. The result shows what is scheduled, the last accepted check, later attempts
-  and the delay. `rk_validate.py due` says whether a check has to run, so a daily task does not come a day late, and a
+  three days after the check. A report that waits in a pull request counts for three days, however many wait behind it,
+  and only when it could be merged: its commit exists, and its log keeps the accepted reports. The log is append-only,
+  and a report is written within a day of its check. The result shows what is scheduled, the last accepted check, later
+  attempts and the delay. `rk_validate.py due` says whether a check has to run, so a daily task does not come a day late, and a
   check that failed is repeated the next day. The reports of 1.0.3 do not say what passed, so after the update rk-guard
   refuses the commits of a repository in use until it has one check in the new form
   ([how to update](docs/INSTALL.md#update-a-records-repository),
@@ -144,8 +146,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   reviewed file and two pages that could not be reached, because evidence that cannot be looked up offline is only
   reported as `UNKNOWN`. `check_records.sh --strict` now fails for each finished item with such evidence. For an item with
   parts (`[A1]`, `[A2]`), the `review_note` says which of them the evidence shows (`covers: A1,A2`), and every part needs
-  evidence that was looked up. The scheduled check runs it and lists the items on the new line `UNPROVEN:` of its report.
-  Without `--strict` the result stays as it was ([what counts](docs/LIMITATIONS.md#proof-of-finished-items-reg-063)).
+  evidence that was looked up. A path that leads out of the repository (`../`) names no file any more. The scheduled check
+  runs it and lists the items on the new line `UNPROVEN:` of its report, where an id of three parts (`RK-99-1`) is read as
+  a whole. Without `--strict` the result stays as it was
+  ([what counts](docs/LIMITATIONS.md#proof-of-finished-items-reg-063)).
 - **The same files on Windows** (`REG-075`, `REG-076`): Git for Windows writes other line ends into text files by default.
   An installed copy was not the released one there, and a clone of a records repository failed its own checks. This
   repository and the starter now have a `.gitattributes` that prevents it. A records repository that was made earlier gets

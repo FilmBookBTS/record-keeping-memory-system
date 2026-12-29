@@ -3122,9 +3122,9 @@ report counts as a check only with `RESULT: COMPLETE`, a `LINT:` line that begin
 
 `check_records.sh` validates every block, and it fails when the last report that counts is five days old
 ([the dates](THREE_DAY_CHECK.md#dates)). A completed run waiting on an unmerged PR branch is reported as pending, not
-accepted, for three days. The blocks that `main` has stay as they are: a pull request that changes, moves or removes one
-fails, and so does one with a new block that was written more than a day after its time. Before `rk_validate.py init`, no
-deadline applies.
+accepted, for three days at most. The blocks that `main` has stay as they are: a pull request that changes, moves or
+removes one fails, and so does one with a new block that was written more than a day after its time. Before
+`rk_validate.py init`, no deadline applies.
 """,
     "ops/THREE_DAY_CHECK.md": """\
 # Three-Day Autonomous Records Check & Dreaming Audit
@@ -3148,7 +3148,8 @@ A placeholder such as `TBD`, `yes` or `paused` counts as `NONE`.
 - The clocks start with `python3 -I records/tools/rk_validate.py init`. Within 3 days after it, the line above needs an
   answer and the first check has to run; one day later `check_records.sh` fails. Before that, no deadline applies.
 - A report counts when it is merged and has the form that [CHECK_LOG.md](CHECK_LOG.md) asks for. While a complete report
-  waits in an open pull request, `check_records.sh` only warns, until three days after its check.
+  waits in an open pull request, `check_records.sh` only warns, until three days after its check. More reports that wait
+  behind it add nothing, so merge them in time.
 
 ## Procedure
 

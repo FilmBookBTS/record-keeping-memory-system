@@ -19,7 +19,8 @@ A placeholder such as `TBD`, `yes` or `paused` counts as `NONE`.
 - The clocks start with `python3 -I records/tools/rk_validate.py init`. Within 3 days after it, the line above needs an
   answer and the first check has to run; one day later `check_records.sh` fails. Before that, no deadline applies.
 - A report counts when it is merged and has the form that [CHECK_LOG.md](CHECK_LOG.md) asks for. While a complete report
-  waits in an open pull request, `check_records.sh` only warns, until three days after its check.
+  waits in an open pull request, `check_records.sh` only warns, until three days after its check. More reports that wait
+  behind it add nothing, so merge them in time.
 
 ## Procedure
 
