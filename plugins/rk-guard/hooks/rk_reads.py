@@ -269,12 +269,13 @@ class Reads:
     def is_tool(self, c):
         """Whether C runs one of the records tools of this session, or the validator of the plugin, and only reads."""
         path, words = self.sh.program(c.args)
+        real = self.sh.native(path)
         if (not self.known(c.args[0]) if path != c.args[0] else "/" not in path) or None in c.folders or (
-                self.sh.UNKNOWN in path):
+                self.sh.UNKNOWN in real):
             return False
         tool = self.sh.base_name(path)
         places = os.path.join(self.tools, tool), _OURS if tool == "rk_validate.py" else ""
-        if not all(os.path.realpath(os.path.join(folder, path)) in places for folder in c.folders):
+        if not all(os.path.realpath(os.path.join(folder, real)) in places for folder in c.folders):
             return False
         if tool == "rk_validate.py":
             return words[:1] in (["check"], ["version"], ["grammar"], ["due"])

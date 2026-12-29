@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import glob
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -33,7 +34,7 @@ import time
 
 CONFIG = "records/rk-config.json"
 TOOLS = "records/tools"
-OURS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "validator", "rk_validate.py")
+OURS = os.path.dirname(os.path.dirname(os.path.realpath(__file__))).replace(os.sep, "/") + "/validator/rk_validate.py"
 CHECKER = TOOLS + "/check_records.sh"
 PRIVACY = TOOLS + "/privacy_check.py"
 # Names that the privacy check does not look into: the files were skipped up to 1.0.3.
@@ -158,6 +159,11 @@ def _inside(path, folder):
     return path == folder or path.startswith(folder + "/")
 
 
+def _real(path):
+    """The real path of PATH. With slashes on Windows too, as git and the text of a command write it."""
+    return os.path.realpath(path).replace(os.sep, "/")
+
+
 def _has_records(folder):
     return any(os.path.isfile(os.path.join(folder, name)) for name in (CONFIG, CHECKER))
 
@@ -197,7 +203,7 @@ class Commits:
     def __init__(self, call, sh, split):
         self.call, self.sh, self.split = call, sh, split
         self.script, self.env = call.script, call.repos.env
-        self.session = os.path.realpath(call.folder)
+        self.session = _real(call.folder)
         self.given = [k for k in self.env if self.counts(k)]
         self.note = ""     # what the user should know although nothing is blocked
         self.temp = None
@@ -341,7 +347,7 @@ class Commits:
             return None
         homes = self.homes(place, folder)
         if not homes:
-            if _inside(place.folder, os.path.join(self.session, "records")):  # records that are their own repository
+            if _inside(place.folder, posixpath.join(self.session, "records")):  # records that are their own repository
                 self.today(self.session, validator)
             return None
         if kind == "tree":
@@ -370,11 +376,11 @@ class Commits:
 
     def real(self, git, folder):
         """The folder in which git starts: it follows each -C as the system does."""
-        folder = folder and os.path.realpath(folder)
-        for k, path in enumerate(git.folders):
-            if _open(path) or folder is None and path[:1] != "/" or k and not os.path.isdir(folder):
+        folder = folder and _real(folder)
+        for k, path in enumerate(map(self.sh.native, git.folders)):
+            if _open(path) or folder is None and not os.path.isabs(path) or k and not os.path.isdir(folder):
                 raise _Unknown("the folder")
-            folder = os.path.realpath(os.path.join(folder or "/", path))
+            folder = _real(os.path.join(folder or "/", path))
         if folder is None:
             raise _Unknown("the folder")
         return folder
@@ -441,7 +447,7 @@ class Commits:
         place = Place()
         place.folder, place.new, place.env, place.options, place.open = folder, new, env, options, dark
         place.top, place.git_dir, place.index, place.objects, place.common = (
-            os.path.realpath(os.path.join(folder, lines[k])) for k in (0, 2, 3, 4, 5))
+            _real(os.path.join(folder, lines[k])) for k in (0, 2, 3, 4, 5))
         place.head = place.before = place.staged = None
         return place
 
@@ -459,7 +465,7 @@ class Commits:
                         if git else self.sh.base_name(c.args[0]) in names):
                     raise _Unknown("the text makes its folder")
             if any(_inside(folder, new) and _inside(new, base) and new != base
-                   for new in map(os.path.realpath, self.call.new)):
+                   for new in map(_real, self.call.new)):
                 if "records" in self.call.text:
                     raise _Unknown("the text makes its folder")
                 return None
@@ -469,11 +475,11 @@ class Commits:
         """The folders with records that a commit in PLACE is checked for: around the folder it starts in, the one of
         the shell and the one of the session. A folder counts when its records are on the disk, in the index or in
         HEAD."""
-        around, root = [], os.path.join(place.top, "")
-        for start in (place.folder, folder and os.path.realpath(folder), self.session):
+        around, root = [], posixpath.join(place.top, "")
+        for start in (place.folder, folder and _real(folder), self.session):
             names = [""]
             for part in start[len(root):].split("/") if start and start.startswith(root) else ():
-                names.append(os.path.join(names[-1], part))
+                names.append(posixpath.join(names[-1], part))
                 if os.path.lexists(os.path.join(root, names[-1], ".git")):  # another repository begins here
                     names.pop()
                     break
@@ -482,13 +488,13 @@ class Commits:
         if place.staged is None:
             place.head = self.tree_of(place, "HEAD")
             place.staged, place.before = set(), set()
-        paths = [os.path.join(home, name) for home in around for name in (CONFIG, TOOLS)]
+        paths = [posixpath.join(home, name) for home in around for name in (CONFIG, TOOLS)]
         place.staged.update(self.names(place, "ls-files", "-z", "--", *paths))
         if place.head:
             place.before.update(self.held(place, place.head, paths))
         return [home for home in around if any(
             name in place.staged or name in place.before or os.path.isfile(os.path.join(place.top, name))
-            for name in (os.path.join(home, CONFIG), os.path.join(home, CHECKER)))]
+            for name in (posixpath.join(home, CONFIG), posixpath.join(home, CHECKER)))]
 
     # ---- asking git
 
@@ -568,10 +574,11 @@ class Commits:
         """Whether PATH is no file that a commit in PLACE may hold, and none that git reads."""
         if path in _NOWHERE or path.startswith("/dev/fd/"):
             return True
-        if _open(path) or None in folders and not path.startswith("/"):
+        path = self.sh.native(path)
+        if _open(path) or None in folders and not os.path.isabs(path):
             return False
         for folder in folders:
-            full = os.path.realpath(os.path.join(folder or "/", path))
+            full = _real(os.path.join(folder or "/", path))
             own = place.top, place.git_dir, place.common, place.index, place.objects
             if any(_inside(full, root) for root in own) or "/.config/git" in full or any(
                     part.startswith((".git", "gitconfig")) for part in full.split("/")):
@@ -620,6 +627,7 @@ class Commits:
     def is_check(self, c, place):
         """Whether C runs one of the checks of the records tools, or the validator of the plugin. They only read."""
         path, words = self.sh.program(c.args)
+        path = self.sh.native(path)
         tool = self.sh.base_name(path)
         if "/" not in path or _open(path) or None in c.folders or tool not in (
                 "check_records.sh", "privacy_check.py", "rk_validate.py"):
@@ -627,7 +635,7 @@ class Commits:
         if tool == "rk_validate.py" and words[:1] not in (["check"], ["version"]):
             return False
         for folder in c.folders:
-            full = os.path.realpath(os.path.join(folder, path))
+            full = _real(os.path.join(folder, path))
             home = full[:-len(TOOLS + "/" + tool)]
             if full != OURS and not (full.endswith("/" + TOOLS + "/" + tool) and _inside(home, place.top)):
                 return False
@@ -700,11 +708,12 @@ class Commits:
     def starts(self, c, git, rest, place):
         """Whether git init only touches a repository that is no part of PLACE, or starts PLACE once more."""
         names, got = self.split(rest, frozenset("-b --initial-branch --template --object-format --ref-format".split()))
+        names = list(map(self.sh.native, names))
         if any(option.startswith("--sep") for option, _ in got) or git.git_dir or "GIT_DIR" in {**self.env, **c.env} \
                 or c.open or c.loose or any(map(_open, names)):
             return False
         try:
-            folders = [os.path.realpath(os.path.join(self.real(git, f), *names[:1])) for f in c.folders]
+            folders = [_real(os.path.join(self.real(git, f), *names[:1])) for f in c.folders]
         except _Unknown:
             return False
         return all(folder == place.top or not _inside(folder, place.top) for folder in folders)
@@ -836,7 +845,7 @@ class Commits:
     def copy(self, place):
         """Settings with which git works on a copy of the index of PLACE and writes objects to a folder of its own."""
         if self.temp is None:
-            self.temp = os.path.realpath(tempfile.mkdtemp(prefix="rk_guard_"))
+            self.temp = _real(tempfile.mkdtemp(prefix="rk_guard_"))
         if _inside(self.temp, place.top):
             raise Blocked("RECORDS_CHECK_ERROR", ": could not run records checks (TMPDIR, the folder for temporary "
                                                  "files, is in the repository).")
@@ -900,7 +909,7 @@ class Commits:
         if key in self.seen:
             return
         self.seen.add(key)
-        config, checker, privacy, tools = (os.path.join(home, name) for name in (CONFIG, CHECKER, PRIVACY, TOOLS))
+        config, checker, privacy, tools = (posixpath.join(home, name) for name in (CONFIG, CHECKER, PRIVACY, TOOLS))
         folder = os.path.join(place.top, home)
         held = self.held(place, commit.tree, [config, tools], commit.env)
 

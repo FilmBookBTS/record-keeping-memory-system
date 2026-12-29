@@ -337,7 +337,8 @@ class Call:
 
     def __init__(self, text, folder, env, repos=None):
         here = folder is not None
-        self.text, self.folder, self.env = text, os.path.normpath(folder or "/") if here else None, env
+        self.text, self.env = text, env
+        self.folder = sh.join_folder(None, folder or "/") or os.path.normpath(folder) if here else None
         self.repos, self.zsh = repos or Repos(env, here), repos is not None
         self.makes = _MAKES.search(text) is not None
         self.around = {}       # for a folder that is not there: the one around it that is

@@ -129,6 +129,15 @@ for name, path in (("backslashes", str(book)), ("slashes", str(book).replace("\\
     bash(f"the same with a cd to the folder it is in already, {name}", f"cd '{path}' && git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=book)
     bash(f"the same with git -C, {name}", f"git -C '{path}' commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=book)
 
+for name, path in (("backslashes", str(book)), ("slashes", str(book).replace("\\", "/")), ("Git Bash", msys(book))):
+    bash(f"the same with git -C from another folder, {name}", f"git -C '{path}' commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=here)
+bash("the same from a folder below the records", "git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=book / "records" / "ops")
+bash("the same with a cd to a folder below", "cd records/ops && git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=book)
+bash("the same with pushd", f"pushd '{msys(book)}' >/dev/null && git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=here)
+bash("a commit in a repository without records", f"cd '{msys(here)}' && git commit --allow-empty -m x", 0, cwd=book)
+bash("the file is put right, and the commit stands in the same text",
+     f"cd '{msys(book)}' && git checkout HEAD -- records/REGISTRY.md && git commit -m x", 2, "COMMIT_NOT_CHECKED", cwd=here)
+
 print("\n== a compaction")
 write = {"tool_name": "Write", "tool_input": {"file_path": str(book / "a.txt"), "content": "x"}}
 skill = {"tool_name": "Skill", "tool_input": {"skill": "rk-guard:record-keeping"}}
@@ -148,9 +157,32 @@ for name in ("REGISTRY.md", "REGRESSIONS.md", "WORK_LEDGER.csv"):
 case("the reply needs the notice", fire("Stop", last_assistant_message="All done.", **kw), 2, "RK_GUARD[")
 case("a file can be written again", fire("PreToolUse", **write, **kw), 0)
 
+kw["sid"] = "s4"
+fire("SessionStart", source="startup", **kw)
+fire("PostToolUse", tool_response={"success": True, "commandName": "rk-guard:record-keeping"}, **skill, **kw)
+fire("PreCompact", trigger="auto", **kw)
+fire("SessionStart", source="compact", **kw)
+fire("PostToolUse", tool_response={"success": True, "commandName": "rk-guard:record-keeping"}, **skill, **kw)
+for name, path in (("backslashes", str(book)), ("slashes", str(book).replace("\\", "/")), ("Git Bash", msys(book))):
+    bash(f"a command that only reads, {name}", f"cd '{path}' && git log --oneline -3 && ls records", 0, **kw)
+bash("a command that writes", "echo x > a.txt", 2, "COMPACTION_RELOAD_LOCK", **kw)
+for file in ("REGISTRY.md", "REGRESSIONS.md", "WORK_LEDGER.csv"):
+    name = f"'{msys(book)}/records/{file}'"
+    look = {"tool_name": "Bash", "tool_input": {"command": f"cat {name}"}}
+    case(f"{file} can be read with cat, Git Bash", fire("PreToolUse", **look, **kw), 0)
+    fire("PostToolUse", tool_response={"stdout": (book / "records" / file).read_text(encoding="utf-8"), "stderr": "", "interrupted": False, "isImage": False}, **look, **kw)
+case("the notice", fire("Stop", last_assistant_message="Context was compacted; reloading skills and re-reading records before "
+                        "continuing.", **kw), 0)
+case("a file can be written after reading with cat", fire("PreToolUse", **write, **kw), 0)
+
 print("\n== a reply at the end of a turn")
 case("a reply with an open question that was not checked", fire("Stop", sid="s3", cwd=book, last_assistant_message=(
     "The next step is still open: should I publish?")), 2, "RK_GUARD[")
+
+case("a refused reply with letters beyond ASCII", fire("Stop", sid="s5", cwd=book, last_assistant_message=(
+    "He wrote \u201cyes\u201d \U0001f4dd \u2013 the next step is still open: should I publish?")), 2, "RK_GUARD[")
+case("the refusal repeats the words as they were", fire("Stop", sid="s6", cwd=book, last_assistant_message=(
+    "The pull request 1 \U0001f4dd is merged.")), 2, "request 1 \U0001f4dd is")
 
 print("\n== without a Python")
 bare = {"PATH": os.pathsep.join(p for p in ENV.get("PATH", ENV.get("Path", "")).split(os.pathsep)
