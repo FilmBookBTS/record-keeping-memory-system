@@ -291,9 +291,8 @@ class Reads:
         return self.plain(c, words, _takes(_SORT)) and not any(
             option == "-o" or option.startswith(("--o", "--co")) for option, _ in got)
 
-    def run_uniq(self, c, words):  # it writes to the second file that it gets, and none of its options writes
-        k = words.index("--") if "--" in words else len(words)
-        return not c.loose and not c.open and len(self.split(words[:k], _UNIQ)[0] + words[k + 1:]) < 2
+    def run_uniq(self, c, _words):  # it writes to the second file, on a Mac also when that looks like an option
+        return not c.loose and not c.open and len(c.args) - self.sh.options(c.args, _UNIQ)[0] < 2
 
     def run_rg(self, c, words):
         return self.plain(c, words) and not any(word.startswith(("--pre", "--hostname-bin")) for word in words)
@@ -310,6 +309,8 @@ class Reads:
         files, got = self.split(words, _SED)
         scripts = [value for option, value in got if option in ("-e", "--expression")]
         if not scripts:
+            if c.open and not files:
+                return False  # the first word that xargs adds is the script
             scripts, files = files[:1], files[1:]
         return (self.plain(c, words, _takes(_SED)) and {option for option, _ in got} <= _SED_ALL
                 and all(files.count(word) == words.count(word) for word in (c.args[-place] for place in c.loose))
@@ -361,7 +362,8 @@ class Reads:
         words = _GIT_WORDS.get(sub)
         if sub in _GIT_FREE or words and words.fullmatch(" ".join(rest)):
             return self.plain(c, rest, lambda option: not _GIT_FLAGS.fullmatch(option)) and not any(
-                word.startswith(_GIT_RUNS) or sub == "grep" and _GIT_OPENS.match(word) for word in rest)
+                word.startswith(_GIT_RUNS) or sub == "grep" and _GIT_OPENS.match(word)
+                or sub == "cat-file" and word.startswith(("--t", "--fi")) for word in rest)  # --textconv, --filters
         if c.loose or not self.plain(c, rest):
             return False
         if sub in _GIT_NAMES:

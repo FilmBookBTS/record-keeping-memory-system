@@ -165,7 +165,7 @@ _EDITOR = re.compile(r"\s*<(ide_opened_file|ide_selection)>.*?</\1>", re.S)  # w
 _RELEASE = re.compile(
     r"(?:(?:yes|ok|okay|sure|please)[,.!]? ){0,3}"
     r"[\"'`\u201c\u2018]?release (?:the )?recovery[.!]?[\"'`\u201d\u2019]?[.,!]?"
-    r"(?: (?:please|now|thanks|thank you)[.!]?){0,2}", re.I)
+    r"(?:,? (?:please|now|thanks|thank you)[.!]?){0,2}", re.I)
 
 
 def _messages(element):

@@ -43,6 +43,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -4709,8 +4710,9 @@ def note_skill(st: dict, ti: dict, resp) -> None:
     """A skill was loaded. It counts under the name that was given and the one that the host answers with, letter for
     letter: a short name may stand for another skill, such as one of the user's own (REG-059)."""
     resp = resp if isinstance(resp, dict) else {}
-    names = [str(name).strip() for name in (resp.get("commandName"), ti.get("skill") or ti.get("name")) if name]
-    if not any(names):
+    names = [str(name or "").strip() for name in (resp.get("commandName"), ti.get("skill") or ti.get("name"))]
+    names = [name for name in names if name]
+    if not names:
         return
     open_before = st["needs_reload"]
     st["needs_reload"] = [name for name in open_before if name not in names]
@@ -5229,8 +5231,11 @@ def questions_by_owner(ti: dict, cwd: str) -> dict:
 
 
 def workstreams_named(ti: dict) -> set:
-    """The workstreams whose folders a tool input names (REG-073)."""
-    return {m.group(1).lower() for text in texts_in(ti) for m in WORKSTREAM_PATH_RE.finditer(text)}
+    """The workstreams whose folders a tool input names, also with "." and ".." in the path (REG-073)."""
+    texts = texts_in(ti)
+    texts += [posixpath.normpath(word.replace("\\", "/")) for text in texts for word in re.split(r"[\s'\"`]+", text)
+              if re.search(r"[/\\]\.\.?[/\\]", word)]
+    return {m.group(1).lower() for text in texts for m in WORKSTREAM_PATH_RE.finditer(text)}
 
 
 def check_dispatch_payload(ti: dict, cwd: str, mode: str, ev_meta: dict) -> int:

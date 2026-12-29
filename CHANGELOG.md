@@ -62,7 +62,7 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **A workstream's folder counts without a slash behind it** (`REG-073`): the gate on messages to worker threads and
   the lock of a thread that is bound to one workstream looked for `records/workstreams/<slug>/` in the JSON text of the
   call. A message that named two folders without the slash passed, and so did a search in the folder of another
-  workstream and a path with backslashes.
+  workstream and a path with backslashes or `..`.
 - **After a compaction, changes wait until the records are read again** (`REG-059`): only the editing tools and messages
   to the owner waited. A shell command, a connector, a new agent and the other agents of the session could go on changing
   things. Now every call that may change something waits, in every agent, until the skills are loaded and the records read
