@@ -706,17 +706,30 @@ class TestRKGuard(unittest.TestCase):
         )
         self.assertEqual(rc, 2)
 
+        # An event that names no folder counts for the one in which the hook runs
+        rc, _, _ = run_hook(
+            {
+                "hook_event_name": "Stop",
+                "session_id": "sess-stop-here",
+                "last_assistant_message": "Current status: 5 items still open.",
+            },
+            str(self.repo),
+            {"RK_STATE_DIR": str(self.state_dir)},
+        )
+        self.assertEqual(rc, 2)
+
         # Malformed JSON -> fail-closed exit 2 in enforce mode
         rc, _, _ = run_hook("{not valid json", str(self.repo), self.base_env)
         self.assertEqual(rc, 2)
 
-        # The same goes for JSON that is no event. The other modes block nothing
+        # The same goes for JSON that is no event. The other modes block nothing, and an unknown one counts as enforce
         for odd in ("[]", '"text"', "7", "{not valid json"):
-            for mode, expected in (("enforce", 2), ("observe", 0), ("off", 0)):
+            for mode, expected in (("enforce", 2), ("observe", 0), ("off", 0), ("observed", 2)):
                 with self.subTest(odd=odd, mode=mode):
                     rc, _, err = run_hook(odd, str(self.repo), {**self.base_env, "RK_GUARD_MODE": mode})
                     self.assertEqual(rc, expected, err)
                     self.assertIn("RK_GUARD_ERROR", err)
+        self.assertEqual(run_hook("\n", str(self.repo), self.base_env), (0, "", ""))  # nothing at all is no call either
 
     # 9. Randomized invariant test: a fixed seed and 25 generated workstream pairs (no Hypothesis), plus a latency
     #    regression ceiling. The ceiling (median < 250 ms, p95 < 500 ms per hook process on a CI runner) only
@@ -6980,6 +6993,23 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.assertOpen(self.SKILL)
         self.assertOpen(agent="sub-1", code="MAIN_AGENT_RECOVERY_LOCK")
 
+    def test_reg059_a_recovery_that_began_under_1_0_3_goes_on(self):
+        """The plugin may be updated in the middle of one. The state of 1.0.3 holds less, no folder of the records."""
+        kept = ("session_id agent_id generation updated_utc compacted compaction_announced needs_reload "
+                "records_required records_reread active_skills last_check_utc last_check_sha last_check_scope "
+                "last_thread_read_utc workstream_scope workstreams_read is_sweeper soft_blocks unresolved_exceptions "
+                "unverified_observations state_recovered").split()
+        (self.repo / "src").mkdir()
+        self.load(self.SKILL)
+        self.compact()
+        state = json.loads(self.state().read_text(encoding="utf-8"))
+        self.state().write_text(json.dumps({key: state.get(key, []) for key in kept}), encoding="utf-8")
+        self.assertOpen(self.SKILL, "re-read records/STATE.md, records/REGRESSIONS.md.", cwd=self.repo / "src")
+        self.load(self.SKILL)
+        self.read("records/STATE.md")
+        self.show("cat records/REGRESSIONS.md")
+        self.assertOver()
+
     def test_reg059_only_the_content_of_the_record_counts_as_reading_it(self):
         (self.repo / "records/OTHER.md").write_text("# Other\nKept by the team.\n", encoding="utf-8")
         (self.repo / "records/STATE.md.bak").write_text("# State\nKept by the team.\n- Nothing yet\n", encoding="utf-8")
@@ -7042,6 +7072,11 @@ class TestReg059RecoveryLock(RecoveryCase):
             path = str(other / state)
             self.after("Read", {"file_path": path}, {"type": "text", "file": {"filePath": path, "content": "x"}})
             self.assertOpen("re-read " + state)
+        with self.subTest(tool="Read", path="through a link"):  # and this one is the same, whatever its path looks like
+            (self.tmp / "way").symlink_to(self.repo / "records")
+            path = str(self.tmp / "way/STATE.md")
+            self.after("Read", {"file_path": path}, {"type": "text", "file": {"filePath": path, "content": "x"}})
+            self.assertOver()
 
     def test_reg059_a_line_of_the_record_must_be_in_the_output(self):
         cat, text = "cat records/STATE.md", self.TEXTS["records/STATE.md"]
@@ -8100,6 +8135,10 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
         self.load(self.SKILL)
         self.read()
         self.assertEqual(len(self.audit("SKILL_RELOADED") + self.audit("RECORD_REREAD")), 3)
+        self.compact()
+        (self.repo / "records/STATE.md").unlink()
+        self.compact()  # nobody asks for this record any more, but nobody read it either
+        self.assertEqual(len(self.audit("SKILL_RELOADED") + self.audit("RECORD_REREAD")), 3)
 
     def test_reg071_the_text_before_a_compaction_names_what_is_due_and_nothing_else(self):
         """It becomes part of the summary, and it named STATE.md beside every list of records. In a live session Claude
@@ -8172,6 +8211,11 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
                          [("PostToolUse", "Skill"), ("PostToolUse", "Read"), ("PostToolUse", "Read")])
         timer.cancel()
         timer.function(*timer.args)
+        self.assertOpen(self.SKILL, "records/STATE.md")
+        with unittest.mock.patch.object(self.module, "write_private_atomic", side_effect=OSError("the disk is full")):
+            _, out, err = self.after("Skill", {"skill": self.SKILL}, {"success": True, "commandName": self.SKILL})
+        self.assertIn(self.SKILL, self.told(out))
+        self.assertIn("state not saved: the disk is full", err)
         self.assertOpen(self.SKILL, "records/STATE.md")
         self.load(self.SKILL)
         self.read()
@@ -8269,6 +8313,47 @@ class TestCardsThreadsAndState(RecoveryCase):
         code, said = self.before("Write", {"file_path": "/x", "content": "x"})
         self.assertEqual(code, 0)
         self.assertIn("STATE_UNAVAILABLE", said)
+
+    def test_a_call_without_its_input_does_no_harm(self):
+        for tool in ("Read", "Write", "Bash", "Skill", "SendUserMessage", "mcp__any__tool",
+                     "mcp__hearthbot__read_thread"):
+            for event in ("PreToolUse", "PostToolUse"):
+                for given in ({}, {"tool_input": None}, {"tool_input": ["x"]}):
+                    with self.subTest(tool=tool, event=event, given=given):
+                        code, _, err = self.fire(event, tool_name=tool, tool_response={"content": "x"}, **given)
+                        self.assertEqual((code, err), (0, ""))
+
+    def test_an_event_that_breaks_off_saves_nothing(self):
+        """What it changed until then may be half of a change."""
+        with unittest.mock.patch.dict(os.environ, {"RK_STATE_DIR": str(self.state_dir)}):
+            for breaks_off in (True, False):
+                with contextlib.suppress(KeyError), self.module.StateTxn(self.sid, "main", 1) as txn:
+                    txn.st["active_skills"].append("roast")
+                    if breaks_off:
+                        raise KeyError("x")
+                self.assertEqual(self.state().exists(), not breaks_off)
+
+    def test_an_answer_that_the_hook_cannot_read_is_written_down(self):
+        for tool, given in (("Read", {"file_path": "/x"}), ("Bash", {"command": "ls"}), ("Skill", {"skill": "roast"}),
+                            ("mcp__hearthbot__read_thread", {}), ("mcp__any__tool", {})):
+            self.after(tool, given, {"weird": 1})
+        self.assertEqual([entry["tool"] for entry in self.audit("UNVERIFIED_OBSERVATION")],
+                         ["Read", "Bash", "Skill", "mcp__hearthbot__read_thread"])
+
+    def test_a_call_that_ran_is_not_refused_afterwards(self):
+        """The owner's go may be over by then, and a refusal would tell Claude that nothing was pushed."""
+        push = {"command": "git " + "push origin main"}
+        self.assertEqual(self.before("Bash", push, env={"RK_OWNER_GO": "1"})[0], 0)
+        self.assertEqual(self.after("Bash", push, {"stdout": "", "stderr": "", "interrupted": False}), (0, "", ""))
+
+    def test_the_rules_about_records_are_told_only_where_there_are_records(self):
+        """Elsewhere Claude gets to know which build runs and that the gates are off, and nothing that it should do."""
+        for there in (True, False):
+            told = self.told(self.fire("SessionStart", source="startup")[1])
+            for part in ("Before status claims, questions, or edits", "SOURCE: records@", "read that system live"):
+                self.assertEqual(part in told, there, told)
+            self.assertIn("rk-guard " + self.module.HOOK_VERSION, told)
+            shutil.rmtree(self.repo / "records", ignore_errors=True)
 
     def test_the_clean_up_takes_only_old_files_of_its_own(self):
         """The folder may be one that other programs use, and another session may be writing right now."""
@@ -8403,12 +8488,15 @@ class TestReg011BoundThreads(RecoveryCase):
 
     def test_reg036_a_look_into_another_workstream_is_no_check_of_this_one(self):
         text = "SOURCE: records@main:1234567\nCurrent status: the price list is not finished."
+        looks = {"Read": self.read, "Bash": lambda rel, sid: self.show(f"cat {rel}", sid=sid)}
         for rel, code in ((self.PODCAST, 2), (self.STORE, 0), ("records/STATE.md", 0)):
-            with self.subTest(rel):
-                self.read(rel, sid=rel)
-                got, said = self.post(text, sid=rel, env={"RK_WORKSTREAM_SCOPE": "example-store"})
-                self.assertEqual((got, "UNCHECKED_STATUS_OR_QUESTION" in said), (code, code == 2), said)
-                self.assertEqual(self.post(text, sid=rel)[0], 0)  # a thread for all of them has looked
+            for tool, look in looks.items():
+                with self.subTest(rel, tool=tool):
+                    sid = f"{tool} {rel}"
+                    look(rel, sid=sid)
+                    got, said = self.post(text, sid=sid, env={"RK_WORKSTREAM_SCOPE": "example-store"})
+                    self.assertEqual((got, "UNCHECKED_STATUS_OR_QUESTION" in said), (code, code == 2), said)
+                    self.assertEqual(self.post(text, sid=sid)[0], 0)  # a thread for all of them has looked
 
     def test_reg004_a_bound_thread_may_speak_of_the_other_workstream(self):
         """The lock is on files and on the shell. It does not read what the thread tells others."""
@@ -8458,6 +8546,8 @@ class TestReg070Hosts(RecoveryCase):
                 self.assertEqual(self.module.detect_host(), host)
                 with unittest.mock.patch.dict(os.environ, {"RK_HOST": "codex-cli"}):
                     self.assertEqual(self.module.detect_host(), "codex-cli")
+                with unittest.mock.patch.dict(os.environ, env):  # a name that is set to nothing says nothing either
+                    self.assertEqual(self.module.detect_host(), host)
 
     def test_reg070_the_final_reply_is_checked_in_the_cloud_too(self):
         for name, env, code in (("ordinary", self.ORDINARY_CLOUD, 2), ("terminal", self.LOCAL, 2),
