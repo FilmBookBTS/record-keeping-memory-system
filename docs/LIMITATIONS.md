@@ -458,7 +458,8 @@ everything and says why. The longest of 115 compactions that were measured took 
   that only the start files of your own shell set.
 - A state folder that cannot be used. The calls go through then, with `RK_GUARD_DIAG[STATE_UNAVAILABLE]`.
 - A second compaction, when the end of the first one and the beginning of the second both got lost within 15 minutes. It
-  is taken for the end of the first.
+  is taken for the end of the first. The same goes for one whose beginning got lost and that ends within a minute after
+  the one before.
 
 **What it holds back although nothing would happen**: a command that only reads but is not on its list (`awk`, `less`,
 `gh pr view`), one with an unknown word where an option could stand (`git show "$x"`), and a test run. Load the skills
