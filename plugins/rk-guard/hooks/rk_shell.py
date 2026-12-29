@@ -915,8 +915,8 @@ class _Reader:
                     w.fields[-1][2] = True
                 if "~" in piece:
                     if c == "~" and self.i == w.start:
-                        home = self.shared.env.get("HOME")
-                        piece = _TILDE.sub(home if home and piece[1:2] in ("", "/") else UNKNOWN, piece, 1)
+                        home = self.shared.env.get("HOME") if piece[1:2] in ("", "/") else None
+                        piece = (home or UNKNOWN) + _TILDE.sub("", piece, 1)
                         w.bare = False
                     if whole or _ASSIGN.match(t, w.start):
                         piece = _TILDE_LATER.sub(UNKNOWN, piece)

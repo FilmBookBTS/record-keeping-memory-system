@@ -5867,6 +5867,25 @@ class TestReg067OneWayDoors(unittest.TestCase):
             self.fail("the search does not end")
         self.assertEqual(p.stdout.strip(), "['push']", p.stderr)
 
+    def test_reg067_a_home_folder_with_backslashes(self):
+        """The home folder of Windows is C:\\Users\\me. In the place of "~" the reader took it for a pattern, in which a
+        backslash means something, and failed: every command with "~" and git in it was refused."""
+        sh, windows = _load_shell_reader(), "C:\\Users\\me"
+        for paths, folder, home, want in ((ntpath, "C:/w", windows, "C:/Users/me"),
+                                          (posixpath, "/w", "/h/\\1\\g<0>\\n", "/h/\\1\\g<0>\\n")):
+            sh.PATHS = paths
+            for text, there in (("cd ~ && git x", want), ("cd ~/a && git x", want + "/a"), ("cd && git x", want),
+                                ("cd \"$HOME/a\" && git x", want + "/a")):
+                with self.subTest(text=text, home=home):
+                    self.assertEqual(sh.read(text, folder=folder, env={"HOME": home}).commands[-1].folders, (there,))
+        for command, code, word in (
+                ("git -C ~/a status", 0, ""), ("cd ~ && git log", 0, ""), ("cp a ~/ && git diff", 0, ""),
+                ("cd ~/a; git push origin main", 2, "ONE_WAY_DOOR_PUSH")):
+            with self.subTest(command=command):
+                got, _, said = self.hook(command, HOME=windows)
+                self.assertEqual(got, code, said)
+                self.assertIn(word, said)
+
 
 # ------------------------------------------------------------------------------- the commit gate (hooks/rk_commit.py)
 

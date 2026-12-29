@@ -72,6 +72,10 @@ print(subprocess.run([BASH, "-c", "env | grep -iE '^(python|lang|lc_|chere|msys|
                       "import sys, locale; print(sys.executable, sys.stdin.encoding, sys.stdin.errors, sys.stdout.encoding, "
                       "locale.getpreferredencoding(False), sys.flags.utf8_mode); print(ascii(sys.stdin.read()))' < letters.txt 2>&1; done"],
                      cwd=str(TMP), env=ENV, capture_output=True).stdout.decode("utf-8", "replace"))
+for name, env in (("given", ENV), ("not given", {k: v for k, v in ENV.items() if k != "HOME"})):
+    print(f"HOME, {name}:", subprocess.run([BASH, "-c", "python3 -c 'import os; print(ascii(os.environ.get(\"HOME\")))' || "
+                                           "python -c 'import os; print(ascii(os.environ.get(\"HOME\")))'"], env=env,
+                                          capture_output=True, text=True).stdout.strip())
 print("\n== start and ordinary calls")
 case("the session starts", fire("SessionStart", source="startup"), 0)
 bash("a command that only looks", "git status", 0)
@@ -138,6 +142,18 @@ bash("a commit in a repository without records", f"cd '{msys(here)}' && git comm
 bash("the file is put right, and the commit stands in the same text",
      f"cd '{msys(book)}' && git checkout HEAD -- records/REGISTRY.md && git commit -m x", 2, "COMMIT_NOT_CHECKED", cwd=here)
 
+mine = {"HOME": str(TMP)}  # so that ~/book is the folder with the records
+for name, command, code, word in (
+        ("a look into the home folder", "ls ~ && git status", 0, ""), ("cd to the home folder", "cd ~ && git log", 0, ""),
+        ("a copy to it", "cp notes.txt ~/ && git status", 0, ""), ("cd without a word", "cd && git status", 0, ""),
+        ("cd ~/there and a push on main", "cd ~/there && git push", 2, "ONE_WAY_DOOR_PUSH"),
+        ("cd $HOME/there and a push on main", "cd \"$HOME/there\" && git push", 2, "ONE_WAY_DOOR_PUSH"),
+        ("cd ~/here and a push of its own branch", "cd ~/here && git push", 0, ""),
+        ("cd ~/book and a commit", "cd ~/book && git commit -m x", 2, "RECORDS_CHECK_FAILED"),
+        ("git -C ~/book commit", "git -C ~/book commit -m x", 2, "RECORDS_CHECK_FAILED"),
+        ("a commit in ~/here, without records", "git -C ~/here commit --allow-empty -m x", 0, "")):
+    bash(f"home: {name}", command, code, word, cwd=here, env=mine)
+
 if WINDOWS:  # above Q:/ is nothing, so a search for the folder around has to end there
     bash("a commit on a drive that is not there, git -C", "git -C Q:/w commit -m x", 2, "a drive that is not there", cwd=book)
     bash("a commit on a drive that is not there, cd", "cd Q:/w; git commit -m x", 2, "a drive that is not there", cwd=book)
@@ -171,6 +187,7 @@ fire("PostToolUse", tool_response={"success": True, "commandName": "rk-guard:rec
 for name, path in (("backslashes", str(book)), ("slashes", str(book).replace("\\", "/")), ("Git Bash", msys(book))):
     bash(f"a command that only reads, {name}", f"cd '{path}' && git log --oneline -3 && ls records", 0, **kw)
 bash("a command that writes", "echo x > a.txt", 2, "COMPACTION_RELOAD_LOCK", **kw)
+bash("a command that only reads, the home folder", "ls ~ && git log --oneline -3", 0, **kw)
 validator = PLUGIN / "validator" / "rk_validate.py"
 for name, path in (("backslashes", str(validator)), ("slashes", str(validator).replace("\\", "/")), ("Git Bash", msys(validator))):
     bash(f"the plugin's validator only reads, {name}", f"python3 -I '{path}' check --root .", 0, **kw)
