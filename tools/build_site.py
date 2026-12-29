@@ -7,8 +7,8 @@ Usage: python3 -I tools/build_site.py          write docs/index.html
 Every terminal on the page is a block of docs/examples/demo-session.txt (written by tools/record_demo.py from the
 1.0.3 tools' real output on invented data), copied whole; the script fails if a block it needs is missing. The
 owner's answer and the decision-log row in station 1 are the invented data of tools/demo_fixture.py, imported from
-that file. The proof section counts docs/examples/test-results-1.0.3.json. Nothing is read from the private v1.x
-archive (Codex RK-060, RK-061).
+that file. The proof section counts the results published with the newest release (NEWEST in tools/record_results.py).
+Nothing is read from the private v1.x archive (Codex RK-060, RK-061).
 
 The page is one self-contained file: no web fonts, no scripts or images from other sites, no tracking. It is meant
 for GitHub Pages ("Deploy from a branch", folder /docs) once the repository is public; nothing here publishes it.
@@ -24,9 +24,9 @@ sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 from demo_fixture import QUESTIONS  # noqa: E402
+from record_results import NEWEST as RESULTS  # noqa: E402
 
 DEMO = os.path.join(REPO, "docs", "examples", "demo-session.txt")
-RESULTS = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
 OUT = os.path.join(REPO, "docs", "index.html")
 GITHUB = "https://github.com/FilmBookBTS/record-keeping-memory-system"
 

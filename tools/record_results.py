@@ -8,11 +8,13 @@ Usage: python3 -I tools/record_results.py          run the three suites, write
                                                     it does not list exactly the three suites and their test methods,
                                                     if any recorded result is not a pass (--inventory-only: without
                                                     that; used by tests/test_repository.py, itself one of the suites),
-                                                    or if the published record below is not the released one
-Two records (REG-056):
-  docs/examples/test-results-1.0.3.json      the results published with release 1.0.3. Frozen: this tool never writes
-                                             it, and --check compares its SHA-256. The README graphic, the README and
-                                             docs/ counts and the walkthrough page use this one.
+                                                    or if a published record below is not the released one
+       python3 -I tools/record_results.py --publish  for a release: make the candidate the record of this version. Only
+                                                    if it passes --check and the version has no record yet
+The records (REG-056):
+  docs/examples/test-results-X.Y.Z.json      the results published with release X.Y.Z. Frozen: this tool never changes
+                                             one, and --check compares its SHA-256 with RELEASES below. The README, its
+                                             graphic and the walkthrough page show the newest one.
   docs/examples/test-results-candidate.json  the tests in this copy of the code, marked "published": false.
 One recording is enough. The candidate is written first with every test as "not-run", because the repository suite looks
 at it while it runs. A recording that breaks off therefore claims nothing.
@@ -25,6 +27,7 @@ import ast
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -33,9 +36,19 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 from check_installed import MANIFEST, rk_build, version  # noqa: E402
 PLUGIN = os.path.join(REPO, "plugins", "rk-guard")
-OUT = os.path.join(REPO, "docs", "examples", "test-results-candidate.json")
-PUBLISHED = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
-PUBLISHED_SHA256 = "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b"  # as in tag v1.0.3
+EXAMPLES = os.path.join(REPO, "docs", "examples")
+OUT = os.path.join(EXAMPLES, "test-results-candidate.json")
+# The SHA-256 of the record of each release, as in its tag, oldest first
+RELEASES = {
+    "1.0.3": "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b",
+}
+
+
+def record_of(version):
+    return os.path.join(EXAMPLES, f"test-results-{version}.json")
+
+
+NEWEST = record_of(list(RELEASES)[-1])
 SUITES = [
     ("rk-guard plugin", "plugins/rk-guard/tests/test_rk_guard.py", "plugins/rk-guard"),
     ("records starter", "starter-template/records/tools/tests/test_starter_tools.py", "starter-template"),
@@ -95,16 +108,24 @@ def this_build():
         return {"version": version(f.read()), "build": rk_build.digest(rk_build.files(PLUGIN))}
 
 
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
 def published_problem():
-    """Why the published record is not the released one, or None."""
-    rel = os.path.relpath(PUBLISHED, REPO)
-    try:
-        with open(PUBLISHED, "rb") as f:
-            digest = hashlib.sha256(f.read()).hexdigest()
-    except OSError:
-        return f"the published record {rel} is missing; restore it from tag v1.0.3"
-    if digest != PUBLISHED_SHA256:
-        return f"the published record {rel} was changed; restore it from tag v1.0.3"
+    """Why a published record is not the released one, or None."""
+    for version, digest in RELEASES.items():
+        rel = os.path.relpath(record_of(version), REPO)
+        try:
+            if sha256(record_of(version)) != digest:
+                return f"the published record {rel} was changed; restore it from tag v{version}"
+        except OSError:
+            return f"the published record {rel} is missing; restore it from tag v{version}"
+    known = {os.path.basename(record_of(version)) for version in RELEASES}
+    for name in sorted(os.listdir(EXAMPLES)):
+        if re.fullmatch(r"test-results-\d.*\.json", name) and name not in known:
+            return f"RELEASES in tools/record_results.py does not know the published record {name}"
     return None
 
 
@@ -149,13 +170,35 @@ def candidate_problems(inventory_only):
     return problems, total
 
 
-def write(record):
-    with open(OUT, "w", encoding="utf-8") as f:
+def write(record, path=OUT):
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(record, f, indent=1)
         f.write("\n")
 
 
+def publish():
+    """The candidate becomes the record of its version, which nothing changes from then on."""
+    version = this_build()["version"]
+    path = record_of(version)
+    rel = os.path.relpath(path, REPO)
+    problems, _total = candidate_problems(False)
+    if os.path.exists(path):
+        problems.append(f"{rel} exists already, and a published record never changes")
+    for p in problems:
+        print("record_results:", p)
+    if problems:
+        sys.exit(1)
+    with open(OUT, encoding="utf-8") as f:
+        record = json.load(f)
+    record.update(published=True, note=f"The results published with release {version}, written by tools/record_results.py.")
+    write(record, path)
+    print(f"wrote {rel}\nAdd this line to RELEASES in tools/record_results.py, and the same digest to PUBLISHED in "
+          f"tests/test_repository.py:\n    \"{version}\": \"{sha256(path)}\",")
+
+
 def main():
+    if "--publish" in sys.argv[1:]:
+        return publish()
     if "--check" in sys.argv[1:]:
         frozen = published_problem()
         if frozen:
@@ -173,7 +216,7 @@ def main():
     about = this_build()
     out = {"published": False,
            "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. "
-                   "The published 1.0.3 results are in test-results-1.0.3.json.",
+                   f"The published results are in {os.path.basename(NEWEST)}.",
            **about,
            "suites": [{"suite": label, "path": path, "tests": [(n, "not-run") for n in inventory(path)]}
                       for label, path, _cwd in SUITES]}
