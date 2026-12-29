@@ -88,4 +88,4 @@ Every change is again a row in the regression log with its tests. What the gates
 
 The v1.0 to v1.6.1 kits, releases, comparison cases and research are kept in the project's private archive. They
 are not part of the public release because they hold private project history. The current tools replace them:
-the demo, graphics and walkthrough page are built from invented 1.0.3 fixtures.
+the demo, graphics and walkthrough page are built from invented 1.0.4 fixtures.

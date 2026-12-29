@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated regression suite for the record-keeping starter tools (rk-guard 1.0.3).
+"""Automated regression suite for the record-keeping starter tools (rk-guard 1.0.4).
 
 The suite tests the tools beside it (records/tools/) on a new repository made from EXAMPLE_RECORDS, the starter's own
 example records. It never reads the records of the repository it is in, so it passes there however they grow
@@ -257,13 +257,13 @@ class TestStage2CanonicalValidator(Base):
     def test_validator_version_in_every_result(self):
         repo = self.make_repo_copy()
         for r in (self.check(repo), self.check(repo, "--json")):
-            self.assertIn("1.0.3", r.stdout)
+            self.assertIn("1.0.4", r.stdout)
         self.append(repo / "records" / "WORK_LEDGER.csv", "RK-03,1,x,Opened,Owner,,\n")
         self.sums(repo)
         r = self.check(repo)
         self.assertEqual(r.returncode, 1)
-        self.assertTrue(r.stdout.startswith("rk_validate 1.0.3 | schema 1 | snapshot worktree | certificate sha256:"))
-        self.assertEqual(json.loads(self.check(repo, "--json").stdout)["validator_version"], "1.0.3")
+        self.assertTrue(r.stdout.startswith("rk_validate 1.0.4 | schema 1 | snapshot worktree | certificate sha256:"))
+        self.assertEqual(json.loads(self.check(repo, "--json").stdout)["validator_version"], "1.0.4")
 
     def test_legacy_and_version_mismatch_reported(self):
         repo = self.make_repo_copy()
@@ -274,7 +274,7 @@ class TestStage2CanonicalValidator(Base):
         r = self.check(repo)
         self.assertEqual(r.returncode, 1)
         self.assertIn("VALIDATOR_TOO_OLD", r.stdout)
-        cfg.write_text('{"schema_version": 2, "min_validator_version": "1.0.3", "initialized_utc": null}\n',
+        cfg.write_text('{"schema_version": 2, "min_validator_version": "1.0.4", "initialized_utc": null}\n',
                        encoding="utf-8")
         self.sums(repo)
         self.assertIn("SCHEMA_TOO_NEW", self.check(repo).stdout)
@@ -1003,7 +1003,7 @@ class TestReg077MissingFiles(Base):
         return re.findall(r"^ERROR (\w+)", r.stdout, re.M) if r.returncode else None
 
     def clock(self, text, **other):
-        settings = {"schema_version": 1, "min_validator_version": "1.0.3", "initialized_utc": text, **other}
+        settings = {"schema_version": 1, "min_validator_version": "1.0.4", "initialized_utc": text, **other}
         self.config.write_text(json.dumps({k: v for k, v in settings.items() if v is not None}) + "\n",
                                encoding="utf-8")
 
@@ -3181,7 +3181,7 @@ Status moves `Open` -> `Mitigated` -> `Closed`. Never delete rows.
     "rk-config.json": """\
 {
   "schema_version": 1,
-  "min_validator_version": "1.0.3",
+  "min_validator_version": "1.0.4",
   "initialized_utc": null
 }
 """,

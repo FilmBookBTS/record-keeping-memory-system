@@ -2,7 +2,7 @@
 
 All notable changes to the Record-Keeping Memory System and `rk-guard` plugin are documented here.
 
-## Unreleased
+## 1.0.4 — 2026-12-30
 
 `rk-guard`, the records starter and the chat edition are released together. Most of it answers what real projects, trials in
 live Claude Code sessions and outside reviews found in 1.0.3. The rows named in brackets are in

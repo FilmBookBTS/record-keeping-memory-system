@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Receipt lifecycle for owner questions (rk-guard 1.0.3, Codex RK-024 / RK-039 / RK-040, REG-035).
+"""Receipt lifecycle for owner questions (rk-guard 1.0.4, Codex RK-024 / RK-039 / RK-040, REG-035).
 
 One owner question moves through these stages, in its OWNING workstream only:
 

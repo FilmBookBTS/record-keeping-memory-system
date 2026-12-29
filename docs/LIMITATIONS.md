@@ -1,4 +1,4 @@
-# Limitations & Honest Boundaries (release 1.0.3)
+# Limitations & Honest Boundaries (release 1.0.4)
 
 Not every rule of rk-guard is enforced by code. This page says for each one how strict it is and what gets past it.
 Host by host coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
@@ -634,6 +634,6 @@ ceiling (median under 250 ms, p95 under 500 ms) to catch gross regressions. Ther
    `records/`; screenshots, PDFs, media and raw transcripts go to private external storage, tracked by SHA-256 in
    `EXTERNAL_HASHES.tsv`.
 7. **Offline tests are not behavioral guarantees:** the automated tests (counts in the README, from
-   [examples/test-results-1.0.3.json](examples/test-results-1.0.3.json)) prove deterministic hook and script
+   [examples/test-results-1.0.4.json](examples/test-results-1.0.4.json)) prove deterministic hook and script
    behavior on invented data. They do not prove that a model never paraphrases around a rule or misreads an
    ambiguous owner instruction.

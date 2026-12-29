@@ -1,4 +1,4 @@
-# Public file allowlist for release 1.0.3, reviewed 2026-12-12.
+# Public file allowlist for release 1.0.4, reviewed 2026-12-30.
 #
 # tools/build_release.py puts exactly the files listed with "+" into public-release.zip, and builds the three
 # component ZIPs from their parts of this list. Lines with "-" name paths (a trailing "/" means a whole folder)

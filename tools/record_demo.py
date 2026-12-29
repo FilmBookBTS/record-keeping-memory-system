@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Record the demo session that the README graphics and the walkthrough page replay (rk-guard 1.0.3).
+"""Record the demo session that the README graphics and the walkthrough page replay (rk-guard 1.0.4).
 
 Usage: python3 -I tools/record_demo.py           write docs/examples/demo-session.txt
        python3 -I tools/record_demo.py --check   exit 1 if the committed file differs from a fresh recording
 
 Builds the synthetic fixture of tools/demo_fixture.py (invented data only: three owner questions in the
-`example-store` workstream of the starter template, at a fixed clock), runs the current 1.0.3 starter tools and the
+`example-store` workstream of the starter template, at a fixed clock), runs the current 1.0.4 starter tools and the
 rk-guard hook against it, and writes what they printed. Temporary paths are shown as <tmp>; commit ids, which
 depend on the fixed author dates, are shown as <sha>. Nothing is read from the private v1.x archive (Codex RK-060).
 """
@@ -46,7 +46,7 @@ def record():
          ["bash", "records/tools/check_records.sh"], None),
     ]
     lines = ["# Demo session, recorded by tools/record_demo.py on the synthetic fixture of tools/demo_fixture.py.",
-             "# Invented data only. Each block is a real command and what the 1.0.3 tools printed.",
+             "# Invented data only. Each block is a real command and what the 1.0.4 tools printed.",
              "# Temporary paths are shown as <tmp> and commit ids as <sha>.",
              ""]
     try:

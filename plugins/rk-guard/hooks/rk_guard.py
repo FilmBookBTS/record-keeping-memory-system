@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-rk-guard 1.0.3 — Deterministic PreToolUse / PostToolUse / PreCompact / SessionStart / UserPromptSubmit / Stop
+rk-guard 1.0.4 — Deterministic PreToolUse / PostToolUse / PreCompact / SessionStart / UserPromptSubmit / Stop
 guardrail for Claude Code Projects Beta (cloud worker threads + Project Coordinator) and Claude Code CLI. Codex CLI is
 experimental (RK_HOST=codex-cli) until it has its own end-to-end tests; see HOSTS and `rk_guard.py --compat`.
 
@@ -30,7 +30,7 @@ The canonical records validator ships next to this file (../validator/rk_validat
 - Optimizations: hooks.json skips the results of tools that no tracker uses; state is written only when it changed; the
   git revision is read from .git files without a subprocess.
 
-Since 1.0.3:
+1.0.4:
 - From a compaction until the skills are loaded and the records read again, only calls that read may run, in every agent
   of the session. Only the owner can end a recovery that cannot be finished (REG-059, rk_reads.py, rk_recovery.py).
 - What was loaded during a compaction still counts when the compaction is over (REG-071).
@@ -57,7 +57,7 @@ try:  # POSIX advisory locks; Windows falls back to an exclusive lock file
 except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore
 
-HOOK_VERSION = "1.0.3"
+HOOK_VERSION = "1.0.4"
 FRESH_SECONDS = int(float(os.environ.get("RK_FRESH_MINUTES", "10")) * 60)
 MAX_SOFT_BLOCKS = 2  # soft gates: the third identical attempt passes and stays recorded as UNRESOLVED
 STATE_TTL_DAYS = float(os.environ.get("RK_STATE_TTL_DAYS", "7"))
@@ -205,7 +205,7 @@ DOOR_WORDS_RE = re.compile(r"git|\bgh\b|\bhub\b|curl|wget|\bhttps?\b|\bxhs?\b|\b
 # The versioned host compatibility matrix. A host's tool names and payload shapes can change without a plugin
 # release, so each host says what has actually been verified. `python3 rk_guard.py --compat` prints this as JSON;
 # docs/COMPATIBILITY.md is checked against it by the repository tests.
-COMPAT_MATRIX_VERSION = "1.0.3"
+COMPAT_MATRIX_VERSION = "1.0.4"
 HOSTS = {
     "claude-code-projects": {
         "name": "Claude Code Projects Beta (cloud threads and Project Coordinator)",

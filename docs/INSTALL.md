@@ -1,4 +1,4 @@
-# Installation & Quick Start (release 1.0.3)
+# Installation & Quick Start (release 1.0.4)
 
 Each release ships as separate ZIPs with a `SHA256SUMS` file: [`rk-guard.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/rk-guard.zip) (the plugin),
 [`records-starter.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/records-starter.zip) (the private records repository starter),

@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/images/readme/hero.svg" alt="Record-Keeping Memory System: ask once, recover from the record. A terminal replays real output of the 1.0.3 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the records checker prints PASS." width="100%">
+  <img src="docs/images/readme/hero.svg" alt="Record-Keeping Memory System: ask once, recover from the record. A terminal replays real output of the 1.0.4 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the records checker prints PASS." width="100%">
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-rk--guard_1.0.3-1D4ED8?style=flat" alt="Version: rk-guard 1.0.3" height="20"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-rk--guard_1.0.4-1D4ED8?style=flat" alt="Version: rk-guard 1.0.4" height="20"></a>
   &nbsp;
   <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/actions/workflows/ci.yml"><img src="https://github.com/FilmBookBTS/record-keeping-memory-system/actions/workflows/ci.yml/badge.svg" alt="CI" height="20"></a>
   &nbsp;
@@ -37,7 +37,7 @@
 </p>
 
 > [!NOTE]
-> **Status:** release 1.0.3 (`rk-guard` 1.0.3, records starter 1.0.3, chat edition 1.0.3; 2026-12-12). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 134 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
+> **Status:** release 1.0.4 (`rk-guard` 1.0.4, records starter 1.0.4, chat edition 1.0.4; 2026-12-30). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 134 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
 
 **New in 1.0.4:** it closes ways around the checks that outside reviews, live trials and a user's report have found. rk-guard reads shell commands the way a shell does, so other spellings of a push or a merge are refused too. In a repository with records it checks the exact files that a commit will hold. After a compaction, changes wait until the skills and the records are loaded again, and one compaction asks for that once. Every number in a status sentence is checked. On GitHub, the tools of `main` judge a pull request, not its own copies. Every copy says which build it is. What the hooks still do not see: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
@@ -84,13 +84,13 @@ This system replaces prompt reminders and lossy summaries with **three determini
 
 https://github.com/user-attachments/assets/4c7a66b4-e7c3-4192-9260-2c93ee73cfed
 
-<p align="center"><sub>60-second walkthrough · <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest"><b>Download rk-guard 1.0.3 (Latest Release)</b></a> · <a href="#get-started"><b>Get started &amp; install guide ↓</b></a></sub></p>
+<p align="center"><sub>60-second walkthrough · <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest"><b>Download rk-guard 1.0.4 (Latest Release)</b></a> · <a href="#get-started"><b>Get started &amp; install guide ↓</b></a></sub></p>
 
 <p align="center">
   <img src="docs/images/readme/demo.svg" alt="Replay of a recorded session with invented data. A new chat in the example-store workstream wants to ask the owner which payment provider to use. The pre-ask check finds question ST-Q1, already answered and reconciled, so the chat applies that answer instead of asking; it says its coverage was incomplete because no owner-message index exists. The routing status shows two questions still outstanding and the receipt for ST-Q1. rk-guard then refuses a drafted reply that asks the owner to redo ST-01, which is marked DONE, with exit code 2." width="100%">
 </p>
 
-<p align="center"><sub>An animated replay of real output from the 1.0.3 tools on a throwaway repository with invented data (<a href="tools/demo_fixture.py">tools/demo_fixture.py</a>), shortened where marked with "…". It is not a screen recording. Full session: <a href="docs/examples/demo-session.txt">docs/examples/demo-session.txt</a>, recorded by <a href="tools/record_demo.py">tools/record_demo.py</a>. Station-by-station walkthrough: <a href="https://filmbookbts.github.io/record-keeping-memory-system/">the walkthrough page</a>.</sub></p>
+<p align="center"><sub>An animated replay of real output from the 1.0.4 tools on a throwaway repository with invented data (<a href="tools/demo_fixture.py">tools/demo_fixture.py</a>), shortened where marked with "…". It is not a screen recording. Full session: <a href="docs/examples/demo-session.txt">docs/examples/demo-session.txt</a>, recorded by <a href="tools/record_demo.py">tools/record_demo.py</a>. Station-by-station walkthrough: <a href="https://filmbookbts.github.io/record-keeping-memory-system/">the walkthrough page</a>.</sub></p>
 
 **Before and after.**
 
@@ -276,7 +276,7 @@ starter-template/                 private-records repository starter: CI, tools,
 tests/test_repository.py          checks across components (11 in release 1.0.3)
 docs/
   INSTALL.md                      setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration
-  COMPATIBILITY.md                host compatibility matrix (matrix version 1.0.3)
+  COMPATIBILITY.md                host compatibility matrix (matrix version 1.0.4)
   PROMPT_TEMPLATES.md             Template A (project instructions), Template B v2, Template C
   EVOLUTION.md                    how real failures (D-185, V-016, T18, C-03) shaped the design
   LIMITATIONS.md                  event, D-185 and isolation matrices; measured hook speed
@@ -295,7 +295,7 @@ LICENSE                           MIT License (Polyperchon LLC)
 
 ## Evolution and credits
 
-- **From v1.0 to 1.0.3:** [docs/EVOLUTION.md](docs/EVOLUTION.md) and [CHANGELOG.md](CHANGELOG.md).
+- **From v1.0 to 1.0.4:** [docs/EVOLUTION.md](docs/EVOLUTION.md) and [CHANGELOG.md](CHANGELOG.md).
 - **Standing on the shoulders of others:** [CREDITS.md](CREDITS.md) lists the open-source memory projects, official docs and practitioner workflows that shaped parts of this design.
 
 ## Help and contributing

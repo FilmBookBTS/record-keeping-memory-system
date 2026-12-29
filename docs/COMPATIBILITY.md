@@ -1,4 +1,4 @@
-# Host compatibility matrix (matrix version 1.0.3)
+# Host compatibility matrix (matrix version 1.0.4)
 
 `rk-guard` is a set of Claude Code hooks. A host can rename its tools or change its hook payloads without a plugin
 release, so this matrix says, host by host, what has actually been tested. It is the same matrix the hook carries

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, extend and verify the private owner-message index that ask_once_check.sh searches (rk-guard 1.0.3).
+"""Build, extend and verify the private owner-message index that ask_once_check.sh searches (rk-guard 1.0.4).
 
 The index lives in PRIVATE storage (project files, a cloud drive), never in Git: owner messages can hold names and
 values the records must not repeat. Python 3.8+ standard library only.

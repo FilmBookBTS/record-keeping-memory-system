@@ -1,4 +1,4 @@
-# rk-guard 1.0.3
+# rk-guard 1.0.4
 
 Deterministic, standard-library-only Python 3 hooks and three skills for evidence-backed records in
 **Claude Code Projects Beta** (cloud threads and Project Coordinator) and **Claude Code CLI**. **Codex CLI is
@@ -22,7 +22,7 @@ project, how to update it and what you can set:
 [INSTALL.md](https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/INSTALL.md).
 
 ## What's Inside
-- `.claude-plugin/plugin.json` — Plugin metadata (`version: 1.0.3`, `engines.claude-code: >=2.1.330`).
+- `.claude-plugin/plugin.json` — Plugin metadata (`version: 1.0.4`, `engines.claude-code: >=2.1.330`).
 - `hooks/hooks.json` — Fail-closed `PreToolUse` (`onFailure: "block"`), `PostToolUse`, `PreCompact`, `SessionStart` (fresh boot + compaction), `UserPromptSubmit`, and `Stop` outside a project. `PreToolUse` runs for every tool; `PostToolUse` only for those that a gate or a tracker uses.
 - `hooks/rk_start.sh` and `hooks/rk_start.py` — start the hook with the first Python 3.8 or later of the computer. Without one they refuse every tool call and say how to go on ([how the hooks start](https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/LIMITATIONS.md#how-the-hooks-start-reg-065)).
 - `hooks/rk_guard.py` — the hook engine. `hooks/rk_git.py`, `hooks/rk_shell.py` and `hooks/rk_commit.py` are parts of it, loaded only for a shell or connector call that may push, merge, commit or change a repository; without them such a call is refused. `hooks/rk_recovery.py` and `hooks/rk_reads.py` are loaded while a session reads its records again after a compaction: they say which calls only read. Without them every other call waits:
@@ -43,7 +43,7 @@ project, how to update it and what you can set:
 - `REGRESSIONS.md` — the canonical regression register (plugin, starter and repository rows).
 - `tests/test_rk_guard.py` — the plugin's test suite. It needs only this folder. `tests/bench_hooks.py` measures hook latency.
 
-## Event Matrix (hook engine 1.0.3)
+## Event Matrix (hook engine 1.0.4)
 What each hook event does, and what it does not do (Codex `RK-030`). "Blocks" means the tool call is refused with
 exit 2, however often it is tried. "Soft" means that the same text is refused twice; the third attempt passes and is kept
 as an `UNRESOLVED` exception. "Advisory" means a note that refuses nothing. "Observes" means state is updated after the

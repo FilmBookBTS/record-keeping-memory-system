@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unit, randomized and incident-replay tests for the rk-guard 1.0.3 hook engine.
+Unit, randomized and incident-replay tests for the rk-guard 1.0.4 hook engine.
 
 Standard library only; no Hypothesis or other optional package is used (Codex RK-067). The randomized test is a
 fixed-seed loop over 25 generated workstream pairs. The latency test asserts a CI regression ceiling, not the
@@ -545,7 +545,7 @@ class TestRKGuard(unittest.TestCase):
         rec = repo / "records"
         rec.mkdir(parents=True)
         (rec / "rk-config.json").write_text(
-            '{"schema_version": 1, "min_validator_version": "1.0.3", "initialized_utc": null}\n', encoding="utf-8")
+            '{"schema_version": 1, "min_validator_version": "1.0.4", "initialized_utc": null}\n', encoding="utf-8")
         (rec / "README.md").write_text("# Records\n", encoding="utf-8")
         good = "id,phase,item,status,owner,evidence,verified_utc\nRK-01,0,Initialize records,Open,Owner,,\n"
         (rec / "WORK_LEDGER.csv").write_text(good, encoding="utf-8")
@@ -595,7 +595,7 @@ class TestRKGuard(unittest.TestCase):
         rec = repo / "records"
         (rec / "tools").mkdir(parents=True)
         (rec / "rk-config.json").write_text(
-            '{"schema_version": 1, "min_validator_version": "1.0.3", "initialized_utc": null}\n', encoding="utf-8")
+            '{"schema_version": 1, "min_validator_version": "1.0.4", "initialized_utc": null}\n', encoding="utf-8")
         (rec / "README.md").write_text("# Records\n", encoding="utf-8")
         good = "id,phase,item,status,owner,evidence,verified_utc\nRK-01,0,Initialize records,Open,Owner,,\n"
         (rec / "WORK_LEDGER.csv").write_text(good, encoding="utf-8")
@@ -6064,7 +6064,7 @@ class TestReg058CommitGate(unittest.TestCase):
                 "notes.md": "notes\n", "docs/a.md": "a\n", "docs/b.md": "b\n", "docs/deep/c.md": "c\n",
                 ".gitignore": "*.log\n", "records/README.md": "# Records\n", "records/WORK_LEDGER.csv": cls.LEDGER,
                 "records/rk-config.json":
-                    '{"schema_version": 1, "min_validator_version": "1.0.3", "initialized_utc": null}\n',
+                    '{"schema_version": 1, "min_validator_version": "1.0.4", "initialized_utc": null}\n',
                 "records/EVIDENCE.csv": "ledger_id,workstream,evidence_ref,kind,verified_digest,verified_utc,"
                                         "verification_result,review_note\n",
                 "records/DECISION_LOG.md": "# Decisions\n\n| ID | Date (UTC) | Approval Type | Owner Words (Verbatim) "
