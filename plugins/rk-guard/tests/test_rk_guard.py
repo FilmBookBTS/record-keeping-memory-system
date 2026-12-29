@@ -2656,6 +2656,19 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
         self.assertGreater(len(words), 300)
         self.assertEqual(slow, [])
 
+    def _grows_with_the_text(self, read, at_least):
+        """Four times the text takes about four times the time. A shared computer can halve its speed between the two
+        measurements, so up to three pairs are measured: a search that grows faster than its text fails in all three."""
+        for _ in range(3):
+            took = []
+            for size in (5_000, 20_000):
+                start = time.process_time()
+                read(size)
+                took.append(time.process_time() - start)
+            if took[1] < max(at_least, 8 * took[0]):
+                return
+        self.assertLess(took[1], max(at_least, 8 * took[0]))
+
     def test_reg055_a_long_reply_of_one_kind_is_read_in_time(self):
         hook = self._hook()
         for piece in ("please make sure that PR 1 is merged and ", "make sure ", "now then please let me ", "you will ",
@@ -2664,12 +2677,7 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                       "PR 1, and did merge ", "closed PR 1 without ", "closed without merging any of them, ",
                       "Python 3.12.16 ", "opened without being merged ", "Go v1.0.4 release "):
             with self.subTest(piece=piece):
-                took = []
-                for size in (5_000, 20_000):
-                    start = time.process_time()
-                    hook.live_claims(piece * (size // len(piece)))
-                    took.append(time.process_time() - start)
-                self.assertLess(took[1], max(1, 8 * took[0]))  # four times the text: about four times the time
+                self._grows_with_the_text(lambda size: hook.live_claims(piece * (size // len(piece))), 1)
 
     def test_reg055_a_release_named_after_a_tool_is_still_ours(self):
         for facts in ({"live_facts": {}}, self._facts(), self._facts(False)):
@@ -2951,13 +2959,8 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                       "{n} (backend) ", "PR 1 (backend), PR 2 and ", "We make sure ", "our scripts always ",
                       "our scripts make sure that PR 1 (backend) is merged and ", "closed PR 1 without merging it, "):
             with self.subTest(piece=piece):
-                took = []
-                for size in (5_000, 20_000):
-                    text = "".join(piece.replace("{n}", str(n)) for n in range(size // len(piece)))
-                    start = time.process_time()
-                    hook.check_live_claims(text, facts, str(self.tmp))
-                    took.append(time.process_time() - start)
-                self.assertLess(took[1], max(2, 8 * took[0]))  # four times the text: about four times the time
+                self._grows_with_the_text(lambda size: hook.check_live_claims("".join(
+                    piece.replace("{n}", str(n)) for n in range(size // len(piece))), facts, str(self.tmp)), 2)
 
     def test_reg055_a_note_in_other_words_does_not_end_the_check(self):
         """"PR 2 (the example-kit one)" does not say in so many words where PR 2 is, and "PR 2 (open)" says nothing
