@@ -479,6 +479,8 @@ class TestPublishedResultsAreFrozen(ResultsCase):
         self.both_checks(1, "test-results-9.9.9.json")
         line = f'    "9.9.9": "{hashlib.sha256(new.read_bytes()).hexdigest()}",\n'
         self.assertIn(line, said)
+        # Without its line there no ZIP of the release can be built
+        self.assertRegex(said, r"tools/release/ALLOWLIST:\n +\+ docs/examples/test-results-9\.9\.9\.json\n")
         source = tool.read_text(encoding="utf-8")
         tool.write_text(re.sub(r"^(RELEASES = \{.*?)^\}", lambda m: m[1] + line + "}", source, flags=re.S | re.M), encoding="utf-8")
         self.both_checks(0)
