@@ -1659,8 +1659,8 @@ def _state_words(m) -> str:
 
 
 def _none_words(m) -> str:
-    """"0 failed" for "failed: 0"."""
-    return f"0 {m.group(1) or m.group(2)}"
+    """"0 are pending" for "pending: 0", a claim about what stands in front of it."""
+    return f"0 are {m.group(1) or m.group(2)}"
 
 
 _NOTES_RE = LazyRe(  # "PR 1[ (backend (the second one))]", "PR 1[ (docs) (small)]"
@@ -3647,9 +3647,11 @@ def _shared(clause: str, own: dict, places: dict) -> str:
     return "".join(out) + clause[at:]
 
 
-_OBJECTS_RE = LazyRe(  # "I merged [PR 1 and PR 2]" at the end
-    r"\b(?:" + "|".join(sorted(_ACTIVE)) + r")\s+(?:(?:both|also|the)\s+)*(?:(?:PRs?|pull\s+requests?|issues?)?\s*#?\d+"
-    r"(?:\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+|$))+$", re.I)
+_OBJECT, _NEXT = r"(?:(?:PRs?|pull\s+requests?|issues?)\s*)?#?\d+", r"(?:\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+)"
+_OBJECTS_RE = LazyRe(  # "I merged [PR 1 and PR 2]" at the end. No part may begin with the space that ends the one in
+    # front of it: with two ways to read each comma, every number of a list doubles the time
+    r"\b(?:" + "|".join(sorted(_ACTIVE)) + r")\s+(?:(?:both|also|the)\s+)*"
+    + rf"{_OBJECT}(?:{_NEXT}{_OBJECT})*{_NEXT}?$", re.I)
 
 
 _BRACKET_END_RE = LazyRe(  # "the site (PR 1[)]", "the docs (PR 2[, small)]"
@@ -3696,6 +3698,8 @@ def _without_asides(sentence: str, known: set, default: str, own: dict, places: 
     named = max((m.start() for m in found if known.intersection(re.findall(r"[\w./-]*\w", (m.group(4) or "").lower()))),
                 default=-1)
     placed = max((m.start() for m in found if places.get(m.group(2))), default=-1)
+    apart = {stand for (repo, _), stand in own.items() if (repo or "").startswith(_UNCHECKED)}
+    apart &= {m.group(2) for m in found}  # "I merged [PR 1 (backend)] and PR 2 (not checked yet)"
     kept = False  # whether the number before had a remark of its own
     for m in found:
         if m.start() < at:
@@ -3713,7 +3717,7 @@ def _without_asides(sentence: str, known: set, default: str, own: dict, places: 
             end, by_comma = aside.end(), aside.lastindex == 2
         number = m.group(2)
         if end == start:
-            note = kept and _BETWEEN_RE.fullmatch(sentence, at, m.start()) and not m.group(3) and m.group(4)
+            note = (apart or kept and _BETWEEN_RE.fullmatch(sentence, at, m.start())) and not m.group(3) and m.group(4)
             repo = note and int(number) < _STAND_IN and _note_repo(number, note, known)
             told = _state_beside(note, known) if repo else None
             kept = told is not None and repo != _SOMEWHERE
@@ -5016,14 +5020,15 @@ def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> 
 
 # What "not checked yet" excuses in Gate 2B (REG-068): the statement it stands in or right behind, and no other one.
 _END_RE = LazyRe(  # of a sentence, but not "e.g." or the number of an item, as in "Next steps: 1. the logo". A quoted
-    # question goes on with the sentence, 'I sent "Which logo?" to Kim', and so does a bracket, "Which logo? (Q1)"
+    # question goes on with the sentence, 'I sent "Which logo?" to Kim', and a bracket with it: "Which logo? (Q1)"
     r"(?<=[.!?])(?<!\b[ei]\.[ge]\.)(?<![:;,)]\s\d\.)(?![*`)\]]*[\"'\u201d\u2019][*`]*\s(?-i:[a-z]))"
-    r"[)\]\"'\u201d\u2019*`]*\s+(?!\((?:(?!not\s+checked\s+yet)[^()])*\)"
-    r"(?!\s+(?!not\s+checked\s+yet)(?-i:[A-Z])))", re.I)
+    r"(?!(?<=\?)[)\]\"'\u201d\u2019*`]*\s+\((?:(?!not\s+checked\s+yet)[^()])*\)"
+    r"(?!\s+(?!not\s+checked\s+yet)(?-i:[A-Z])))[)\]\"'\u201d\u2019*`]*\s+", re.I)
 _PART_RE = LazyRe(  # what stands between two parts of a sentence, or between two sentences: a line break
-    r"(\n|,\s+|;\s*|(?<!source):[*`]*\s+|\s*[()|]\s*|\s*[\u2013\u2014]\s*|\s+-+\s+|"
-    r"\s+(?:and|or|then|so|but|while|because|since|although|though)\s+)", re.I)
-_GOES_ON = frozenset((",", "(", ")", "|", "-", "\u2013", "\u2014", "and", "or", "then", "so"))
+    r"(\n|,?\s+(?:(?:and|or|then|so|but|while|because|since|although|though)\s+)+|,\s+|;\s*|(?<!source):[*`]*\s+|"
+    r"\s*[()|]\s*|\s*[\u2013\u2014]\s*|\s+-+\s+)", re.I)
+_JOINS_RE = LazyRe(r"(?:,\s+)?(?:and|or|then|so)(?:\s+(?:and|or|then|so))*")  # "and", ", and", "and then"
+_GOES_ON = frozenset((",", "(", ")", "|", "-", "\u2013", "\u2014"))
 _ASIDE_RE = LazyRe(  # "which I have", "both", "going by STATE.md", "in this session"
     r"(?:\W|\b(?:and|but|so|still|also|status|this|that|it|which|these|those|they|them|both|all|of|i|we|is|are|was|"
     r"were|has|have|today|(?:source|per|according\s+to|going\s+by|as\s+of)\b.*|"
@@ -5035,6 +5040,7 @@ _NO_SUBJECT_RE = LazyRe(  # "is late", "which is late", "which I have", but not 
     rf"\W*(?:still|{_VERB}(?!\s+(?:i|you|we|they|he|she|it|there)\b)|"
     rf"(?:which|that|who)\s+(?:still|i|we|{_VERB}))\b", re.I)
 _NAME_RE = LazyRe(r"\W*(?:(?:the|an?|our|my|your|its|their|this|that|these|those)\b|[A-Z0-9])")
+_SOMEBODY_RE = LazyRe(r"\W*(?:i|we|you|they|he|she|it)\s+\w", re.I)  # "I shipped the logo"
 _TAKES_MORE_RE = LazyRe(  # "please finish the copy, the banner" is one statement, "the copy is late, the banner" two
     r"\b(?:please|(?:needs?|has|have)\s+to|should|must|next\s+steps?|current\s+status|where\s+we\s+are|threads)\b",
     re.I)
@@ -5070,8 +5076,18 @@ def _only_a_phrase(part: str) -> bool:
 
 def _is_clause(part: str) -> bool:
     """Whether PART says something by itself. "the banner", "late" and "is still open" go on with what is before."""
-    return not _NO_SUBJECT_RE.match(part) and bool(
-        _OWN_VERB_RE.search(part) or STATUS_CLAIM_RE.search(part) and not _only_a_phrase(part))
+    return not _NO_SUBJECT_RE.match(part) and bool(_OWN_VERB_RE.search(part) or _SOMEBODY_RE.match(
+        part) or STATUS_CLAIM_RE.search(part) and not _only_a_phrase(part))
+
+
+def _is_heading(line: str, marked: bool) -> bool:
+    """Whether LINE is a heading: MARKED with "#", in bold letters or with a colon at its end. One that says something
+    itself is none: "**The launch is still open.**", "Current status: all is done and we can launch:"."""
+    words = line.strip("*` ")
+    said = re.split(r":[*`]*\s+", words, 1)[1:]
+    return bool(marked or _HEADING_RE.fullmatch(line)) and not (
+        words[-1:] in (".", "!") and _is_clause(words)
+        or said and _OWN_VERB_RE.search(said[0]) and not _WHETHER_RE.match(said[0]))
 
 
 def _question(sentence: list) -> int:
@@ -5092,8 +5108,10 @@ def _unexcused(line: str) -> list:
     if not _QUALIFIER_RE.search(line):
         return [sentence for sentence in line.split("\n") if re.search(r"\w", sentence)]
     bits = _PART_RE.split(line)
-    parts, marks = bits[::2], ["", *(mark.strip(" *`\n").lower() for mark in bits[1::2]), ""]  # marks: before a part
-    aside, gone = [_only_an_aside(part) for part in parts], [False] * len(parts)
+    marks = ["", *(_JOINS_RE.sub(",", mark.strip(" *`\n").lower()) for mark in bits[1::2]), ""]  # before a part
+    parts = bits[::2]
+    aside = [_only_an_aside("since " * (mark == ", since") + part) for mark, part in zip(marks, parts)]
+    gone = [False] * len(parts)
     if line.startswith("|") and any(a and _QUALIFIER_RE.search(part) for a, part in zip(aside, parts)):
         return []  # a row of a table is one statement
     begins = [i for i, mark in enumerate(marks) if not mark]
@@ -5120,7 +5138,7 @@ def _unexcused(line: str) -> list:
                 j = asks
             while m == i + 1 and j != asks and marks[j] in _GOES_ON and not gone[j - 1] and (
                     _only_a_phrase(parts[j - 1]) if label else not _is_clause(parts[j]) and (
-                        not _NAME_RE.match(parts[j]) or not _is_clause(parts[j - 1])
+                        marks[j] == "(" or not _NAME_RE.match(parts[j]) or not _is_clause(parts[j - 1])
                         or _TAKES_MORE_RE.search(parts[j - 1]))):
                 j -= 1
                 if _NO_SUBJECT_RE.match(parts[j + 1]) and not _NO_SUBJECT_RE.match(parts[j]):
@@ -5159,7 +5177,7 @@ def open_statements(text: str) -> list:
             line = whole[len(lead):]
             left = _unexcused(line)
             if left and (below if here is None else here) and (
-                    "#" in lead or _HEADING_RE.fullmatch(line) or not lead and _only_a_phrase(line)
+                    _is_heading(line, "#" in lead) or not lead and _only_a_phrase(line)
                     or "|" in under and not under.strip("|:- ")):  # the names of the columns of a table
                 left.pop()
             if re.search(r"\w", line):

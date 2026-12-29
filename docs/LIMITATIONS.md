@@ -177,8 +177,9 @@ final reply is refused, Claude is asked to write the whole reply again, because 
 the statement or question that they stand in or right behind, and for no other one: "The launch is still open (not
 checked yet)." or "The launch is still open. Not checked yet." They may say where or with whom nothing was checked, as
 in "Not checked yet against any live system." A bracket behind a question belongs to it: "Which colour? (Q1), not
-checked yet." A row of a table counts as one statement, and a heading goes by the list or the paragraph below it. The
-refusal quotes each statement that is left. For claims about live systems the words count
+checked yet." Behind a full stop it is a sentence of its own. A row of a table counts as one statement, and a heading
+goes by the list or the paragraph below it. A line that says something itself is no heading, also in bold letters or
+with a colon at its end. The refusal quotes each statement that is left. For claims about live systems the words count
 [only in the same clause](#live-state-claims-reg-055), and the refusal does not suggest them: it asks for a read of the
 system or, where that is not possible, for a sentence that says so.
 
@@ -187,9 +188,10 @@ system or, where that is not possible, for a sentence that says so.
 - In front of a statement ("Not checked yet: the launch is still open"), on another line and in a heading above a list
   the words excuse nothing. The sentence behind a statement counts only when it says nothing else, apart from where or
   with whom. "I have not checked yet whether that is still true." and "Not checked yet, sorry." do not count.
-- Of two statements joined by "and" the words excuse the one right before them. Say them in each.
+- Of two statements joined by "and" or ", and" the words excuse the one right before them. Say them in each.
 - It goes by wording, so a rare sentence is misread. "Current status: ST-04: done, ST-05 (not checked yet)." passes
-  as a whole, and "The next step, should I publish the site? Not checked yet." is refused.
+  as a whole, and so does "Current status: shipped, and the banner failed (not checked yet)." "The next step, should I
+  publish the site? Not checked yet." is refused.
 - When the words occur in a reply, quoted lines (`>`) and code are not looked at.
 - "Already done", "marked done" and "completed" switch the check for finished items off for the sentence they stand in.
   "SH-01 was completed, please finish it again" passes.
