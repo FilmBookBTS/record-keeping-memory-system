@@ -152,8 +152,16 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   a computer that has Python under another name, or none, every tool call was refused with the raw error
   `Executable not found in $PATH: "python3"`. A small script now looks for Python 3.8 or later under the names `python3`,
   `python` and `py -3`. When it finds none, the refusal says so and names both ways out: install Python, or switch the
-  plugin off. The hook runs from a compiled copy, so a call takes about half the processor time. On Windows, Claude Code
-  needs Git for Windows to start the hooks ([how they start](docs/LIMITATIONS.md#how-the-hooks-start-reg-065)).
+  plugin off. The hook runs from a compiled copy, so a call takes about half the processor time
+  ([how the hooks start](docs/LIMITATIONS.md#how-the-hooks-start-reg-065)).
+- **Windows: tried in part, and not supported yet** (`REG-065`, `REG-067`): Claude Code usually gives its commands to
+  PowerShell there, and rk-guard reads only commands for Bash. The guides say so now. What goes through Bash was tried on a
+  Windows computer of GitHub. Folders are followed there in every spelling (`C:\w`, `C:/w`, `/c/w`). And a refused message
+  with a curly quotation mark or an emoji ended in an error of Python, because the hook read it in another character set; it
+  now reads UTF-8 on every computer ([what was tried](docs/COMPATIBILITY.md#windows)).
+- **Half an emoji no longer lets a reply out** (`REG-065`): a text that was cut inside of an emoji holds a sign that no file
+  can hold. The hook stopped with an error when it wrote its notes about such a text. So a final reply that it should
+  refuse went out, and another message was held back without a reason. Now both are refused like any other.
 - **The guides say what the plugin does in your other projects, and tests keep them true** (`REG-065`):
   `docs/INSTALL.md` now says what is refused in every repository, how to switch the plugin off for one project, what it
   needs, which settings it has and how to update a records repository. One list in the code says how strict each check is.

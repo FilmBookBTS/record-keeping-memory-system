@@ -138,6 +138,11 @@ bash("a commit in a repository without records", f"cd '{msys(here)}' && git comm
 bash("the file is put right, and the commit stands in the same text",
      f"cd '{msys(book)}' && git checkout HEAD -- records/REGISTRY.md && git commit -m x", 2, "COMMIT_NOT_CHECKED", cwd=here)
 
+if WINDOWS:  # above Q:/ is nothing, so a search for the folder around has to end there
+    bash("a commit on a drive that is not there, git -C", "git -C Q:/w commit -m x", 2, "a drive that is not there", cwd=book)
+    bash("a commit on a drive that is not there, cd", "cd Q:/w; git commit -m x", 2, "a drive that is not there", cwd=book)
+    bash("a push of a branch of its own from such a drive", "cd /q/w && git push origin topic", 0, cwd=here)
+
 print("\n== a compaction")
 write = {"tool_name": "Write", "tool_input": {"file_path": str(book / "a.txt"), "content": "x"}}
 skill = {"tool_name": "Skill", "tool_input": {"skill": "rk-guard:record-keeping"}}
@@ -166,6 +171,9 @@ fire("PostToolUse", tool_response={"success": True, "commandName": "rk-guard:rec
 for name, path in (("backslashes", str(book)), ("slashes", str(book).replace("\\", "/")), ("Git Bash", msys(book))):
     bash(f"a command that only reads, {name}", f"cd '{path}' && git log --oneline -3 && ls records", 0, **kw)
 bash("a command that writes", "echo x > a.txt", 2, "COMPACTION_RELOAD_LOCK", **kw)
+validator = PLUGIN / "validator" / "rk_validate.py"
+for name, path in (("backslashes", str(validator)), ("slashes", str(validator).replace("\\", "/")), ("Git Bash", msys(validator))):
+    bash(f"the plugin's validator only reads, {name}", f"python3 -I '{path}' check --root .", 0, **kw)
 for file in ("REGISTRY.md", "REGRESSIONS.md", "WORK_LEDGER.csv"):
     name = f"'{msys(book)}/records/{file}'"
     look = {"tool_name": "Bash", "tool_input": {"command": f"cat {name}"}}

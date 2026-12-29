@@ -8,7 +8,7 @@ import os
 from importlib.machinery import SourceFileLoader
 
 for stream in filter(None, (sys.stdin, sys.stdout, sys.stderr)):  # Python on Windows takes them for other letters
-    stream.reconfigure(encoding="utf-8", errors=stream.errors)
+    stream.reconfigure(encoding="utf-8", errors="backslashreplace" if stream.writable() else stream.errors)
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rk_guard.py")
 loader = SourceFileLoader("__main__", path)
 try:

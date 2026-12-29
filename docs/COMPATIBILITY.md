@@ -64,6 +64,22 @@ notice ([what waits](LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
 | macOS, system `bash` and `python3` | Tested | GitHub Actions on every pull request, the job `tests-macos` |
 | Linux, Python 3.11 and 3.12 | Tested by hand | The tests of the plugin and of the starter, before the release |
 | Linux, Python 3.9 and 3.10 | Not tested with this version | Expected to work, because 3.8 and 3.11 do |
-| Windows with Git for Windows | Not tested | Its shell starts the hooks ([how they start](LIMITATIONS.md#how-the-hooks-start-reg-065)). The state lock falls back to a lock file. Commands that Claude gives to its `PowerShell` tool are not read. |
+| Windows with Git for Windows | Not supported yet | [Tried in part](#windows). Claude Code usually gives its commands to PowerShell there, and rk-guard does not read those |
 | Windows without Git for Windows | Does not work, by Claude Code's documentation | PowerShell cannot start the hooks, so every tool call is refused. Install Git for Windows, or name its `bash.exe` in `CLAUDE_CODE_GIT_BASH_PATH` when Claude Code does not find it. |
 | Windows with WSL | Not tested | Expected to behave like Linux |
+
+### Windows
+
+**What stands in the way.** On Windows, Claude Code has a second shell tool, `PowerShell`, and
+[its documentation](https://code.claude.com/docs/en/tools-reference#powershell-tool) says that Claude uses it first (read on
+2026-12-29). rk-guard reads only commands for Bash. So a push, a merge or a commit that runs in PowerShell is not checked.
+
+**What we tried.** On 2026-12-29 we started the hooks on a Windows computer of GitHub, with Git for Windows and Python
+3.12, in the way in which Claude Code starts them. We gave them 80 cases: pushes, merges and commits through Bash, a
+compaction, and replies. 78 went as intended. The other two were `rm -rf /c` and `rm -rf C:/`: they empty a whole drive
+there, and they are not refused. In an older records repository, one without `records/rk-config.json`, every commit was
+refused, because Windows started another `bash` for its check, the one of WSL. No session of Claude Code itself was tried on
+Windows.
+
+**If you want to try it all the same,** set `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` in the environment or in the `env` block
+of a settings file. By its documentation, Claude Code then runs its commands in Bash. We have not tried that.

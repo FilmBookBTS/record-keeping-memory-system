@@ -456,6 +456,8 @@ class Commits:
         which cannot hold any records."""
         base = folder
         while not os.path.isdir(base):
+            if base == os.path.dirname(base):
+                raise _Unknown("a drive that is not there")
             base = os.path.dirname(base)
         if self.call.makes:
             names = _READS | _FILES

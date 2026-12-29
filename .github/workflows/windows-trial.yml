@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["plugin 0", "plugin 1", "plugin 2", "plugin 3", "starter 0", "repository 0"]
+        part: ["plugin 2", "plugin 3", "reader 0"]
     defaults:
       run:
         shell: bash

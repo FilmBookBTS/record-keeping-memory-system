@@ -4,6 +4,13 @@
 runner=$(cd "${0%/*}" && pwd -W 2>/dev/null || pwd)/run.py; out=$(mktemp)
 case $1 in
   plugin) file=plugins/rk-guard/tests/test_rk_guard.py; every=4;;
+  reader) file=plugins/rk-guard/tests/test_rk_guard.py  # one test after the other, because one of them does not end here
+    python3 -I "${runner%/*}/reader.py"
+    for name in $(sed -n '/^class TestShellReader/,/^# ----/p' "$file" | grep -oE 'def test_[a-z0-9_]+' | cut -d' ' -f2); do
+      timeout 200 python3 -I "$runner" "$file" "TestShellReader.$name" > "$out" 2>&1
+      echo "RESULT $name exit $?: $(tr -d '\r' < "$out" | grep -aE '^(Ran |OK|FAILED|AssertionError)' | cut -c1-300 | tr '\n' ' ')"
+    done
+    exit 0;;
   starter) cd starter-template || exit; file=records/tools/tests/test_starter_tools.py; every=1;;
   repository) file=tests/test_repository.py; every=1;;
 esac

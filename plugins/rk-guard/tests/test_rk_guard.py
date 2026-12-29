@@ -6192,6 +6192,23 @@ class TestReg058CommitGate(unittest.TestCase):
 
     # ---- what nobody can know before the text runs
 
+    def test_reg058_a_drive_that_is_not_there_ends_the_search(self):
+        """On Windows a folder can lie on a drive that is not there (Z:/w). Nothing lies above Z:/, so the search for a
+        folder around it never ended, until Claude Code stopped the hook and refused the call without a reason."""
+        asked, is_dir = [], os.path.isdir
+
+        def isdir(path):  # "/" stands for the drive
+            asked.append(path)
+            self.assertLess(len(asked), 200, "the search does not end")
+            return path not in ("/", "/gone", "/gone/w") and is_dir(path)
+
+        place = self.place()
+        for text in ("git -C /gone/w commit -m x", "cd /gone/w; git commit -m x"):
+            asked.clear()
+            with unittest.mock.patch.object(os.path, "isdir", isdir):
+                self.blocked([text], place=place,
+                             words="nobody can say yet which repository it goes to (a drive that is not there)")
+
     def test_reg058_a_commit_after_something_unknown_is_blocked(self):
         self.blocked([
             ("npm test && git commit -qm x", "npm runs"), ("python3 -c 'x y'; git commit -m x", "python3 runs"),
@@ -9661,7 +9678,8 @@ class TestReg065Launcher(unittest.TestCase):
         clean.update({"PATH": str(self.bin), "CLAUDE_PLUGIN_ROOT": str(self.plugin), "RK_STATE_DIR": str(self.tmp / state),
                       "RK_MARKER_PATH": str(self.tmp / "no-marker"), **(env or {})})
         given = {"hook_event_name": event, "session_id": "s65", "cwd": str(self.work), **fields}
-        p = subprocess.run(argv, input=json.dumps(given, ensure_ascii=False), capture_output=True, encoding="utf-8",
+        said = json.dumps(given, ensure_ascii=False).encode("utf-8", "backslashreplace")  # half an emoji as \ud83d
+        p = subprocess.run(argv, input=said.decode("utf-8"), capture_output=True, encoding="utf-8",
                            cwd=str(self.work), env=clean, timeout=60)
         return p.returncode, p.stdout, p.stderr
 
@@ -9764,6 +9782,29 @@ class TestReg065Launcher(unittest.TestCase):
                 with self.subTest(text=text, encoding=encoding):
                     self.assertEqual(self.start("Stop", {"PYTHONIOENCODING": encoding}, state=f"{encoding[:5]}{number}",
                                                 last_assistant_message=text), want)
+
+    def test_reg065_half_an_emoji_does_not_stop_the_hook(self):
+        """A text that was cut inside of an emoji holds a sign that no file can hold. The hook stopped when it wrote its
+        notes: a final reply that it refuses went out, and another message was held back without a reason."""
+        self.program("python3", self.real)
+        half, question = "\ud83d", "The next step is still open: should I publish it?"
+        skill = {"tool_name": "Skill", "tool_input": {"skill": "a:b"}}
+        for event, fields, code, word in (
+                ("Stop", {"last_assistant_message": question + half}, 2, "RK_GUARD[UNCHECKED_STATUS_OR_QUESTION]"),
+                ("PreToolUse", {"tool_name": "mcp__hearthbot__post_message", "tool_input": {"text": half + " " + question}}, 2,
+                 "RK_GUARD[UNCHECKED_STATUS_OR_QUESTION]"),
+                ("PreToolUse", {**self.LOOK, "agent_id": "a" + half}, 0, ""),
+                ("PostToolUse", {**skill, "tool_response": {"success": True, "commandName": "a:b" + half}}, 0, ""),
+                ("PreCompact", {"trigger": "auto"}, 0, "reload skills [a:b"),
+                ("SessionStart", {"source": "compact"}, 0, "reload skills [a:b"),
+                ("PostToolUse", {"tool_name": "Read", "tool_input": {"file_path": str(self.work / "records" / half)},
+                                 "tool_response": {"type": "text"}}, 0, "")):
+            with self.subTest(event=event, fields=fields):
+                got, out, err = self.start(event, **fields)
+                self.assertEqual((got, "Traceback" in err, "STATE_CORRUPT" in err), (code, False, False), err[-300:])
+                self.assertIn(word, out + err)
+        notes = (self.tmp / "state" / "rk_guard_audit.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertIn(question + half, "".join(str(json.loads(note).get("msg")) for note in notes))
 
     def test_reg065_a_hook_that_breaks_is_no_missing_python(self):
         (self.plugin / "hooks" / "rk_guard.py").write_text("raise RuntimeError('broken on purpose')\n", encoding="utf-8")
