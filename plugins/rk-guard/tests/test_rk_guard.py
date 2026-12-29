@@ -8915,6 +8915,9 @@ class TestReg068EveryFinding(RecoveryCase):
         "ST-04 is still open. Not checked yet.": [],
         "ST-04 is still open. **Not checked yet.**": [],
         "ST-04 is still open (see the note). Not checked yet.": [],
+        "ST-04 is still open. Not checked yet against any live system.": [],
+        "ST-04 is still open (not checked yet on the live site).": [],
+        "ST-04 is still open, not checked yet with the owner of the shop.": [],
         "ST-04 is still open. This is from memory. Not checked yet.": [],
         "ST-04 is still open and outstanding (not checked yet).": [],
         "The launch (not checked yet) is still open.": [],
@@ -8948,6 +8951,15 @@ class TestReg068EveryFinding(RecoveryCase):
         "Is the copy still open or done by now? Not checked yet.": [],
         "Is ST-04 still open, or do we wait until the copy is done? Not checked yet.": [],
         "The launch (not checked yet) is still open today?": [],
+        # a quoted question in a sentence, and a bracket right behind one, end nothing
+        'ST-Q1 "Which banner colour?" (cmsg_1) \u2014 not checked yet against the records.': [],
+        "Which banner colour should stay? (cmsg_1) Not checked yet.": [],
+        "Which banner colour should stay? (cmsg_1). This is not checked yet.": [],
+        'I sent "Which banner colour?" to the worker (not checked yet).': [],
+        'I sent "Which banner colour?" to the worker **not checked yet**': [],
+        "I sent *\u201cWhich banner colour?\u201d* to the worker. Not checked yet.": [],
+        'Kim wrote "ST-04 is still open." to Sam, not checked yet.': [],
+        'ST-Q1 "Which banner colour?" is still open, not checked yet.': [],
         "Should I publish the site tomorrow (not checked yet)?": [],
         "Is the price right, and is the copy done? (Not checked yet.)": [],
         # a heading whose whole list has the words
@@ -8979,6 +8991,8 @@ class TestReg068EveryFinding(RecoveryCase):
         "ST-04 is still open, launch date not checked yet, the photos, not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open, the launch date, not checked yet.": ["ST-04 is still open"],
         "ST-04 is still open; launch date, not checked yet.": ["ST-04 is still open"],
+        "ST-04 is still open. Not checked yet in the shop that is closed.": ["ST-04 is still open"],
+        "ST-04 is still open. Prices are not checked yet on the live site.": ["ST-04 is still open"],
         "ST-04 is still open, the launch date (not checked yet) is 5 May.": ["ST-04 is still open"],
         "The launch (not checked yet) is still open, ST-05 is still pending.": ["ST-05 is still pending"],
         "The launch is still pending, next steps: not checked yet.": ["The launch is still pending"],
@@ -9046,6 +9060,15 @@ class TestReg068EveryFinding(RecoveryCase):
         "Please finish the copy and the banner, can you send me the logo? Not checked yet.":
             ["Please finish the copy and the banner"],
         "Is that all? The price of the logo is not checked yet.": ["Is that all?"],
+        "Is that all? (price not checked yet)": ["Is that all?"],
+        "Is that all? (cmsg_1) The price of the logo is not checked yet.": ["Is that all?"],
+        "Is that all? (cmsg_1) Is ST-05 done by now? Not checked yet.": ["Is that all?"],
+        "I sent \u201cWhich colour?\u201d to the worker. The price is not checked yet.":
+            ["I sent \u201cWhich colour?\u201d to the worker"],
+        "I sent \u201cWhich colour?\u201d and the price is not checked yet.": ["I sent \u201cWhich colour?\u201d"],
+        "I sent \u201cWhich colour?\u201d but the price (not checked yet) is late.":
+            ["I sent \u201cWhich colour?\u201d"],
+        "I sent \u201cWhich colour?\u201d The price is not checked yet.": ["I sent \u201cWhich colour?"],
         # without the words
         "ST-04 is still open and ST-05 is still pending. The copy is done. Where is the logo?":
             ["ST-04 is still open and ST-05 is still pending", "Where is the logo?"],
