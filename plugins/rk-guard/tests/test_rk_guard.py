@@ -5601,6 +5601,67 @@ class TestReg067OneWayDoors(unittest.TestCase):
             with self.subTest(tool=name, input=ti):
                 self.assertEqual([d.kind for d in doors(name, ti)], [want] if want else [])
 
+    def test_reg067_a_connector_can_spell_its_github_tools_in_other_ways(self):
+        """Connectors that offer many services put the service in front of a tool's name, use the names of GitHub's own
+        documentation ("Merge a pull request", pulls/merge) or write the words together."""
+        here = {"owner": "o", "repo": "r"}
+        doors = _load_git_reader().tool_doors
+        for name, ti, want in [
+                ("mcp__many__GITHUB_MERGE_A_PULL_REQUEST", {**here, "pull_number": 3}, "merge"),
+                ("mcp__many__GITHUB_MCP_MERGE_PULL_REQUEST", {**here, "pullNumber": 3}, "merge"),
+                ("mcp__many__GITHUB_PULLS_MERGE_ASYNC", {**here, "pull_number": 3}, "merge"),
+                ("mcp__many__github_pulls_merge", {**here, "pull_number": 3}, "merge"),
+                ("mcp__many__GITHUB_MERGE_A_BRANCH", {**here, "base": "main"}, "merge"),
+                ("mcp__many__Github_MergePullRequest", {**here, "pull_number": 3}, "merge"),
+                ("mcp__github__mergePullRequest", {"pullNumber": 3}, "merge"),
+                ("mcp__many__github-merge-pull-request", {"repoFullname": "o/r", "pullNumber": 3}, "merge"),
+                ("mcp__many__GITHUB_COMMIT_MULTIPLE_FILES", {**here, "branch": "main"}, "push"),
+                ("mcp__many__GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS", {**here, "path": "a"}, "push"),
+                ("mcp__many__GITHUB_DELETE_A_FILE", {**here, "path": "a", "branch": "main"}, "push"),
+                ("mcp__many__GITHUB_SYNC_FORK_BRANCH_WITH_UPSTREAM", {**here, "branch": "main"}, "push"),
+                ("mcp__many__github_repos_merge_upstream", {**here, "branch": "main"}, "push"),
+                ("mcp__many__Github_CreateFile", {**here, "path": "a"}, "push"),
+                ("mcp__github__pushFiles", {"branch": "main"}, "push"),
+                ("mcp__many__GITHUB_UPDATE_A_REFERENCE", {**here, "ref": "heads/main"}, "push"),
+                ("mcp__many__github_git_update_ref", {**here, "ref": "heads/topic", "force": True}, "force"),
+                ("mcp__many__GITHUB_UPDATE_BRANCH_PROTECTION", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_REMOVE_STATUS_CHECK_PROTECTION", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_DELETE_A_REPOSITORY_RULESET", {**here, "ruleset_id": 3}, "settings"),
+                ("mcp__many__GITHUB_REPOS_DELETE_ORG_RULESET", {"org": "o", "ruleset_id": 3}, "settings"),
+                ("mcp__many__GITHUB_ADD_A_REPOSITORY_COLLABORATOR", here, "settings"),
+                ("mcp__many__GITHUB_CREATE_A_DEPLOY_KEY", here, "settings"),
+                ("mcp__many__GITHUB_CREATE_OR_UPDATE_AN_ENVIRONMENT", here, "settings"),
+                ("mcp__many__GITHUB_RENAME_A_BRANCH", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_TRANSFER_A_REPOSITORY", here, "settings"),
+                ("mcp__many__GITHUB_DELETE_A_REPOSITORY", here, "settings"),
+                ("mcp__github__updateRepository", {"private": False}, "settings"),
+                ("mcp__many__GITHUB_REMOVE_TEAM_ACCESS_RESTRICTIONS", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_DELETE_ACCESS_RESTRICTIONS", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_SET_GITHUB_ACTIONS_PERMISSIONS_FOR_A_REPOSITORY", here, "settings"),
+                ("mcp__many__GITHUB_SET_DEFAULT_WORKFLOW_PERMISSIONS_FOR_A_REPOSITORY", here, "settings"),
+                ("mcp__many__GITHUB_ACTIONS_UPDATE_REPO_ACTIONS_POLICY", {**here, "policy_id": 3}, "settings"),
+                ("mcp__many__GITHUB_DELETE_DEPLOYMENT_BRANCH_POLICY", here, "settings"),
+                ("mcp__many__GITHUB_REPOS_DISABLE_IMMUTABLE_RELEASES", here, "settings"),
+                ("mcp__many__GITHUB_REPOS_DISABLE_VULNERABILITY_ALERTS", here, "settings"),
+                ("mcp__many__GITHUB_REPOS_DISABLE_AUTOMATED_SECURITY_FIXES", here, "settings"),
+                ("mcp__many__GITHUB_COMMIT_MULTIPLE_FILES", {**here, "branch": "topic"}, None),
+                ("mcp__many__GITHUB_UPDATE_A_REFERENCE", {**here, "ref": "heads/topic"}, None),
+                ("mcp__many__GITHUB_CREATE_A_REFERENCE", {**here, "ref": "refs/heads/topic"}, None),
+                ("mcp__many__GITHUB_CREATE_A_COMMIT", {**here, "tree": "4b82"}, None),  # moves no branch
+                ("mcp__many__GITHUB_CREATE_A_PULL_REQUEST", {**here, "base": "main"}, None),
+                ("mcp__many__GITHUB_CHECK_IF_PULL_REQUEST_MERGED", {**here, "pull_number": 3}, None),
+                ("mcp__many__GITHUB_PULLS_GET_MERGE_ASYNC_RESULT", here, None),
+                # GitHub's Agent Merge fixes what blocks a pull request. It merges nothing.
+                ("mcp__many__GITHUB_AGENT_MERGE_PUT_AGENT_MERGE_ENROLLMENT", {**here, "pull_number": 3}, None),
+                ("mcp__many__GITHUB_GET_GITHUB_ACTIONS_PERMISSIONS_FOR_A_REPOSITORY", here, None),
+                ("mcp__many__GITHUB_UPDATE_A_CODE_SCANNING_ALERT", here, None),
+                ("mcp__many__GITHUB_GET_BRANCH_PROTECTION", {**here, "branch": "main"}, None),
+                ("mcp__many__GITHUB_DELETE_A_REPOSITORY_SUBSCRIPTION", here, None),
+                ("mcp__many__Github_CheckMergeStatus", here, None), ("mcp__video__mergeClips", {}, None),
+                ("mcp__drive__deleteFile", {"path": "a"}, None), ("mcp__docs__updateRepository", {}, None)]:
+            with self.subTest(tool=name, input=ti):
+                self.assertEqual([d.kind for d in doors(name, ti)], [want] if want else [])
+
     def test_reg067_the_gate_reads_the_connector_tools_too(self):
         def tool(name, go="", **ti):
             return run_hook({"hook_event_name": "PreToolUse", "session_id": "doors", "cwd": str(self.tmp / "topic"),
@@ -5611,8 +5672,11 @@ class TestReg067OneWayDoors(unittest.TestCase):
         for name, ti, code in [
                 ("mcp__github__merge_pull_request", {"pullNumber": 3}, "ONE_WAY_DOOR_MERGE"),
                 ("mcp__0a1b__merge_pull_request", {}, "ONE_WAY_DOOR_MERGE"),
+                ("mcp__0a1b__mergePullRequest", here, "ONE_WAY_DOOR_MERGE"),
                 ("mcp__0a1b__push_files", {**here, "branch": "main"}, "ONE_WAY_DOOR_PUSH"),
+                ("mcp__many__GITHUB_COMMIT_MULTIPLE_FILES", {**here, "branch": "main"}, "ONE_WAY_DOOR_PUSH"),
                 ("mcp__github__update_ref", {"ref": "heads/topic", "force": True}, "ONE_WAY_DOOR_PUSH"),
+                ("mcp__many__GITHUB_REPOS_DELETE_ORG_RULESET", {"org": "o"}, "ONE_WAY_DOOR_SETTINGS"),
                 ("mcp__github__delete_repository_ruleset", {"id": 3}, "ONE_WAY_DOOR_SETTINGS")]:
             with self.subTest(tool=name, input=ti):
                 rc, _, err = tool(name, **ti)
