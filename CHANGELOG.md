@@ -67,13 +67,13 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   before, such a session stayed locked. Outside a project Claude is asked to say in its final reply that the context
   was compacted, because the hook sees no other text there
   ([how it works](docs/LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
-- **One compaction asks for one recovery** (`REG-071`): the host reports the beginning of a compaction and later its end.
-  When Claude had already loaded its skills in between, the hook took the end for a new compaction, threw the finished
-  recovery away and asked for everything again. What is loaded or read while a compaction runs now counts. When the hook
-  did not see the beginning, it asks for everything and says why. A reload that could not be saved is reported to Claude
-  instead of being lost without a word, and the checks of a commit no longer keep the other events waiting. The text
-  that goes into the summary names what is due in this session and nothing else, and Claude is told when the recovery
-  is over.
+- **One compaction asks for one recovery** (`REG-071`): the host reports the beginning of a compaction and later its
+  end. When Claude had already loaded its skills in between, the hook took the end for a new compaction, threw the
+  finished recovery away and asked for everything again. What is loaded or read while a compaction runs now counts. When
+  the hook did not see one begin in the last 15 minutes, it asks for everything and says why. A reload that could not be
+  saved is reported to Claude instead of being lost without a word, and the checks of a commit no longer keep the other
+  events waiting. The text that goes into the summary names what is due in this session and nothing else, and Claude is
+  told when the recovery is over.
 - **A cloud session that is not one of a project gets its replies checked** (`REG-070`): every cloud session counted as a
   thread of a project, so its final reply was never checked. What Claude sends to the owner by `SendUserMessage`, a push
   notification, an edited message or a card went around the reply checks too, and so did a message to the coordinator.
@@ -92,11 +92,12 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   the whole reply again, because the owner reads the last one.
 - **Whole sentences and whole lists are checked** (`REG-072`): the live-state check stopped at the first whole statement
   of a sentence. In "I merged PR 1 and PR 2 today" it checked PR 1 only. "PR 1 is merged, and so is PR 2", a linked
-  number in a table and a list below "Merged today:" were not checked, and "Not merged: PR 1" was read as merged. True
-  sentences were refused, such as "PR 1 needs your review, and PR 2 is merged" or "PR 1 is open (`merged: false`)". Now
-  every number of a sentence, a list and a table row is checked, each one in the repository that the sentence names for
-  it ("PR 1 here and PR 2 in backend"). "(not checked yet)" behind a number excuses that number and no other one
-  ([what it reads](docs/LIMITATIONS.md#live-state-claims-reg-055)).
+  number in a table, a list below "Merged today:" and "Merged: PR 1 today, PR 2" were not checked, and
+  "Not merged: PR 1" was read as merged. True sentences were refused, such as "PR 1 needs your review, and PR 2 is
+  merged" or "PR 1 is open (`merged: false`)". Now the numbers of a sentence, a list and a table row are checked one by
+  one, also behind short remarks, each one in the repository that the sentence names for it ("PR 1 here and PR 2 in
+  backend"). "(not checked yet)" behind a number excuses that number and no other one, and a state in a note excuses
+  none ("Merged: PR 1, PR 2 (open)") ([what it reads](docs/LIMITATIONS.md#live-state-claims-reg-055)).
 - **Quoting rk-guard's own line is no claim about CI** (`REG-079`): the records gate asks for the `PRE-ASK CHECK RUN` line
   as a source, and the live-state gate then took "still pending" in the next sentence for a check run on GitHub.
 - **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing

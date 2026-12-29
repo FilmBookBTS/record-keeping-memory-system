@@ -33,6 +33,8 @@ def events(repo: Path) -> dict:
         "PostToolUse Read (records file)": {"hook_event_name": "PostToolUse", "tool_name": "Read",
                                             "tool_input": {"file_path": str(repo / "records" / "STATE.md")},
                                             "tool_response": {"type": "text", "file": {"content": "x"}}},
+        "PreToolUse Bash (only reads)": {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                         "tool_input": {"command": "git status --short && ls records | head -5"}},
         "SessionStart (fresh)": {"hook_event_name": "SessionStart", "source": "startup"},
         "PreToolUse WebFetch (not handled)": {"hook_event_name": "PreToolUse", "tool_name": "WebFetch",
                                               "tool_input": {"url": "https://example.invalid"}},

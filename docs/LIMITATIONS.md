@@ -88,9 +88,10 @@ the owner, repository and number. A very long answer that the host cuts off is n
 
 - A claim worded outside its patterns is not caught ("PR 1 is in", "the merge of PR 1 is complete", "the latest release
   is 1.0.3", "6/6 checks on PR 1", "CI broke", "I did not merge or close PR 1", "PR 1 is ready, I did not close it",
-  "both sites are live"), and neither is one inside a code block or a quotation, a plain question ("why not make the
-  repo public?"), what can or should happen ("PR 1 cannot be merged") or a statement about pull requests in general ("a
-  PR that is merged"). People can always find another wording, so this list is not complete.
+  "both sites are live", "Alice and Bob make sure that CI is green"), and neither is one inside a code block or a
+  quotation, a plain question ("why not make the repo public?"), what can or should happen ("PR 1 cannot be merged") or
+  a statement about pull requests in general ("a PR that is merged"). "Closed, not merged: PR 1" checks only "not
+  merged". People can always find another wording, so this list is not complete.
 - "Issue", "branches" and "deployments" are everyday words. Without a number or name they count only in statements such
   as "all issues are closed", "there are no open issues", "the branches are merged" and "three deployments failed".
   "The issue is closed", "the pricing issues are closed" and "most branches are merged" are not caught.
@@ -104,13 +105,21 @@ the owner, repository and number. A very long answer that the host cuts off is n
   the folder's own repository. A capitalised word after "from" is read as a person ("PR 1 from Alice"), unless a
   repository of that name was read.
 - Each number is checked in the repository that the sentence names for it: "PR 1 here and PR 2 in backend". A name behind
-  the last number counts for the whole list ("PR 1 and PR 2 in backend"), unless a number has a line or a remark of its
-  own. A name in front of a number counts from there on ("PR 1 and backend's PR 2"). Not seen is a name that stands only
-  in a heading ("backend:" above a list), and "I merged PR 1 into backend" is taken for the folder's own repository.
-- A note in brackets behind a number can name the repository, if that repository was read: "PR 1 (backend)", "PR 1
-  (from the backend repo)". A name in other words is not seen ("PR 1 (the backend one)", "PR 1 (repo: backend)"). A
-  reply with notes or remarks is checked twice, with them and without them, and has to pass both times, so a true
-  sentence in an unusual form can be blocked. Write one sentence for each number.
+  the last number counts for the whole list ("PR 1 and PR 2 in backend"). A number with a line or, mostly, a remark of
+  its own keeps its own repository ("PR 1 today and PR 2 in backend": PR 1 here). A name in front of a number counts
+  from there on ("PR 1 and backend's PR 2"), and with a colon for the sentence behind it ("backend: I merged PR 1").
+  Not seen is a name that stands only in a heading ("backend:" above a list), and "I merged PR 1 into backend" is taken
+  for the folder's own repository.
+- A note in brackets behind a number can name the repository: "PR 1 (backend)", "PR 1 (from the backend repo)". One
+  that was not read counts when the note says it in so many words ("(in other-kit)", "(example-org/other)"). A word with
+  a hyphen or a path ("(other-kit)", "(docs/site)") counts too, except in a list on lines of its own; the number of a
+  ticket ("(ABC-12)") does not. A note that names a repository in other words ("PR 1 (the backend one)"), or two of
+  them, does not say where to look: the claim passes when it holds in the folder's own repository, and in some lists
+  also when it holds in another one that was read. A reply with notes or remarks is checked twice, with them and without
+  them, and has to pass both times, so a true sentence in an unusual form can be blocked. Write one sentence for each
+  number.
+- A state in a note never takes a number out of its statement: "Merged: PR 1, PR 2 (open)" and "Merged: PR 1 (was open
+  since Friday)" are blocked. Write "Merged: PR 1. Open: PR 2."
 - A version after the name of a widely used tool ("Python 3.12.16 is available") is not taken for a release of this
   project, unless a repository of that name was read. `_TOOL_RE` in the hook lists the names. It is taken for one, and
   blocks, after any other name ("Blender 4.3.0 is out"), beside the word "release" ("the Python release 3.12.16"), below
@@ -120,13 +129,15 @@ the owner, repository and number. A very long answer that the host cuts off is n
   "everything is merged except PR 2" cannot be supported: name each one. A list that says which ones is checked name by
   name ("both PRs are merged (PR 1 and PR 2)"), and it blocks when it names fewer than the words before it say ("all
   three PRs are merged (PR 1 and PR 2)").
-- Every number of a sentence is checked (`REG-072`): in a list that goes on ("I merged PR 1 and PR 2 today"), below a
-  heading that tells the state ("Merged today:"), in the row of a table, and where the state is only pointed to ("and so
-  is PR 2", "but PR 2 is not"). Not read: a number without "PR" or "#" ("Merged: 1, 2", "PR 1 merged, 2 open"), other
-  words for it ("PR 1 is merged, and the other one too"), a state in other words ("PR 2 left open", "PR 2 ✅"), a
-  short answer to a question of the owner ("Did you merge PR 1? Yes."), items that are whole sentences ("Merged: PR 1
-  fixes the hook, PR 2 updates the docs"), and all but the first of several items with a colon on one line ("Merged
-  today: PR 1: the hook, PR 2: the docs"). "Every PR that PR 1 needs is merged" counts as said of PR 1.
+- The numbers of a sentence are checked one by one (`REG-072`): in a list that goes on, also with short remarks between
+  them ("I merged PR 1 today, the hook fix and PR 2"), below a heading that tells the state ("Merged today:"), in the
+  row of a table, and where the state is only pointed to ("and so is PR 2", "but PR 2 is not"). Not read: a number
+  without "PR" or "#" ("Merged: 1, 2", "PR 1 merged, 2 open"), other words for it ("PR 1 is merged, and the other one
+  too"), a state in other words ("PR 2 left open", "PR 2 ✅", "Closed: PR 2 (without merging)"), a short answer to a
+  question of the owner ("Did you merge PR 1? Yes."), items that are whole sentences ("Merged: PR 1 fixes the hook, PR 2
+  updates the docs"), and in a sentence with a verb the numbers behind a colon or a longer remark ("I merged PR 1: the
+  hook, PR 2: the docs" and "I merged PR 1 for the docs, the hook fix, and PR 2" check PR 1 only). "Every PR that PR 1
+  needs is merged" counts as said of PR 1.
 - Some true sentences about several numbers are blocked: "PR 1 is merged. Everything else is open.", "unlike PR 1, PR 2
   is merged", "PRs 1-2 are merged", "open PRs: 0", "I merged PR 1 and PR 2, which were both open", a plan such as "I
   open the next one after PR 1 and PR 2 have merged", and a table with a state as the name of a column ("| PR | Merged
@@ -207,7 +218,8 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 - A command that comes out of a `$(...)` which may print nothing or stop half-way:
   `bash -c "$(test -f x && echo 'git push origin main')"`, or one that `set -e` or `set -u` ends early.
 - Aliases, functions and variables from the start files of your own shell, and aliases defined in `gh`.
-- Claude Code's `PowerShell` tool. On Windows without Git Bash it is the only shell, so nothing of this is checked there.
+- Claude Code's `PowerShell` tool on Windows. Without Git Bash the hooks cannot start there at all
+  ([how the hooks start](#how-the-hooks-start-reg-065)).
 - A program that pushes by itself (`jj git push`, a release tool), and command strings given to a program it does not
   know (`parallel`, `tmux send-keys`).
 - `git $COMMAND`, `gh $COMMAND` and `curl $URL` when nothing else in the call says what they do.
@@ -426,8 +438,10 @@ compacted. Outside a project the owner reads the final reply, which the hook che
 the notice there. When everything is back and that reply was refused, a notice in the corrected one counts too. One in
 plain text before a tool call is invisible to the hook: no call waits for it, and it does not count.
 
-**One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts. When the hook
-did not see the compaction begin, it asks for everything and says why.
+**One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts: in the
+sessions that were looked at, Claude Code kept those messages word for word. It does not promise that in writing, and
+another version may do it differently. When the hook did not see a compaction begin in the last 15 minutes, it asks for
+everything and says why. The longest of 115 compactions that were measured took six and a half minutes.
 
 **What it does not see.**
 
@@ -441,6 +455,8 @@ did not see the compaction begin, it asks for everything and says why.
 - What decides about a command outside its text: programs with an everyday name that do something else, and variables
   that only the start files of your own shell set.
 - A state folder that cannot be used. The calls go through then, with `RK_GUARD_DIAG[STATE_UNAVAILABLE]`.
+- A second compaction, when the end of the first one and the beginning of the second both got lost within 15 minutes. It
+  is taken for the end of the first.
 
 **What it holds back although nothing would happen**: a command that only reads but is not on its list (`awk`, `less`,
 `gh pr view`), one with an unknown word where an option could stand (`git show "$x"`), and a test run. Load the skills
@@ -556,15 +572,21 @@ that looks after all of them and is never bound that way. So tell every worker t
 
 ## Measured hook performance (Codex `RK-068`)
 
-Each hook call starts a new Python process. Measured with `plugins/rk-guard/tests/bench_hooks.py` on 2026-12-12
-(Linux, 4 vCPU cloud machine, Python 3.13, 30 runs per event after 3 warm-up runs):
+Each hook call starts a new Python process. Measured with `plugins/rk-guard/tests/bench_hooks.py` on 2026-12-28
+(Linux, 4 vCPU cloud machine, Python 3.13, 30 runs per event after 3 warm-up runs). The last columns are the published
+1.0.3 on the same machine in the same minute:
 
-| Event | Median | p95 |
-|---|---:|---:|
-| `PreToolUse`, ordinary `Read` | 49.0 ms | 71.2 ms |
-| `PostToolUse`, ordinary `Read` | 48.4 ms | 80.5 ms |
-| `PostToolUse`, records file `Read` | 52.4 ms | 73.2 ms |
-| `SessionStart` (fresh) | 51.3 ms | 66.8 ms |
+| Event | Median | p95 | Median of 1.0.3 | p95 of 1.0.3 |
+|---|---:|---:|---:|---:|
+| `PreToolUse`, ordinary `Read` | 53.8 ms | 55.9 ms | 62.4 ms | 64.8 ms |
+| `PostToolUse`, ordinary `Read` | 53.9 ms | 55.3 ms | 64.1 ms | 67.7 ms |
+| `PostToolUse`, records file `Read` | 58.1 ms | 61.0 ms | 65.6 ms | 67.5 ms |
+| `PreToolUse`, a `Bash` command that only reads | 67.6 ms | 69.8 ms | 67.0 ms | 69.1 ms |
+| `SessionStart` (fresh) | 57.1 ms | 59.5 ms | 64.5 ms | 66.1 ms |
+| `PreToolUse`, a tool without a gate (`WebFetch`) | 55.1 ms | 57.8 ms | no hook | no hook |
+
+The checks before a commit took 285 ms in a repository made from the starter (median of 20 runs; 220 ms with 1.0.3).
+With 3,000 more files in the repository they took about 430 ms, and about 880 ms when one commit added all of them.
 
 These are environment-specific; run the script on your own machine. Since `REG-059` every tool call starts the hook once
 before it runs; one of a tool without a gate or a tracker starts nothing afterwards. The test suite asserts only a CI
