@@ -6192,6 +6192,23 @@ class TestReg058CommitGate(unittest.TestCase):
 
     # ---- what nobody can know before the text runs
 
+    def test_reg058_a_drive_that_is_not_there_ends_the_search(self):
+        """On Windows a folder can lie on a drive that is not there (Z:/w). Nothing lies above Z:/, so the search for a
+        folder around it never ended, until Claude Code stopped the hook and refused the call without a reason."""
+        asked, is_dir = [], os.path.isdir
+
+        def isdir(path):  # "/" stands for the drive
+            asked.append(path)
+            self.assertLess(len(asked), 200, "the search does not end")
+            return path not in ("/", "/gone", "/gone/w") and is_dir(path)
+
+        place = self.place()
+        for text in ("git -C /gone/w commit -m x", "cd /gone/w; git commit -m x"):
+            asked.clear()
+            with unittest.mock.patch.object(os.path, "isdir", isdir):
+                self.blocked([text], place=place,
+                             words="nobody can say yet which repository it goes to (a drive that is not there)")
+
     def test_reg058_a_commit_after_something_unknown_is_blocked(self):
         self.blocked([
             ("npm test && git commit -qm x", "npm runs"), ("python3 -c 'x y'; git commit -m x", "python3 runs"),
