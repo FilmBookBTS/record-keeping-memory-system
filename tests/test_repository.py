@@ -716,12 +716,45 @@ class TestReg064Release(unittest.TestCase):
         shutil.rmtree(synced)
         self.assertIn("NOT USED ", self.check(*self.release, code=1))  # no copy that is in use is the release
 
-    def test_reg064_an_old_release_is_checked_against_its_tag(self):
+    def repository(self):
         repo = self.home / "repo"
         for rel in repo_files():
             if (ROOT / rel).is_file():
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / rel, repo / rel)
+        return repo
+
+    def test_reg064_every_file_has_the_date_of_the_release(self):
+        """The date stood in two tools too, so a release could go out with the date of the one before. Python knows a
+        compiled copy by the time and the size of its source. With an old date it may run the old code."""
+        repo = self.repository()
+        log = repo / "CHANGELOG.md"
+        text = log.read_text(encoding="utf-8")
+        heading, version = re.search(r"^## (\d+\.\d+\.\d+)\b.*$", text, re.M).group(0, 1)
+
+        def build(date):
+            log.write_text(text.replace(heading, f"## {version}{date}", 1), encoding="utf-8")
+            dist = Path(tempfile.mkdtemp(prefix="dist_", dir=self.home))
+            return dist, run(sys.executable, "-I", "tools/build_release.py", "--out", str(dist), cwd=repo, env=self.env)
+
+        for date in ("", " — soon", " — 2031-02-30"):
+            with self.subTest(date=date):
+                p = build(date)[1]
+                self.assertEqual((p.returncode, p.stdout), (1, ""))
+                self.assertIn("CHANGELOG.md", p.stderr)
+        dist, p = build(" — 2031-02-03")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for path in sorted(dist.glob("*.zip")):
+            with zipfile.ZipFile(path) as z:
+                self.assertEqual({info.date_time for info in z.infolist()}, {(2031, 2, 3, 0, 0, 0)}, path.name)
+        # The check of the ZIP files asks for that date
+        scan = ("import sys; sys.path.insert(0, 'tools'); import verify_release; "
+                "print(*(verify_release.scan_zip(path, [], [])[0]['timestamp'] for path in sys.argv[1:]))")
+        p = run(sys.executable, "-I", "-c", scan, str(dist / "rk-guard.zip"), str(self.zip), cwd=repo, env=self.env)
+        self.assertEqual((p.stdout, p.stderr), (f"0 {len(self.content)}\n", ""))
+
+    def test_reg064_an_old_release_is_checked_against_its_tag(self):
+        repo = self.repository()
 
         def git(*args):
             p = run("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args, cwd=repo, env=self.env)
