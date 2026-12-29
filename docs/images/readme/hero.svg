@@ -16,7 +16,7 @@
 <text x="152" y="397" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="16" fill="#1D4ED8" font-weight="700" text-anchor="middle">Claude Code</text>
 <rect x="254" y="370" width="214" height="42" rx="21" fill="none" stroke="#FFFFFF" stroke-opacity=".7" stroke-width="1.5"/>
 <text x="361" y="397" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="16" fill="#FFFFFF" font-weight="700" text-anchor="middle">claude.ai chat*</text>
-<text x="64" y="446" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="13" fill="#93C5FD">* prompt-only: hooks do not run in claude.ai chat</text>
+<text x="64" y="446" font-family="ui-sans-serif,'Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif" font-size="13" fill="#93C5FD">* skills only: the gates are not verified in claude.ai chat</text>
 <rect x="670" y="64" width="572" height="324" rx="16" fill="#0B1B3F" fill-opacity=".28"/>
 <rect x="664" y="52" width="572" height="324" rx="16" fill="#0F172A" stroke="#26324D" stroke-width="1.5"/>
 <path d="M680 52H1220A16 16 0 0 1 1236 68V92H664V68A16 16 0 0 1 680 52Z" fill="#16213A"/>

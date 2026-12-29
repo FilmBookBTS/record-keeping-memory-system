@@ -6,8 +6,8 @@ Usage: python3 -I tools/readme_art.py          write docs/images/readme/*.svg
 
 The demo and hero graphics replay lines from docs/examples/demo-session.txt (written by tools/record_demo.py from
 the 1.0.3 tools' real output on the synthetic fixture of tools/demo_fixture.py); the script fails if a quoted line
-is not in that file. The results graphic is drawn from docs/examples/test-results-1.0.3.json (the
-results published with release 1.0.3), one dot per test. Nothing is read from the private v1.x archive (Codex RK-060).
+is not in that file. The results graphic is drawn from the results published with the newest release (NEWEST in
+tools/record_results.py), one dot per test. Nothing is read from the private v1.x archive (Codex RK-060).
 Every animation stops under prefers-reduced-motion, and the still frame is the finished picture.
 Standard library only.
 """
@@ -18,9 +18,11 @@ from xml.sax.saxutils import escape
 
 sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "tools"))
+from record_results import NEWEST as RESULTS  # noqa: E402
 OUT = os.path.join(REPO, "docs", "images", "readme")
 DEMO = os.path.join(REPO, "docs", "examples", "demo-session.txt")
-RESULTS = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
+SOURCE = "docs/examples/" + os.path.basename(RESULTS)
 
 # Light, corporate palette: navy text on a pale canvas, royal-blue brand, a dark terminal for real output.
 NAVY, INK, INK2, INKLINE = "#0B1B3F", "#0F172A", "#16213A", "#26324D"
@@ -142,7 +144,7 @@ def hero():
             t(152, 397, "Claude Code", 16, BLUE, weight="700", anchor="middle"),
             f'<rect x="254" y="370" width="214" height="42" rx="21" fill="none" stroke="{CARD}" stroke-opacity=".7" stroke-width="1.5"/>',
             t(361, 397, "claude.ai chat*", 16, CARD, weight="700", anchor="middle"),
-            t(64, 446, "* prompt-only: hooks do not run in claude.ai chat", 13, SKY)] + tb
+            t(64, 446, "* skills only: the gates are not verified in claude.ai chat", 13, SKY)] + tb
     desc = ("Record-Keeping Memory System: ask once, recover from the record. A terminal replays real output of the "
             "1.0.3 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and "
             "reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the "
@@ -252,6 +254,7 @@ def results():
     st = []
     y = 92
     k = 0
+    together = total // 135 + 1   # this many dots appear at a time, so all of them are there after three seconds
     for su in suites:
         n = len(su["tests"])
         ok = sum(1 for _n, r in su["tests"] if r == "pass")
@@ -259,8 +262,9 @@ def results():
         body.append(t(220, y + 5, f"{ok} of {n}", 20, GREEN if ok == n else AMBER, weight="700"))
         for i, (_name, res) in enumerate(su["tests"]):
             cx, cy = x0 + (i % per) * dx, y + (i // per) * 20
-            name = f"p{k}"
-            st.append(appear(name, 10, 0.3 + k * 0.02, 9.3))
+            name = f"p{k // together}"
+            if k % together == 0:
+                st.append(appear(name, 10, 0.3 + k // together * 0.02, 9.3))
             k += 1
             if res == "pass":
                 body.append(f'<circle class="{name}" cx="{cx}" cy="{cy}" r="{r0}" fill="{GREEN}"/>')
@@ -272,10 +276,10 @@ def results():
     body.append(t(64, H - 19, "passes", 14, MUTED))
     body.append(f'<circle cx="150" cy="{H - 24}" r="5" fill="none" stroke="{RED}" stroke-width="2.5"/>')
     body.append(t(164, H - 19, "fails or did not run", 14, MUTED))
-    body.append(t(W - 44, H - 19, "Source: docs/examples/test-results-1.0.3.json", 14, MUTED, anchor="end"))
+    body.append(t(W - 44, H - 19, f"Source: {SOURCE}", 14, MUTED, anchor="end"))
     desc = (f"One dot per automated test in rk-guard {data['version']}: " + "; ".join(
         f"{su['suite']} {sum(1 for _n, r in su['tests'] if r == 'pass')} of {len(su['tests'])} pass" for su in suites)
-        + ". Source: docs/examples/test-results-1.0.3.json, the results published with release 1.0.3.")
+        + f". Source: {SOURCE}, the results published with release {data['version']}.")
     return svg(W, H, f"Test results: rk-guard {data['version']}", desc, "".join(st), body)
 
 

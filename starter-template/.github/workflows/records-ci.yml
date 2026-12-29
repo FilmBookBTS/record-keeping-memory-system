@@ -22,6 +22,40 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # A pull request that changes the checks must not be judged by its own copies alone. This step stays the first
+      # script: what a script leaves behind (PATH, variables, files) counts for the steps after it.
+      - name: Check the pull request with the tools of the base branch
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base=$(git rev-parse --verify "origin/$BASE_REF^{commit}")
+          tools=$RUNNER_TEMP/base-tools failed=0
+          mkdir "$tools"
+
+          run() {  # TOOL [ARGUMENT...]
+            if [ -z "$(git ls-tree "$base" "records/tools/$1")" ]; then
+              echo "COVERAGE $1: not in $BASE_REF, so only the pull request's own copy checks these files"
+            else
+              git cat-file blob "$base:records/tools/$1" > "$tools/$1"
+              python3 -I "$tools/$1" "${@:2}" || failed=1
+            fi
+          }
+          run rk_validate.py check --snapshot tree:HEAD --compare-base "$base"
+          run privacy_check.py
+
+          changed() { git diff --name-only --no-renames "$base...HEAD" -- "$@"; }
+          new_tools=$(changed records/tools)
+          new_records=$(changed records ':(exclude)records/tools' ':(exclude)records/SHA256SUMS')
+          if [ -f "$tools/rk_validate.py" ] && [ -n "$new_tools" ] && [ -n "$new_records" ]; then
+            echo "FAIL: this pull request changes the tools and the records they check, and the tools of $BASE_REF"
+            echo "judge the records. Send two pull requests. Records that the new tools refuse are put right first;"
+            echo "records that only the new tools accept come after the tools."
+            printf 'Tools:\n%s\nRecords:\n%s\n' "$new_tools" "$new_records"
+            failed=1
+          fi
+          exit $failed
+
       - name: Validate the exact candidate tree (rk_validate.py via check_records.sh)
         env:
           BASE_REF: ${{ github.base_ref }}

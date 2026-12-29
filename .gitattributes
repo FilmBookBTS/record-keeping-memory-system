@@ -1,0 +1,3 @@
+# Every checkout has the bytes of the repository. Without this, Git for Windows writes CR LF into text files, and a
+# plugin that a marketplace copies from such a checkout is not the released one (REG-075).
+* -text

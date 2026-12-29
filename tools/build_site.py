@@ -7,8 +7,8 @@ Usage: python3 -I tools/build_site.py          write docs/index.html
 Every terminal on the page is a block of docs/examples/demo-session.txt (written by tools/record_demo.py from the
 1.0.3 tools' real output on invented data), copied whole; the script fails if a block it needs is missing. The
 owner's answer and the decision-log row in station 1 are the invented data of tools/demo_fixture.py, imported from
-that file. The proof section counts docs/examples/test-results-1.0.3.json. Nothing is read from the private v1.x
-archive (Codex RK-060, RK-061).
+that file. The proof section counts the results published with the newest release (NEWEST in tools/record_results.py).
+Nothing is read from the private v1.x archive (Codex RK-060, RK-061).
 
 The page is one self-contained file: no web fonts, no scripts or images from other sites, no tracking. It is meant
 for GitHub Pages ("Deploy from a branch", folder /docs) once the repository is public; nothing here publishes it.
@@ -24,9 +24,9 @@ sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 from demo_fixture import QUESTIONS  # noqa: E402
+from record_results import NEWEST as RESULTS  # noqa: E402
 
 DEMO = os.path.join(REPO, "docs", "examples", "demo-session.txt")
-RESULTS = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
 OUT = os.path.join(REPO, "docs", "index.html")
 GITHUB = "https://github.com/FilmBookBTS/record-keeping-memory-system"
 
@@ -98,6 +98,7 @@ def page():
                .replace("{{QTEXT}}", html.escape(qtext)).replace("{{QID}}", qid).replace("{{REF}}", ref)
                .replace("{{TOTAL}}", str(total)).replace("{{PASSED}}", str(passed))
                .replace("{{COUNTS}}", html.escape(counts)).replace("{{VERSION}}", results["version"])
+               .replace("{{RESULTS}}", "examples/" + os.path.basename(RESULTS))
                .replace("{{GITHUB}}", GITHUB))
 
 
@@ -297,7 +298,7 @@ footer a{color:#fff}
  <h2>{{PASSED}} of {{TOTAL}} automated tests pass in rk-guard {{VERSION}}.</h2>
  <p>{{COUNTS}}. They run offline on invented data, with Python 3.8 and 3.13, on every pull request.</p>
  <img src="images/readme/results.svg" alt="One dot per automated test in rk-guard {{VERSION}}: {{COUNTS}}.">
- <p class="note" style="color:var(--muted)">The tests were written by the same project that wrote the code, so they are only as good as the cases they cover. The list is in <a href="examples/test-results-1.0.3.json">examples/test-results-1.0.3.json</a>.</p>
+ <p class="note" style="color:var(--muted)">The tests were written by the same project that wrote the code, so they are only as good as the cases they cover. The list is in <a href="{{RESULTS}}">{{RESULTS}}</a>.</p>
 </section>
 
 <section id="get" class="reveal">

@@ -7,20 +7,36 @@ in code: `python3 plugins/rk-guard/hooks/rk_guard.py --compat` prints it as JSON
 
 | Host key | Host | Status | Hook events used | What is verified | Known limits |
 |---|---|---|---|---|---|
-| `claude-code-projects` | Claude Code Projects Beta (cloud threads and Project Coordinator) | **supported** | `SessionStart`, `PreCompact`, `PreToolUse`, `PostToolUse` | Offline tests replay Claude Code hook payloads. The Coordinator's send and read tool names are pinned with `RK_THREAD_SEND_TOOLS` / `RK_THREAD_READ_TOOLS` after `observe`-mode discovery. | `Stop` is skipped in cloud threads. A hook sees tool calls, not the context the server assembles for a thread, so it cannot establish workstream isolation end to end. |
-| `claude-code-cli` | Claude Code CLI (local) | **supported** | `SessionStart`, `PreCompact`, `PreToolUse`, `PostToolUse`, `Stop` | Offline tests replay Claude Code hook payloads, including the local `Stop` fallback. | Hooks load in new sessions only. Tools outside the `hooks.json` matchers are not observed. |
-| `claude-ai-chat` | claude.ai regular chat (`chat-edition/` skills) | **prompt-only** | none | Nothing is enforced by code. The chat-edition skills are instructions only. | No hooks, no Git, and no commands unless the chat has a code tool. Every rule is guidance. |
-| `codex-cli` | Codex CLI (local) | **experimental** | `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop` | Not verified. No end-to-end Codex install and integration test exists yet. | Codex tool names and payload shapes differ from Claude Code and are not mapped by an adapter. Treat every gate as unverified on Codex until dedicated end-to-end tests pass. |
+| `claude-code-projects` | Claude Code Projects Beta (cloud threads and Project Coordinator) | **supported** | `SessionStart`, `UserPromptSubmit`, `PreCompact`, `PreToolUse`, `PostToolUse` | Offline tests replay Claude Code hook payloads. The Coordinator's send and read tool names are pinned with `RK_THREAD_SEND_TOOLS` / `RK_THREAD_READ_TOOLS` after `observe`-mode discovery. | `Stop` is skipped in cloud threads. A hook sees tool calls, not the context the server assembles for a thread, so it cannot establish workstream isolation end to end. |
+| `claude-code-cli` | Claude Code CLI (local), and every other session that runs the hooks of a plugin | **supported** | `SessionStart`, `UserPromptSubmit`, `PreCompact`, `PreToolUse`, `PostToolUse`, `Stop` | Offline tests replay Claude Code hook payloads, including the local `Stop` fallback. | Hooks load in new sessions only. The final reply is seen at `Stop`, after it is shown. |
+| `claude-ai-chat` | claude.ai chat without the unified Claude experience (`chat-edition/` skills) | **prompt-only** | none | Nothing is enforced by code. The chat-edition skills are instructions only. | No hooks, no Git, and no commands unless the chat has a code tool. Every rule is guidance. |
+| `codex-cli` | Codex CLI (local) | **experimental** | `SessionStart`, `PreToolUse`, `PostToolUse`, `Stop` | Not verified. No end-to-end Codex install and integration test exists yet. | Codex tool names and payload shapes differ from Claude Code and are not mapped by an adapter. It changes files with `apply_patch`, which no check of the hook reads. Treat every gate as unverified on Codex until dedicated end-to-end tests pass. |
 
 ## How the hook picks a host
 
 1. `RK_HOST` when it is set. A value that is not in the matrix is reported, never guessed: `SessionStart` adds a
    coverage note and prints `RK_GUARD_DIAG[HOST_UNSUPPORTED]`.
-2. Otherwise `claude-code-projects` when `CLAUDE_CODE_REMOTE=true`.
-3. Otherwise `claude-code-cli`.
+2. Otherwise `claude-code-projects` when `CLAUDE_CODE_REMOTE=true` and the session carries a sign of a project
+   (`REG-070`): `CLAUDE_CODE_PROJECTS_SESSION` is set, or `CLAUDE_CODE_ENTRYPOINT` is `remote_projects` or missing.
+   Anthropic does not document these signs, so they may change. Set `RK_HOST` when the guess is wrong.
+3. Otherwise `claude-code-cli`: a terminal, an editor, a cloud session outside a project, and a Claude chat that runs
+   the hooks of a plugin.
 
 Codex is never inferred. Set `RK_HOST=codex-cli` to run the hooks there; every new session then gets an
 `EXPERIMENTAL` coverage note and `RK_GUARD_DIAG[HOST_EXPERIMENTAL]`.
+
+`python3 plugins/rk-guard/hooks/rk_guard.py --seen` prints which hook events have run on a machine, for which host key,
+and on which day each one last ran. It keeps nothing else.
+
+## Ordinary Claude chats
+
+Anthropic joined Cowork and chat in September 2026 ([its announcement](https://claude.com/changelog/cowork-and-chat-are-one-claude)).
+A chat of an account with that unified experience runs the hooks of a plugin, and a chat without it ignores them
+([Anthropic's table](https://claude.com/docs/plugins/platform-support), read on 2026-12-28). Accounts move over in stages.
+
+The hook treats a chat with the unified experience as `claude-code-cli`. This has not been tested end to end: the one thing
+seen so far is that at least one hook of 1.0.3 ran in such a chat. Which events run there is not known yet. Treat the gates
+as unverified in chats, and use the skills of the [chat edition](../chat-edition/README.md) either way.
 
 ## Where the hook sees owner messages
 
@@ -30,18 +46,24 @@ notice can be enforced (`REG-046`):
 | `owner_messages` | Hosts | What the hook checks |
 |---|---|---|
 | `tool` | `claude-code-projects` | Every `post_message` call before it is sent, and every decision card: both wait for every recovery step and for the compaction notice. |
-| `final-reply` | `claude-code-cli`, `codex-cli` | The final reply at `Stop`, after it is shown, once per turn. Plain text before a tool call is invisible to the hook, so writes and decision cards never wait for the notice there. |
+| `final-reply` | `claude-code-cli`, `codex-cli` | The final reply at `Stop`, after it is shown. When it is refused, Claude is asked to write the whole reply again, and that one passes, so that a session cannot hang there. Plain text before a tool call is invisible to the hook, so no call waits for the notice there, and it has to stand in the final reply. |
 | `none` | `claude-ai-chat` | Nothing: the rule is guidance only. |
 
-Writes wait for the skill reload and the records re-read on every host, never for the notice.
+On every host, what else goes to the owner by a tool gets the same reply checks (`REG-070`): `SendUserMessage`, a push
+notification, an edited message, a card with a text, and a message to the coordinator, who passes it on.
+
+Every call that may change something waits for the skill reload and the records re-read on every host, never for the
+notice ([what waits](LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
 
 ## Python and operating systems
 
 | Environment | Status | Evidence |
 |---|---|---|
-| Linux, Python 3.8 | Tested | GitHub Actions, `ubuntu-22.04` |
-| Linux, Python 3.13 | Tested | GitHub Actions, `ubuntu-latest` |
-| macOS, system `bash` and `python3` | Tested by hand | The `tests-macos` job runs the plugin, starter and repository tests. It is skipped on a private repository unless started by hand, because macOS minutes cost more. |
-| Python 3.9 to 3.12 | Not tested | Expected to work (standard library only), not run in CI |
-| Windows (native) | Not tested | The shell wrappers need `bash`. The state lock falls back to a lock file. |
+| Linux, Python 3.8 | Tested | GitHub Actions on every pull request, `ubuntu-22.04` |
+| Linux, Python 3.13 | Tested | GitHub Actions on every pull request, `ubuntu-latest` |
+| macOS, system `bash` and `python3` | Tested | GitHub Actions on every pull request, the job `tests-macos` |
+| Linux, Python 3.11 and 3.12 | Tested by hand | The tests of the plugin and of the starter, before the release |
+| Linux, Python 3.9 and 3.10 | Not tested with this version | Expected to work, because 3.8 and 3.11 do |
+| Windows with Git for Windows | Not tested | Its shell starts the hooks ([how they start](LIMITATIONS.md#how-the-hooks-start-reg-065)). The state lock falls back to a lock file. Commands that Claude gives to its `PowerShell` tool are not read. |
+| Windows without Git for Windows | Does not work, by Claude Code's documentation | PowerShell cannot start the hooks, so every tool call is refused. Install Git for Windows, or name its `bash.exe` in `CLAUDE_CODE_GIT_BASH_PATH` when Claude Code does not find it. |
 | Windows with WSL | Not tested | Expected to behave like Linux |
