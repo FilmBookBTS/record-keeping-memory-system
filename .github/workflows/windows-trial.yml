@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-trial
-  cancel-in-progress: true
+  group: windows-trial-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   look:
@@ -23,6 +23,13 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
+      - name: Character sets
+        shell: pwsh
+        run: |
+          chcp
+          "x" | python -I -c "import sys, locale; print(sys.version, sys.stdin.encoding, sys.stdout.encoding, locale.getpreferredencoding(False), sys.flags.utf8_mode)"
+          Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage" | Select-Object ACP, OEMCP
+          Get-ChildItem env: | Where-Object Name -like "PYTHON*"
       - name: Start the hooks as Claude Code does
         shell: pwsh
         run: python -I trial/probe.py
