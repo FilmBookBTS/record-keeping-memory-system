@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLUGIN = ROOT / "plugins" / "rk-guard"
+PLUGIN = Path(sys.argv[1]).resolve() if sys.argv[1:] else ROOT / "plugins" / "rk-guard"
 WINDOWS = os.name == "nt"
 BASH = r"C:\Program Files\Git\bin\bash.exe" if WINDOWS else shutil.which("bash")
 HOOKS = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
@@ -22,6 +22,7 @@ HOME.mkdir()
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("RK_", "CLAUDE", "PYTHON", "GIT_"))}
 ENV.update(HOME=str(HOME), USERPROFILE=str(HOME), CLAUDE_CODE_ENTRYPOINT="cli")
 odd, times = [], []
+(TMP / "letters.txt").write_bytes("He said \u201cyes\u201d \U0001f4dd \u00c1".encode("utf-8"))
 
 
 def git(folder, *words):
@@ -31,10 +32,12 @@ def git(folder, *words):
 
 def fire(event, plugin=None, env=None, sid="s1", cwd=None, **fields):
     given = {"hook_event_name": event, "session_id": sid, "cwd": str(cwd or TMP), **fields}
-    command = HOOKS[event][0]["hooks"][0]["command"]
+    entry, root = HOOKS[event][0]["hooks"][0], str(plugin or PLUGIN)
+    words = [entry["command"], *(a.replace("${CLAUDE_PLUGIN_ROOT}", root) for a in entry["args"])] if "args" in entry else [
+        BASH, "-c", entry["command"]]  # 1.0.3 has args, and Claude Code then starts the program without a shell
     began = time.monotonic()
-    p = subprocess.run([BASH, "-c", command], input=json.dumps(given, ensure_ascii=False).encode("utf-8"), capture_output=True,
-                       cwd=str(TMP), env={**ENV, "CLAUDE_PLUGIN_ROOT": str(plugin or PLUGIN), **(env or {})}, timeout=120)
+    p = subprocess.run(words, input=json.dumps(given, ensure_ascii=False).encode("utf-8"), capture_output=True,
+                       cwd=str(TMP), env={**ENV, "CLAUDE_PLUGIN_ROOT": root, **(env or {})}, timeout=120)
     times.append(time.monotonic() - began)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
@@ -58,10 +61,16 @@ def msys(path):
     return re.sub(r"^([A-Za-z]):", lambda m: "/" + m[1].lower(), text)
 
 
+print("plugin:", PLUGIN)
 print("computer:", sys.platform, sys.version.split()[0], "| bash:", BASH)
 print("programs that bash finds:", " ".join(subprocess.run([BASH, "-c", "command -v sh python3 python py git"], env=ENV,
                                                           capture_output=True, text=True).stdout.split()))
 
+print("the environment that the hook sees:")
+print(subprocess.run([BASH, "-c", "env | grep -iE '^(python|lang|lc_|chere|msys|bash)' | sort; for p in python3 python; do $p -c '"
+                      "import sys, locale; print(sys.executable, sys.stdin.encoding, sys.stdin.errors, sys.stdout.encoding, "
+                      "locale.getpreferredencoding(False), sys.flags.utf8_mode, repr(sys.stdin.read()))' < letters.txt; done"],
+                     cwd=str(TMP), env=ENV, capture_output=True).stdout.decode("utf-8", "replace"))
 print("\n== start and ordinary calls")
 case("the session starts", fire("SessionStart", source="startup"), 0)
 bash("a command that only looks", "git status", 0)
@@ -114,8 +123,10 @@ book_file = book / "records" / "REGISTRY.md"
 book_file.write_bytes(book_file.read_bytes() + b"- one more line\n")
 git(book, "add", "-A")
 bash("a commit with a file that has another checksum", "git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=book)
-for name, path in (("slashes", str(book).replace("\\", "/")), ("Git Bash", msys(book))):
+for name, path in (("backslashes", str(book)), ("slashes", str(book).replace("\\", "/")), ("Git Bash", msys(book))):
     bash(f"the same from another folder, {name}", f"cd '{path}' && git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=here)
+    bash(f"the same with a cd to the folder it is in already, {name}", f"cd '{path}' && git commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=book)
+    bash(f"the same with git -C, {name}", f"git -C '{path}' commit -m x", 2, "RECORDS_CHECK_FAILED", cwd=book)
 
 print("\n== a compaction")
 write = {"tool_name": "Write", "tool_input": {"file_path": str(book / "a.txt"), "content": "x"}}
