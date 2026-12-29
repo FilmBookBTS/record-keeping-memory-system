@@ -455,16 +455,20 @@ class TestPublishedResultsAreFrozen(ResultsCase):
     def test_reg056_each_release_gets_a_record_of_its_own(self):
         """The results of 1.0.3 had the only place, so those of the next release would have taken it."""
         manifest, tool = self.copy / "plugins/rk-guard/.claude-plugin/plugin.json", self.copy / "tools/record_results.py"
-        new = self.copy / "docs/examples/test-results-9.9.9.json"
+        new, newest = self.copy / "docs/examples/test-results-9.9.9.json", re.search(r"results-(.+)\.json", NEWEST)[1]
 
         def publish(code, says):
             said = self.record(code=code, args=("--publish",))
             self.assertIn(says, said)
             return said
 
+        def version(old, now):
+            manifest.write_text(manifest.read_text(encoding="utf-8").replace(f'"{old}"', f'"{now}"'), encoding="utf-8")
+
+        version(VERSION, newest)  # while a release is prepared, its version has no record yet
         self.record()
         publish(1, f"{NEWEST} exists")
-        manifest.write_text(manifest.read_text(encoding="utf-8").replace(f'"{VERSION}"', '"9.9.9"'), encoding="utf-8")
+        version(newest, "9.9.9")
         publish(1, "the candidate record is about ")
         self.record("results[0] = (results[0][0], 'fail')", code=1)
         publish(1, "not passing")
