@@ -419,6 +419,11 @@ def state_dir() -> Path:
     return base
 
 
+def as_utf8(text: str) -> bytes:
+    """TEXT for a file. UTF-8 has no form for half an emoji, so that is written as its escape, \\ud83d (REG-065)."""
+    return text.encode("utf-8", "backslashreplace")
+
+
 def write_private_atomic(path: Path, data: bytes) -> None:
     """Unique temporary file (created 0600), fsync, atomic replace. An interrupted write leaves the old file."""
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
@@ -444,7 +449,7 @@ def append_private(path: Path, line: str) -> None:
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
-        os.write(fd, (line + "\n").encode("utf-8"))
+        os.write(fd, as_utf8(line + "\n"))
     finally:
         os.close(fd)
 
@@ -504,7 +509,7 @@ def seen_events() -> dict:
 # ----------------------------------------------------------------------------------- transactional state (RK-032)
 
 def state_key(session_id: str, agent_id: str) -> str:
-    return hashlib.sha256(f"{session_id}::{agent_id}".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha256(as_utf8(f"{session_id}::{agent_id}")).hexdigest()[:20]
 
 
 def state_path(session_id: str, agent_id: str) -> Path:
@@ -696,7 +701,7 @@ class StateTxn:
                 self.st["generation"] = int(self.st.get("generation") or 0) + 1
                 self.st["updated_utc"] = utc_iso()
                 try:
-                    write_private_atomic(self.path, json.dumps(self.st, ensure_ascii=False, indent=2).encode("utf-8"))
+                    write_private_atomic(self.path, as_utf8(json.dumps(self.st, ensure_ascii=False, indent=2)))
                     self.kept = True
                 except OSError as e:
                     diag("STATE_UNAVAILABLE", f"state not saved: {e}")
@@ -4421,7 +4426,7 @@ def satisfy_records(st: dict, names) -> None:
 def same_file(one: str, other: str) -> bool:
     try:
         return os.path.samefile(one, other)
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a name that no file can have
         return False
 
 
@@ -4568,7 +4573,7 @@ def refuse(found: list, mode: str, ev_meta: dict, st: dict | None = None, incide
     if mode in ("observe", "off") or not found:
         return 0
     blocks = {} if st is None else st.setdefault("soft_blocks", {})
-    mark = hashlib.sha256(incident.encode("utf-8")).hexdigest()[:16]
+    mark = hashlib.sha256(as_utf8(incident)).hexdigest()[:16]
     counted = [(f"{code}:{mark}", int(blocks.get(f"{code}:{mark}", 0)), code, msg, code not in GATES["soft"])
                for code, msg in found]
     if all(not hard and n >= MAX_SOFT_BLOCKS for _, n, _, _, hard in counted):
