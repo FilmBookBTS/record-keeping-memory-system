@@ -105,9 +105,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing
   showed it. The build is the SHA-256 of a list of the files that decide what the plugin does. The hook tells it to
   Claude at the start of a session, and `rk_guard.py --compat` prints it. A release carries the list as `FILES.sha256`,
-  so a copy names the files that were changed since. `tools/check_installed.py` compares all copies on a computer with
-  the ZIP of a release and runs nothing of them. `tools/verify_release.py` refuses a ZIP without a true list and can
-  check an old release against its tag ([what this proves](docs/LIMITATIONS.md#which-build-is-installed-reg-064)).
+  so a copy names the files that were changed since. `tools/check_installed.py` compares the copies that Claude Code keeps
+  on a computer with the ZIP of a release and runs nothing of them. `tools/verify_release.py` refuses a ZIP without a
+  true list and can check an old release against its tag
+  ([what this proves](docs/LIMITATIONS.md#which-build-is-installed-reg-064)).
 - **The recorded test results name their build** (`REG-069`): after a change of the plugin the old record still passed
   `--check` as long as the tests kept their names. The record now names the version and the build, and one of another
   build is refused. One recording is enough; it took two.
