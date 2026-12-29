@@ -1,8 +1,9 @@
 # Installation & Quick Start (release 1.0.3)
 
-Each release ships as separate ZIPs with a `SHA256SUMS` file: `rk-guard-1.0.3.zip` (the plugin),
-`records-starter-1.0.3.zip` (the private records repository starter), `chat-edition-1.0.3.zip` (the claude.ai
-skills) and `public-release.zip` (all of it, with the docs). Check a download with `sha256sum -c SHA256SUMS`
+Each release ships as separate ZIPs with a `SHA256SUMS` file: [`rk-guard.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/rk-guard.zip) (the plugin),
+[`records-starter.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/records-starter.zip) (the private records repository starter),
+[`chat-edition.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/chat-edition.zip) (the claude.ai skills), one `skill-<name>.zip` per claude.ai skill, ready to upload, and
+[`public-release.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/public-release.zip) (all of it, with the docs). The names carry no version, so these links always give the latest release. Check a download with `sha256sum -c SHA256SUMS`
 (macOS: `shasum -a 256 -c SHA256SUMS`). What is tested on which host: [COMPATIBILITY.md](COMPATIBILITY.md).
 
 First: [what rk-guard refuses in every repository, and what it needs](#before-you-install).
@@ -10,7 +11,7 @@ First: [what rk-guard refuses in every repository, and what it needs](#before-yo
 Choose the setup that matches where you work:
 1. [Claude Code Projects Beta (Recommended for Multi-Workstream Coordination)](#1-claude-code-projects-beta-multi-workstream)
 2. [Claude Code CLI (Local Repositories)](#2-claude-code-cli-local-repositories)
-3. [Regular `claude.ai` Chat (No Coding / No Hooks)](#3-regular-claudeai-chat-chat-edition)
+3. [Claude Chats (No Coding)](#3-claude-chats-chat-edition)
 4. [Migrating Existing Long ChatGPT Chats](#4-migrating-existing-chatgpt-chats)
 
 Later: [check, update or remove a copy](#5-check-update-or-remove-a-copy), and [the settings](#6-settings).
@@ -73,7 +74,7 @@ From then on rk-guard does not stop any of the three there, and it does not ask 
 ## 1. Claude Code Projects Beta (Multi-Workstream)
 
 ### Step A — Account Settings (2 minutes)
-1. **Install `rk-guard`:** take `rk-guard-1.0.3.zip` from the
+1. **Install `rk-guard`:** take `rk-guard.zip` from the
    [releases](https://github.com/FilmBookBTS/record-keeping-memory-system/releases). On claude.ai open **Plugins** (or
    **Customize > Plugins**), choose **Add > Upload plugin**, and switch **`rk-guard` ON**. A ZIP that you make of the
    folder on `main` is not the release, though it has the same version number. **Add > Add marketplace** with
@@ -162,7 +163,7 @@ From then on rk-guard does not stop any of the three there, and it does not ask 
    that is installed on claude.ai comes to Claude Code by itself, so use one of the two ways, not both.
 2. Make your private records repository from the **whole** starter, not only `records/` (Codex `RK-079`):
    `records/`, `.github/` (the workflow, `CODEOWNERS` and the pull request template), `REVIEW.md`, `.gitignore` and
-   `.gitattributes`. Unzip `records-starter-1.0.3.zip` at the repository root, or copy those paths from
+   `.gitattributes`. Unzip `records-starter.zip` at the repository root, or copy those paths from
    [`starter-template/`](../starter-template/). Then run `python3 -I records/tools/rk_validate.py init`.
    - **Windows:** Git for Windows changes the line ends of text files unless `.gitattributes` forbids it, and then every
      check fails in a clone (`REG-076`). A repository made from the 1.0.3 starter has no such file:
@@ -181,11 +182,12 @@ starts with an `EXPERIMENTAL` coverage note. Treat every gate as unverified ther
 
 ---
 
-## 3. Regular `claude.ai` Chat (`chat-edition/`)
+## 3. Claude Chats (`chat-edition/`)
 
-A `claude.ai` chat ignores the hooks of a plugin, unless the account has the unified Claude experience, and there the
-gates are not verified yet ([COMPATIBILITY.md](COMPATIBILITY.md#ordinary-claude-chats)). Use the standalone skills in
-[`chat-edition/`](../chat-edition/) (`record-keeping`, `verify-facts`, `roast`). See
+A Claude chat ignores the hooks of a plugin, unless the account has the unified Claude experience, and there the gates
+are not verified yet ([COMPATIBILITY.md](COMPATIBILITY.md#ordinary-claude-chats)). The
+[`chat-edition/`](../chat-edition/) skills work without hooks and without a repository. They keep one file,
+`RECORDS.md`, in your Project's files or in a folder you connect in Claude Desktop. Setup takes about five minutes:
 [`chat-edition/README.md`](../chat-edition/README.md).
 
 ---
@@ -210,11 +212,11 @@ Ask Claude "Which build of rk-guard is running?". At the start of a session the 
 means that a file of the copy is not the released one: install the release again. When Claude knows of no rk-guard, none
 is running.
 
-To compare every copy on a computer with a release, unpack its `public-release.zip`, copy `rk-guard-1.0.3.zip` and
+To compare every copy on a computer with a release, unpack its `public-release.zip`, copy `rk-guard.zip` and
 `SHA256SUMS` into that folder, and run there:
 
 ```bash
-python3 -I tools/check_installed.py --release rk-guard-1.0.3.zip --sums SHA256SUMS
+python3 -I tools/check_installed.py --release rk-guard.zip --sums SHA256SUMS
 ```
 
 `OK` means the same files. `DIFFERENT` names those that are not. `NOT USED` is an old copy that an update left behind. The

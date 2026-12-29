@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare installed copies of rk-guard with a release (REG-064).
 
-Usage: python3 -I tools/check_installed.py [--release rk-guard-<version>.zip [--sums SHA256SUMS]] [FOLDER ...]
+Usage: python3 -I tools/check_installed.py [--release rk-guard.zip [--sums SHA256SUMS]] [FOLDER ...]
 
 FOLDER is a copy of the plugin: the folder that holds .claude-plugin/ and hooks/. Without one, all copies are checked
 that Claude Code keeps under ~/.claude/plugins (or under CLAUDE_CONFIG_DIR). An update leaves the old copy there for
@@ -119,7 +119,7 @@ def same(folder, used, released):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--release", metavar="ZIP", help="rk-guard-<version>.zip of the release")
+    ap.add_argument("--release", metavar="ZIP", help="rk-guard.zip of the release")
     ap.add_argument("--sums", metavar="FILE", help="SHA256SUMS of the same release; the ZIP must be in it")
     ap.add_argument("folder", nargs="*", help="a copy of the plugin (default: every installed copy)")
     a = ap.parse_args(argv)

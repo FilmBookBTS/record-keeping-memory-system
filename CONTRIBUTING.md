@@ -45,7 +45,7 @@ Also:
 - `tools/record_results.py` writes `docs/examples/test-results-candidate.json`. Never edit or regenerate the published
   `docs/examples/test-results-1.0.3.json`; its checks fail if it changes (`REG-056`).
 - `plugins/rk-guard/FILES.sha256` is the list of the last release. Only the pull request that prepares a release renews
-  it, from the new ZIP: `unzip -p DIR/rk-guard-*.zip FILES.sha256 > plugins/rk-guard/FILES.sha256` (`REG-064`).
+  it, from the new ZIP: `unzip -p DIR/rk-guard.zip FILES.sha256 > plugins/rk-guard/FILES.sha256` (`REG-064`).
   `claude --plugin-dir plugins/rk-guard` tries a checkout; its sessions say that the plugin was changed, and it was.
 - Use invented names and IDs only (for example `example-store`, `ST-Q1`). Never copy a real record.
 

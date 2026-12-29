@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Build the four release ZIPs and SHA256SUMS from the reviewed file allowlist.
+"""Build the release ZIPs and SHA256SUMS from the reviewed file allowlist.
 
 Usage: python3 -I tools/build_release.py --out DIR
 
 Reads tools/release/ALLOWLIST and writes into DIR (which must be empty or not exist yet, and outside the
 repository):
   public-release.zip           every "+" file, under record-keeping-memory-system-<version>/
-  rk-guard-<version>.zip       plugins/rk-guard/ at the top level, plus LICENSE and FILES.sha256, the list of the files
+  rk-guard.zip                 plugins/rk-guard/ at the top level, plus LICENSE and FILES.sha256, the list of the files
                                that decide what the plugin does; its SHA-256 is the build that every session names
-  records-starter-<version>.zip  starter-template/ at the top level, plus LICENSE
-  chat-edition-<version>.zip   chat-edition/ at the top level, plus LICENSE
+  records-starter.zip          starter-template/ at the top level, plus LICENSE
+  chat-edition.zip             chat-edition/ at the top level, plus LICENSE
+  skill-<name>.zip             one per chat-edition skill, with the skill's folder at the top level and LICENSE inside
+                               it, ready to upload in the Claude app
   SHA256SUMS                   one "<sha256>  <file>" line per ZIP
+
+The names carry no version, so https://github.com/<owner>/<repo>/releases/latest/download/<file> always serves the
+newest release (REG-082). The version is in the release's tag, in plugin.json and in public-release.zip's folder name.
 
 The build stops if a file in the repository is on neither list of ALLOWLIST, if a listed file is missing, or if
 the version is not the same everywhere. The ZIPs are reproducible: entries are sorted, every timestamp is the
@@ -34,11 +39,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALLOWLIST = os.path.join(REPO, "tools", "release", "ALLOWLIST")
 RELEASE_DATE = (2026, 12, 12, 0, 0, 0)
 COMPONENTS = [
-    # (zip name pattern, source prefix in the repository)
-    ("rk-guard-{v}.zip", "plugins/rk-guard/"),
-    ("records-starter-{v}.zip", "starter-template/"),
-    ("chat-edition-{v}.zip", "chat-edition/"),
+    # (zip name, source prefix in the repository)
+    ("rk-guard.zip", "plugins/rk-guard/"),
+    ("records-starter.zip", "starter-template/"),
+    ("chat-edition.zip", "chat-edition/"),
 ]
+
+SKILL_ZIP = ("skill-{name}.zip", "chat-edition/")   # one per chat-edition/<name>/SKILL.md
 
 
 def fail(msg):
@@ -162,14 +169,19 @@ def build(out):
     built = []
     top = f"record-keeping-memory-system-{v}/"
     built.append(write_zip(os.path.join(out, "public-release.zip"), [(top + f, f) for f in plus]))
-    for pattern, prefix in COMPONENTS:
+    for zname, prefix in COMPONENTS:
         entries = [(f[len(prefix):], f) for f in plus if f.startswith(prefix)]
         entries.append(("LICENSE", "LICENSE"))
         if prefix == "plugins/rk-guard/":
             runs = {name: sha256(os.path.join(REPO, rel)) for name, rel in entries if rk_build.counts(name)}
             entries = [e for e in entries if e[0] != rk_build.LIST]  # the repository's is that of the last release
             entries.append((rk_build.LIST, rk_build.listing(runs).encode("utf-8")))
-        built.append(write_zip(os.path.join(out, pattern.format(v=v)), entries))
+        built.append(write_zip(os.path.join(out, zname), entries))
+    pattern, prefix = SKILL_ZIP
+    for name in sorted(f[len(prefix):-len("/SKILL.md")] for f in plus if f.startswith(prefix) and f.endswith("/SKILL.md")):
+        entries = [(f[len(prefix):], f) for f in plus if f.startswith(f"{prefix}{name}/")]
+        entries.append((f"{name}/LICENSE", "LICENSE"))
+        built.append(write_zip(os.path.join(out, pattern.format(name=name)), entries))
     with open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
         for path in built:
             f.write(f"{sha256(path)}  {os.path.basename(path)}\n")

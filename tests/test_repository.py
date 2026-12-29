@@ -73,6 +73,71 @@ class TestCrossEditionParity(unittest.TestCase):
             self.assertIn("Live state beats records", text, path)
             self.assertIn("one-way actions", text, path)
 
+    def test_reg080_the_skill_works_without_a_records_repository(self):
+        text = (ROOT / "chat-edition/record-keeping/SKILL.md").read_text(encoding="utf-8")
+        route, chat = text.index("## 0. Find the records first"), text.index("## 4. One-File Records")
+        self.assertLess(route, text.index("## 1. Boot & Recovery"), "the routing table comes before any repository rule")
+        self.assertIn("RECORDS.md", text[route:text.index("## 1. Boot & Recovery")])
+        one_file = text[chat:]
+        for needed in ("SOURCE: RECORDS.md", "Not saved yet. Put this in RECORDS.md:", "Saved to RECORDS.md",
+                       "owner's exact words", "not checked yet", "## Status", "## Decisions", "## Open questions"):
+            self.assertIn(needed, one_file)
+        for absent in ("records/tools/", "Standing Records Thread", "workstreams/<slug>"):
+            self.assertNotIn(absent, one_file, "the one-file section must not send a chat user to a repository")
+
+    def test_reg080_skill_frontmatter_is_accepted_by_claude_ai(self):
+        for name in SKILLS:
+            text = (ROOT / "chat-edition" / name / "SKILL.md").read_text(encoding="utf-8")
+            front = text.split("---\n")[1]
+            desc = re.search(r"^description: (.+)$", front, re.M).group(1)
+            self.assertEqual(re.search(r"^name: (.+)$", front, re.M).group(1), name)
+            self.assertLessEqual(len(desc), 1024, name)
+            self.assertNotRegex(desc, r"[<>]", name)
+        self.assertNotIn("08_MINIMAL", (ROOT / "chat-edition/record-keeping/SKILL.md").read_text(encoding="utf-8"))
+
+    def test_reg081_skills_use_only_the_fields_of_the_agent_skills_format(self):
+        allowed = {"name", "description", "license", "allowed-tools", "metadata", "compatibility"}
+        for name in SKILLS:
+            front = (ROOT / "chat-edition" / name / "SKILL.md").read_text(encoding="utf-8").split("---\n")[1]
+            self.assertLessEqual(set(re.findall(r"^([\w-]+):", front, re.M)), allowed, name)
+
+    def test_reg081_each_skill_has_a_zip_that_is_ready_to_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "dist"
+            r = run(sys.executable, "-I", "tools/build_release.py", "--out", str(out))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            sums = (out / "SHA256SUMS").read_text(encoding="utf-8")
+            for name in SKILLS:
+                zname = f"skill-{name}.zip"
+                self.assertIn(zname, sums)
+                with zipfile.ZipFile(out / zname) as z:
+                    self.assertEqual(sorted(z.namelist()), [f"{name}/LICENSE", f"{name}/SKILL.md"])
+                    self.assertEqual(z.read(f"{name}/SKILL.md"), (ROOT / "chat-edition" / name / "SKILL.md").read_bytes())
+
+    def test_reg082_download_links_name_files_the_release_build_writes(self):
+        """GitHub serves releases/latest/download/<file>, so a page can link to the newest file only if its name never changes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "dist"
+            r = run(sys.executable, "-I", "tools/build_release.py", "--out", str(out))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            built = {p.name for p in out.iterdir()}
+        self.assertEqual(built, {"SHA256SUMS", "public-release.zip", "rk-guard.zip", "records-starter.zip",
+                                 "chat-edition.zip"} | {f"skill-{name}.zip" for name in SKILLS})
+        for rel in ("README.md", "chat-edition/README.md", "docs/INSTALL.md", "docs/index.html"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            linked = re.findall(r"/releases/latest/download/([^\s)\"'<>]+)", text)
+            self.assertLessEqual(set(linked), built, rel)
+            if rel != "docs/index.html":
+                self.assertTrue(linked, f"{rel} links to no download")
+            self.assertNotRegex(text, r"(?:rk-guard|records-starter|chat-edition)-\d+\.\d+\.\d+\.zip", rel)
+
+    def test_reg081_chat_edition_readme_links_work_from_its_own_zip(self):
+        text = (ROOT / "chat-edition/README.md").read_text(encoding="utf-8")
+        for target in re.findall(r"\]\(([^)#]+)\)", text):
+            if not target.startswith("https://"):
+                self.assertNotIn("..", target)
+                self.assertTrue((ROOT / "chat-edition" / target).is_file(), target)
+
     def test_skills_identical_in_plugin_and_chat_edition(self):
         for name in SKILLS:
             a = (ROOT / "plugins/rk-guard/skills" / name / "SKILL.md").read_bytes()
@@ -486,7 +551,7 @@ class TestReg064Release(unittest.TestCase):
         cls.addClassCleanup(shutil.rmtree, str(cls.tmp), ignore_errors=True)
         cls.env = {k: v for k, v in os.environ.items() if not k.startswith("RK_") and k != "CLAUDE_CONFIG_DIR"}
         cls.dist = cls.tmp / "dist"
-        cls.zip = cls.dist / f"rk-guard-{VERSION}.zip"
+        cls.zip = cls.dist / "rk-guard.zip"
         p = run(sys.executable, "-I", "tools/build_release.py", "--out", str(cls.dist), env=cls.env)
         if p.returncode:
             raise AssertionError(p.stdout + p.stderr)
@@ -542,7 +607,7 @@ class TestReg064Release(unittest.TestCase):
             self.assertEqual(rk_build["digest"](listed), RELEASED_BUILD, f"not the list of rk-guard {VERSION}")
         else:
             self.assertEqual(listed, rk_build["files"](str(plugin)),
-                             "take the list out of the new ZIP: unzip -p rk-guard-*.zip FILES.sha256")
+                             "take the list out of the new ZIP: unzip -p rk-guard.zip FILES.sha256")
 
     def test_reg064_a_zip_without_a_true_list_is_refused(self):
         fault = runpy.run_path(str(ROOT / "tools/verify_release.py"))["list_fault"]

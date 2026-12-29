@@ -1,7 +1,6 @@
 ---
 name: roast
 description: Opt-in 1-pass adversarial blind-spot check (the 4-part Roast) before launching a website, ad campaign, pricing change, major purchase, or architecture/migration decision. Load only when explicitly requested or before high-stakes irreversible launches—never on routine turns or Rapid Fire.
-background: false
 ---
 
 # Adversarial Blind-Spot Check (`/roast`)

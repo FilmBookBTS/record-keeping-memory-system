@@ -122,7 +122,7 @@ jobs:
       - run: python3 -I tools/build_site.py --check
 
   release:
-    # Builds the four release ZIPs from tools/release/ALLOWLIST and verifies each one unpacked on its own, with a strict
+    # Builds the release ZIPs from tools/release/ALLOWLIST and verifies each one unpacked on its own, with a strict
     # privacy scan of every file, file name and ZIP header. This is the blocking privacy gate for what gets published.
     name: Release ZIPs build from the allowlist and pass on their own
     runs-on: ubuntu-latest

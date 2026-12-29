@@ -167,6 +167,21 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   recovery is open and ends at once when none is. The owner's prompt is a new event of the hook (`UserPromptSubmit`): it
   only looks for "release recovery" while a recovery is open, and keeps nothing of the text.
 
+- **The chat edition works without a records repository** (`REG-080`): with no `records/` folder, the
+  `record-keeping` skill told a chat user to fill in `records/workstreams/<slug>/STATE.md` and to ask a "Standing
+  Records Thread", and in a connected folder it built a five-file workstream structure. The skill now starts by finding
+  the records. With no repository it keeps one `RECORDS.md`, says plainly when a change is not saved yet, and gives the
+  rows to save. Its description now names the moments to use it in chats. `chat-edition/README.md` has the
+  setup steps for Projects and connected folders.
+- **Each chat skill is ready to upload** (`REG-081`): the release now has one `skill-<name>` ZIP per skill, with the
+  skill's folder at the top, so nobody has to unzip and zip again. The skills no longer set `background`, a field the
+  Agent Skills format does not define and Anthropic's skill checker rejects. Links in the chat-edition README work
+  from inside its ZIP.
+- **Links to the latest download** (`REG-082`): the release ZIPs no longer have a version in their names (`rk-guard.zip`,
+  `records-starter.zip`, `chat-edition.zip`, `skill-<name>.zip`), so `releases/latest/download/<file>` always gives the
+  newest one, and the guides link to the files themselves. The version is in the release tag. Releases up to
+  1.0.3 keep their old names.
+
 ## 1.0.3 — 2026-12-12
 
 `rk-guard` 1.0.3, records starter 1.0.3 and chat edition 1.0.3, released together. The final GO fixes, the sign-off
