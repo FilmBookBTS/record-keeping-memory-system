@@ -164,7 +164,8 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
   branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments and Actions
   permissions. The owner makes them on GitHub's own pages. GitHub connector tools and shells behind a connector follow
-  the same rules as Bash.
+  the same rules as Bash, however a connector spells the tool's name: `merge_pull_request`, `mergePullRequest` or
+  `GITHUB_MERGE_A_PULL_REQUEST`.
 - **Every tool call starts the hook** (`REG-059`): tools without a gate started none before. The hook looks whether a
   recovery is open and ends at once when none is. The owner's prompt is a new event of the hook (`UserPromptSubmit`): it
   only looks for "release recovery" while a recovery is open, and keeps nothing of the text.

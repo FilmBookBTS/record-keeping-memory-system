@@ -200,8 +200,9 @@ system or, where that is not possible, for a sentence that says so.
 The hook reads the command of a `Bash` or `Monitor` call the way a shell does and judges every command in it: in
 `sh -c`, `eval`, functions, loops, `$(...)`, here-documents, `xargs`, `find -exec`, git aliases, and variables whose
 value stands in the text. Text that nothing runs, such as a commit message or an `echo`, does not count. When a push does not
-say which branch it pushes, the hook asks git for the current branch and for the push settings. The input of GitHub
-connector tools is judged by the same rules.
+say which branch it pushes, the hook asks git for the current branch and for the push settings. The GitHub tools of a
+connector are judged by the same rules, by their name and their input. The usual spellings of a name count:
+`merge_pull_request`, `mergePullRequest`, `GITHUB_MERGE_A_PULL_REQUEST`.
 
 | Step | Without the owner's go | With `RK_OWNER_GO=1` in the hook's own environment |
 |---|---|---|
@@ -238,6 +239,8 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
   of a repository that you did not write.
 - For a shell on another machine behind a connector: which branch is checked out there, and its push settings. A push
   has to name its branch there.
+- A connector's tool whose name does not say what it does, one that runs other tools named in its input, and one that
+  runs git by itself (`git_push`).
 
 **What it blocks although nothing would happen**: a push that git itself would refuse, `--dry-run`, and text that the
 reader cannot follow (an open quote, `select`, `coproc`) when its words name a push or a merge.
