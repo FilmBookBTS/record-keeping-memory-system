@@ -98,6 +98,7 @@ def page():
                .replace("{{QTEXT}}", html.escape(qtext)).replace("{{QID}}", qid).replace("{{REF}}", ref)
                .replace("{{TOTAL}}", str(total)).replace("{{PASSED}}", str(passed))
                .replace("{{COUNTS}}", html.escape(counts)).replace("{{VERSION}}", results["version"])
+               .replace("{{RESULTS}}", "examples/" + os.path.basename(RESULTS))
                .replace("{{GITHUB}}", GITHUB))
 
 
@@ -297,7 +298,7 @@ footer a{color:#fff}
  <h2>{{PASSED}} of {{TOTAL}} automated tests pass in rk-guard {{VERSION}}.</h2>
  <p>{{COUNTS}}. They run offline on invented data, with Python 3.8 and 3.13, on every pull request.</p>
  <img src="images/readme/results.svg" alt="One dot per automated test in rk-guard {{VERSION}}: {{COUNTS}}.">
- <p class="note" style="color:var(--muted)">The tests were written by the same project that wrote the code, so they are only as good as the cases they cover. The list is in <a href="examples/test-results-1.0.3.json">examples/test-results-1.0.3.json</a>.</p>
+ <p class="note" style="color:var(--muted)">The tests were written by the same project that wrote the code, so they are only as good as the cases they cover. The list is in <a href="{{RESULTS}}">{{RESULTS}}</a>.</p>
 </section>
 
 <section id="get" class="reveal">
