@@ -91,20 +91,24 @@ _SETTINGS = (
     ("POST PUT PATCH DELETE", "branches/>/protection"), ("POST PUT PATCH DELETE", "branches/>/protection/>"),
     ("POST PUT PATCH DELETE", "rulesets"), ("POST PUT PATCH DELETE", "rulesets/*"),
     ("PUT PATCH POST DELETE", "actions/permissions"), ("PUT PATCH POST DELETE", "actions/permissions/>"),
+    ("POST PUT PATCH DELETE", "actions/policies"), ("POST PUT PATCH DELETE", "actions/policies/*"),
     ("PUT DELETE", "environments/*"), ("PUT DELETE", "environments/*/*"),  # the name can hold a /
     ("POST", "environments/>/deployment-branch-policies"),
     ("PUT DELETE", "environments/>/deployment-branch-policies/*"),
     ("POST", "environments/>/deployment_protection_rules"),
     ("DELETE", "environments/>/deployment_protection_rules/*"),
-    ("PUT DELETE", "collaborators/*"), ("POST", "keys"), ("DELETE", "keys/*"), ("POST", "hooks"),
+    ("PUT DELETE", "collaborators/*"), ("PATCH DELETE", "invitations/*"),
+    ("POST", "keys"), ("DELETE", "keys/*"), ("POST", "hooks"),
     ("PATCH DELETE", "hooks/*"), ("PATCH", "hooks/*/config"), ("POST", "tags/protection"),
     ("DELETE", "tags/protection/*"), ("PUT DELETE", "immutable-releases"), ("PUT DELETE", "vulnerability-alerts"),
     ("PUT DELETE", "automated-security-fixes"), ("PUT DELETE", "private-vulnerability-reporting"),
 )
 _ORG_SETTINGS = tuple(("POST PUT PATCH DELETE", "orgs/*/" + place) for place in (
-    "rulesets", "rulesets/*", "actions/permissions", "actions/permissions/>"))
-_MERGES = (("PUT POST", "pulls/>/merge"), ("PUT POST", "pulls/>/auto_merge"), ("POST", "merges"))
-_WRITES = (("PUT DELETE", "contents/>"), ("POST", "merge-upstream"), ("PATCH DELETE", "git/refs/heads/>"))
+    "rulesets", "rulesets/*", "actions/permissions", "actions/permissions/>", "actions/policies", "actions/policies/*"))
+_MERGES = (("PUT POST", "pulls/>/merge"), ("PUT POST", "pulls/>/merge-async"), ("PUT POST", "pulls/>/auto_merge"),
+           ("POST", "merges"))
+_WRITES = (("PUT DELETE", "contents/>"), ("POST", "merge-upstream"), ("PATCH DELETE", "git/refs/heads/>"),
+           ("POST", "code-scanning/alerts/>/autofix/commits"))
 _AFTER_NAME = frozenset((
     "pulls merges merge-upstream git contents branches rulesets actions environments collaborators keys hooks tags "
     "transfer immutable-releases vulnerability-alerts automated-security-fixes private-vulnerability-reporting issues "
@@ -796,7 +800,7 @@ class Call:
     def request(self, command, method, address, body):
         """The doors of a request to a whole address, scheme and host included."""
         host, _, path = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", address).partition("/")
-        host = host.rpartition("@")[2].partition(":")[0].lower()
+        host = host.rpartition("@")[2].partition(":")[0].lower().rstrip(".")
         query = Body(dict(parse_qsl(address.partition("?")[2].partition("#")[0])))
         path = _path(path)
         if "branch" in query.fields and "branch" not in body.fields:
@@ -809,7 +813,7 @@ class Call:
             host, path = "api.github.com", known.group(1)
         if host == "api.github.com":
             return self.rest(command, method, path, body)
-        merge = re.search(r"(?:^|/)(pulls/[^/]+/merge)$", path)
+        merge = re.search(r"(?:^|/)(pulls/[^/]+/merge(?:-async)?)$", path)
         return self.rest(command, method, "repos/o/r/" + merge.group(1), body) if merge else []
 
     def rest(self, command, method, path, body):
@@ -855,7 +859,7 @@ class Call:
             force = "false" if method == "DELETE" else body.get("force") or "false"
             return pushes(place[len("git/refs/heads/"):], force)
         if write:
-            return pushes(body.get("branch"))
+            return pushes(body.get("target_ref" if "autofix" in write else "branch"))
         if place == "git/refs" and self.allows("POST", method):  # it makes a branch
             return pushes(body.get("ref") or "") if _main(body.get("ref") or "") == 2 else []
         if UNKNOWN not in place or place.rpartition("/")[2] in _HARMLESS:
@@ -916,27 +920,44 @@ class Call:
         return doors
 
 
+# The names of a connector's GitHub tools as _tool_name writes them: what merges, changes settings, writes to a branch
+_ANY_MERGE = re.compile(r"(?:^|_)merge_(?:pull|merge)_request$|(?:^|_)merge_pr$")
+_TOOL_MERGE = re.compile(r"^(?:enable|set|create)_.*auto_?merge|^merge(?:$|_(?!upstream))|^enqueue_")
+_TOOL_SETTINGS = re.compile(
+    r"^(?:create|update|delete|add|remove|set|edit|enable|disable|replace)_.*(?:protection|ruleset|collaborator"
+    r"|deploy_key|webhook|environment$|access_restriction|branch_policy|(?:actions|workflow)_(?:permission|polic)"
+    r"|immutable_releases|vulnerability_(?:alerts|reporting)|automated_security_fixes)"
+    r"|^(?:update|delete|edit|archive|unarchive|transfer|rename)_repo(?:sitory)?(?:_settings)?$|^rename_branch$")
+_TOOL_WRITE = re.compile(
+    r"^(?:push|commit)_(?:multiple_)?files?$|^(?:create|update|delete|create_or_update)_files?(?:_contents?)?$"
+    r"|^(?:merge_upstream|sync_fork(?:_branch_with_upstream)?)$|^create_commit(?:_on_branch)?$")
+
+
+def _tool_name(name):
+    """The tool of mcp__SERVER__TOOL, written as GitHub's own connector does. Others say GITHUB_MERGE_A_PULL_REQUEST,
+    mergePullRequest or github_pulls_merge."""
+    tool = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[^A-Za-z0-9]+", "_", name.rpartition("__")[2]).lower()
+    tool = re.sub(r"^(?:git_?hub|gh)_(?:mcp_)?", "", tool)
+    tool = re.sub(r"^repos_([a-z]+)$", r"\1_repo", re.sub(r"_(?:an?|the)(?=_)", "", tool))
+    return re.sub(r"^(?:repos|pulls|git|actions)_", "", tool)
+
+
 def tool_doors(name, given):
     """The doors of one call of a connector tool: NAME is mcp__SERVER__TOOL, GIVEN its input."""
-    server, _, tool = name.partition("__")[2].rpartition("__")
-    tool = re.sub(r"[^a-z0-9]+", "_", tool.lower())
-    github = "github" in server.lower() or "owner" in given and "repo" in given
-    if re.search(r"(?:^|_)merge_(?:pull|merge)_request$|(?:^|_)merge_pr$", tool) or github and re.search(
-            r"^(?:enable|set|create)_.*auto_?merge|^merge_(?!upstream)|^enqueue_", tool):
+    tool, github = _tool_name(name), "github" in name.lower() or "owner" in given and "repo" in given
+    if _ANY_MERGE.search(tool) or github and _TOOL_MERGE.search(tool):
         return [Door("merge", "MERGE", tool)]
     if not github:
         return []
-    if re.search(r"^(?:create|update|delete|add|remove|set|edit|enable|disable|replace)_.*"
-                 r"(?:protection|ruleset|collaborator|deploy_key|webhook|environment$)"
-                 r"|^(?:update|delete|edit|archive|unarchive|transfer|rename)_repo(?:sitory)?(?:_settings)?$", tool):
+    if _TOOL_SETTINGS.search(tool):
         return [Door("settings", "SETTINGS", tool)]
 
     def level(key):
         value = given.get(key)
         return 2 if not value else _main(str(value))
 
-    if re.search(r"^(?:push|commit)_files?$|^(?:create|update|delete|create_or_update)_files?(?:_contents?)?$|"
-                 r"^(?:merge_upstream|sync_fork)$|^create_commit(?:_on_branch)?$", tool) and level("branch"):
+    moves = tool != "create_commit" or "tree" not in given  # with a tree it only stores a commit
+    if _TOOL_WRITE.search(tool) and moves and level("branch"):
         return [Door("push", "PUSH", f"{tool} on {given.get('branch') or 'the default branch'}")]
     if re.search(r"^(?:update|delete)_(?:git_)?ref(?:erence)?$", tool):
         doors = [Door("push", "PUSH", f"{tool} on {given.get('ref')}")] if level("ref") else []

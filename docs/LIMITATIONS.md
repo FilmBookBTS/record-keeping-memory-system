@@ -147,8 +147,9 @@ the owner, repository and number. A very long answer that the host cuts off is n
   "CI is green on PR 1 (`failed: 0`)". Fields on lines of their own are not read.
 - A short repository name means the folder's own repository when the names match. Without a checkout, any repository
   with that name that was read counts, so name the owner when a fork exists.
-- Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com` and connector tools. A
-  script that writes to GitHub in another way does not make earlier reads stale.
+- Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com`, and connector tools that
+  have GitHub in their name or get an owner and a repository as input. A script that writes to GitHub in another way does
+  not make earlier reads stale.
 - "CI is green" means that every check run listed for the head commit succeeded. A skipped run counts as not
   proven, `commits/NAME/check-runs` counts for an unnamed "CI" only when NAME is `main`, `master` or a branch that was
   read, and not when a read of that branch shows another commit (or came later and the check runs were read without
@@ -200,15 +201,16 @@ system or, where that is not possible, for a sentence that says so.
 The hook reads the command of a `Bash` or `Monitor` call the way a shell does and judges every command in it: in
 `sh -c`, `eval`, functions, loops, `$(...)`, here-documents, `xargs`, `find -exec`, git aliases, and variables whose
 value stands in the text. Text that nothing runs, such as a commit message or an `echo`, does not count. When a push does not
-say which branch it pushes, the hook asks git for the current branch and for the push settings. The input of GitHub
-connector tools is judged by the same rules.
+say which branch it pushes, the hook asks git for the current branch and for the push settings. The GitHub tools of a
+connector are judged by the same rules, by their name and their input. The usual spellings of a name count:
+`merge_pull_request`, `mergePullRequest`, `GITHUB_MERGE_A_PULL_REQUEST`.
 
 | Step | Without the owner's go | With `RK_OWNER_GO=1` in the hook's own environment |
 |---|---|---|
 | A push that reaches `main` or `master`, or a write to them through the GitHub API | blocked | allowed |
 | A force push, to any branch | blocked | allowed |
-| A merge on GitHub: `gh pr merge`, auto-merge, the REST and GraphQL calls | blocked | allowed |
-| A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, Actions permissions | blocked | blocked: the owner does it on GitHub's own pages |
+| A merge on GitHub: `gh pr merge`, auto-merge, the REST calls (`merge`, `merge-async`) and the GraphQL calls | blocked | allowed |
+| A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, permissions and policies of Actions | blocked | blocked: the owner does it on GitHub's own pages |
 | One of these that the text leaves open, such as `git push origin $BRANCH` | blocked, and the message says how to write it | allowed, except for the settings |
 
 **It applies in every repository**, also in one without records, wherever the plugin is installed. A setting in the
@@ -227,7 +229,9 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
   know (`parallel`, `tmux send-keys`).
 - `git $COMMAND`, `gh $COMMAND` and `curl $URL` when nothing else in the call says what they do.
 - Pushes inside submodules that `git push --recurse-submodules=on-demand` starts.
-- Secrets, variables, releases and Pages, and the tools of other hosts (`glab mr merge`).
+- Secrets, variables, releases and Pages, switching a workflow off, letting a waiting deployment go on, which teams of an
+  organization may use a repository, and the tools of other hosts (`glab mr merge`).
+- What GitHub adds later. The requests were compared with GitHub's own list on 2026-12-29.
 - A web browser, and anything that runs outside Claude.
 - Who wrote the go. `RK_OWNER_GO` in `env` of a settings file counts: in your own `~/.claude/settings.json` and in a file
   of the project (`.claude/settings.local.json`, `.claude/settings.json`), also when that file came with the clone of
@@ -238,6 +242,8 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
   of a repository that you did not write.
 - For a shell on another machine behind a connector: which branch is checked out there, and its push settings. A push
   has to name its branch there.
+- A connector's tool whose name does not say what it does, one that runs other tools named in its input, and one that
+  runs git by itself (`git_push`).
 
 **What it blocks although nothing would happen**: a push that git itself would refuse, `--dry-run`, and text that the
 reader cannot follow (an open quote, `select`, `coproc`) when its words name a push or a merge.
@@ -445,7 +451,9 @@ plain text before a tool call is invisible to the hook: no call waits for it, an
 **One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts: in the
 sessions that were looked at, Claude Code kept those messages word for word. It does not promise that in writing, and
 another version may do it differently. When the hook did not see a compaction begin in the last 15 minutes, it asks for
-everything and says why. The longest of 115 compactions that were measured took six and a half minutes.
+everything and says why. Of 145 compactions that were measured, the longest took less than ten minutes from its first
+signal to its last. Claude Code can write the summary ahead, while the work goes on, so a session that rests in between
+can take longer. Everything is asked for again then.
 
 **What it does not see.**
 

@@ -34,8 +34,9 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   `git push ... main` and `gh pr merge` in the text, so `sh -c "..."`, a full path, `git push` with `main` checked out,
   `git push -uf`, a push setting or alias, `gh api .../merge` and `curl` passed, and an `echo` or a commit message that
   only mentioned a push was blocked. Two new parts of the hook, `rk_shell.py` and `rk_git.py`, find the commands that a
-  call really runs and what they push, merge or change. A push whose branch the text leaves open is blocked, and the
-  message says how to write it. Without the two files, or when one is damaged, such a call is refused
+  call really runs and what they push, merge or change. GitHub's newer request that merges in the background
+  (`.../merge-async`) counts too. A push whose branch the text leaves open is blocked, and the message says how to write
+  it. Without the two files, or when one is damaged, such a call is refused
   ([what it does not see](docs/LIMITATIONS.md#one-way-doors-reg-067)).
 - **Commits in other spellings get the records checks too** (`REG-058`): the hook looked for `git commit` at the start
   of a command in the root folder and checked the staged files. A commit with `git -C`, by a full path or from a
@@ -105,9 +106,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing
   showed it. The build is the SHA-256 of a list of the files that decide what the plugin does. The hook tells it to
   Claude at the start of a session, and `rk_guard.py --compat` prints it. A release carries the list as `FILES.sha256`,
-  so a copy names the files that were changed since. `tools/check_installed.py` compares all copies on a computer with
-  the ZIP of a release and runs nothing of them. `tools/verify_release.py` refuses a ZIP without a true list and can
-  check an old release against its tag ([what this proves](docs/LIMITATIONS.md#which-build-is-installed-reg-064)).
+  so a copy names the files that were changed since. `tools/check_installed.py` compares the copies that Claude Code keeps
+  on a computer with the ZIP of a release and runs nothing of them. `tools/verify_release.py` refuses a ZIP without a
+  true list and can check an old release against its tag
+  ([what this proves](docs/LIMITATIONS.md#which-build-is-installed-reg-064)).
 - **The recorded test results name their build** (`REG-069`): after a change of the plugin the old record still passed
   `--check` as long as the tests kept their names. The record now names the version and the build, and one of another
   build is refused. One recording is enough; it took two.
@@ -161,9 +163,10 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 
 ### Changed
 - **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
-  branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments and Actions
-  permissions. The owner makes them on GitHub's own pages. GitHub connector tools and shells behind a connector follow
-  the same rules as Bash.
+  branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, and the
+  permissions and policies of Actions. The owner makes them on GitHub's own pages. GitHub connector tools and shells
+  behind a connector follow the same rules as Bash, however a connector spells the tool's name: `merge_pull_request`,
+  `mergePullRequest` or `GITHUB_MERGE_A_PULL_REQUEST`.
 - **Every tool call starts the hook** (`REG-059`): tools without a gate started none before. The hook looks whether a
   recovery is open and ends at once when none is. The owner's prompt is a new event of the hook (`UserPromptSubmit`): it
   only looks for "release recovery" while a recovery is open, and keeps nothing of the text.

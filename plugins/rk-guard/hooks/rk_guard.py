@@ -1198,6 +1198,11 @@ def _tool_text(resp) -> str | None:
     return None
 
 
+def about_github(tool: str, ti: dict) -> bool:
+    """Whether a connector's tool works on a repository. Some hosts call a connector by an id, not by its name."""
+    return "github" in tool.lower() or "owner" in ti and "repo" in ti
+
+
 def live_tool_target(tool: str, ti: dict) -> tuple | None:
     """(owner/repo, kind, id) of a connector read whose inputs name the owner, repository and number (or tag)."""
     owner, repo = ti.get("owner"), ti.get("repo")
@@ -1249,7 +1254,7 @@ def live_reads_from_event(tool: str, ti: dict, resp, ok, st: dict) -> None:
     elif tool.startswith("mcp__"):
         target = live_tool_target(tool, ti)
         if not target:
-            if "github" in tool.lower() and not LIVE_TOOL_READ_NAME_RE.search(tool.rsplit("__", 1)[-1]):
+            if about_github(tool, ti) and not LIVE_TOOL_READ_NAME_RE.search(tool.rsplit("__", 1)[-1]):
                 facts.clear()
             return
         path, jq = tool, None
@@ -4305,7 +4310,7 @@ def match_done_items(text: str, cwd: str, scope: str | None) -> tuple:
 # What is not one record with a name -> how Claude and the owner read it.
 RECORDS_SPOKEN = {"thread:": "the Standing Records Thread", "records:any": "records/"}
 SAME_EVENT_S = 60          # an event that comes again within this time is the same one
-COMPACTION_MAX_S = 900     # one that began longer ago is not the one that ends now (the longest measured: 394 seconds)
+COMPACTION_MAX_S = 900     # one that began longer ago is not the one that ends now (the longest of 145: 579 seconds)
 
 
 def required_records(cwd: str, scope: str | None) -> list:
@@ -4436,8 +4441,8 @@ def end_compaction(st: dict, cwd: str, scope: str | None, session_id: str, agent
     st["compaction_began_utc"], st["compaction_ended_utc"] = None, utc_iso()
     if not seen:
         begin_recovery(st, cwd, scope, f"rk-guard did not see a compaction begin in the last {COMPACTION_MAX_S // 60} "
-                                       "minutes (the PreCompact hook did not run, or could not save), so it asks for "
-                                       "everything again.")
+                                       "minutes (the PreCompact hook did not run, could not save, or ran before "
+                                       "that), so it asks for everything again.")
         log_audit({"action": "RECOVERY_REOPENED", "session_id": session_id, "agent_id": agent_id,
                    "records_required": st["records_required"]})
 
@@ -5345,7 +5350,7 @@ def check_connector_doors(tool: str, ti: dict, mode: str, ev_meta: dict, read) -
         rc = check_one_way_doors(given, None, mode, ev_meta, read)[0] if isinstance(given, str) else 0
         if rc:
             return rc
-    if not ("github" in tool.lower() or "merge" in tool.lower() or "owner" in ti and "repo" in ti):
+    if not ("merge" in tool.lower() or about_github(tool, ti)):
         return 0
     try:
         doors = git_reader().tool_doors(tool, ti)

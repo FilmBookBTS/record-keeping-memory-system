@@ -210,8 +210,8 @@ Ask Claude "Which build of rk-guard is running?". At the start of a session the 
 means that a file of the copy is not the released one: install the release again. When Claude knows of no rk-guard, none
 is running.
 
-To compare every copy on a computer with a release, unpack its `public-release.zip`, copy `rk-guard-1.0.3.zip` and
-`SHA256SUMS` into that folder, and run there:
+To compare every copy that Claude Code keeps on a computer (in `~/.claude/plugins`) with a release, unpack its
+`public-release.zip`, copy `rk-guard-1.0.3.zip` and `SHA256SUMS` into that folder, and run there:
 
 ```bash
 python3 -I tools/check_installed.py --release rk-guard-1.0.3.zip --sums SHA256SUMS

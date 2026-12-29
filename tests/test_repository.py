@@ -633,7 +633,8 @@ class TestReg064Release(unittest.TestCase):
         self.assertIn("no installed copy of rk-guard found", self.check(code=1))
         synced = self.install(".claude/plugins/synced/some_account/rk-guard")
         cached = self.install(".claude/plugins/cache/record-keeping-memory-system/rk-guard/1.0.3")
-        self.install(".claude/plugins/synced/some_account/another")
+        self.install(".claude/plugins/synced/some_account/another",
+                     dict(self.content, **{".claude-plugin/plugin.json": b'{"name": "another", "version": "1.0.3"}'}))
         said = self.check(*self.release)
         self.assertEqual([said.count(text) for text in (str(synced), str(cached), "the same files as")], [1, 1, 2])
         self.assertNotIn("another", said)
@@ -650,6 +651,27 @@ class TestReg064Release(unittest.TestCase):
         self.assertIn("DIFFERENT ", self.check(*self.release, cached, code=1))  # asked for by name
         shutil.rmtree(synced)
         self.assertIn("NOT USED ", self.check(*self.release, code=1))  # no copy that is in use is the release
+
+    def test_reg064_a_synced_copy_is_known_by_its_name_not_by_its_folder(self):
+        """Claude Code calls the folder of a plugin from claude.ai by the plugin's name, or by an id when it comes from
+        a marketplace that was added there. After an update the folder can end in ~g2."""
+        account = self.home / ".claude/plugins/synced/some_account"
+        ids = "6d0e4b1c-0000-4000-8000-000000000001", "6d0e4b1c-0000-4000-8000-000000000002~g2"
+        copies = [str(self.install(account / name)) for name in (*ids, "rk-guard")]
+        for name, manifest in {"another": b'{"name": "another", "version": "1.0.3"}', "no_name": b"{}", "a_list": b"[]",
+                               "damaged": b"{", "no_text": b"\xff\xfe\x00"}.items():
+            self.install(account / name, dict(self.content, **{".claude-plugin/plugin.json": manifest}))
+        (account / "empty").mkdir()
+        (account / "manifest.json").write_text('{"name": "rk-guard"}', encoding="utf-8")
+
+        def found(said):
+            return [(line[:9].strip(), line[11:]) for line in said.splitlines() if line[:1] not in " r"]
+
+        self.assertEqual(found(self.check(*self.release)), [("OK", copy) for copy in copies])
+        # a copy that lost its name is still looked at where the folder says what it was
+        Path(copies[2], ".claude-plugin/plugin.json").write_bytes(b"{")
+        self.assertEqual(found(self.check(*self.release, code=1)),
+                         [("OK", copies[0]), ("OK", copies[1]), ("DIFFERENT", copies[2])])
 
     def test_reg064_an_old_release_is_checked_against_its_tag(self):
         repo = self.home / "repo"

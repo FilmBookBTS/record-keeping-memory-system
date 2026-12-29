@@ -70,11 +70,23 @@ def version(manifest):
         return "?"
 
 
+def is_rk_guard(folder):
+    """Whether a synced plugin is rk-guard. Its folder has the plugin's name or an id, for example 6ba5...~g2."""
+    if os.path.basename(folder) == "rk-guard":
+        return True
+    try:
+        with open(os.path.join(folder, *MANIFEST.split("/")), "rb") as f:
+            return json.loads(f.read())["name"] == "rk-guard"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def installed():
     """(folder, whether Claude Code uses it) for every installed copy."""
     base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
-    places = (("synced", "*", "rk-guard"), ("cache", "*", "rk-guard", "*"))
-    folders = [f for place in places for f in sorted(glob.glob(os.path.join(glob.escape(base), "plugins", *place)))]
+    synced, cached = (sorted(glob.glob(os.path.join(glob.escape(base), "plugins", *place)))
+                      for place in (("synced", "*", "*"), ("cache", "*", "rk-guard", "*")))
+    folders = [folder for folder in synced if is_rk_guard(folder)] + cached
     return [(folder, not os.path.exists(os.path.join(folder, ".orphaned_at"))) for folder in folders]
 
 

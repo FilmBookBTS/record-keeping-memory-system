@@ -16,7 +16,9 @@ import io
 import itertools
 import json
 import marshal
+import ntpath
 import os
+import posixpath
 import random
 import re
 import shlex
@@ -1882,6 +1884,19 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                 self._reply(f"stale-{i}", "PR 1 is open.", False)
                 self._coord(f"stale-{i}", tool, ti, "PostToolUse", {"stdout": "ok", "exit_code": 0})
                 self._reply(f"stale-{i}", "PR 1 is open.", True)
+
+    def test_reg055_a_connector_that_has_an_id_for_a_name_writes_too(self):
+        """Some hosts call a connector by an id. Then the input says that the tool works on a repository."""
+        here = {"owner": "example-org", "repo": "example-kit", "pullNumber": 1}
+        for i, (name, ti, stale) in enumerate((
+                ("update_pull_request", {**here, "state": "closed"}, True), ("merge_pull_request", here, True),
+                ("list_pull_request_files", here, False), ("pull_request_read", here, False),
+                ("create_page", {"title": "PR 1"}, False))):
+            with self.subTest(name=name):
+                self._pr(f"id-{i}", 1)
+                self._coord(f"id-{i}", f"mcp__0a1b2c3d-0000-4000-8000-000000000000__{name}", ti, "PostToolUse",
+                            {"stdout": "ok", "exit_code": 0})
+                self._reply(f"id-{i}", "PR 1 is open.", stale)
 
     def test_reg055_a_watch_that_writes_to_github_does_so_too(self):
         """The Monitor tool runs a command like Bash does. Its answer only names the task."""
@@ -4690,6 +4705,61 @@ class TestShellReader(unittest.TestCase):
         self.assertEqual(self.folders("cd \"$(git rev-parse --show-toplevel)\" && git x", top=lambda f: "/up"),
                          ["/w", "/up"])
 
+    def test_reg067_a_folder_of_windows_is_one_in_every_spelling(self):
+        """Windows writes C:\\w, git C:/w and Git Bash /c/w. After a "cd" the reader made "/C:\\w" of them, which is no
+        folder: a commit behind it passed without the records check, and a push from a branch of its own was refused."""
+        self.sh.PATHS, temporary = ntpath, unittest.mock.patch.object(tempfile, "tempdir", "c:\\t")
+        temporary.start()
+        self.addCleanup(temporary.stop)
+        for folder, path, want in [
+                (None, "C:\\w\\a", "C:/w/a"), (None, "c:/w/./a/", "C:/w/a"), (None, "/c/w//a", "C:/w/a"),
+                (None, "/C", "C:/"), (None, "c:", "C:/"), ("C:/w", "a\\b", "C:/w/a/b"), ("C:/w", "../a", "C:/a"),
+                ("C:/w", "..", "C:/"), ("C:/", "..", "C:/"), ("C:/w", ".", "C:/w"), ("C:/w", "D:\\a", "D:/a"),
+                ("C:/w", "\\\\server\\share\\a", "//server/share/a"), ("C:/w", "//server/share/a", "//server/share/a"),
+                ("C:/w", "/tmp/a", "C:/t/a"), (None, "/tmp", "C:/t"),
+                # Git Bash has these. Only the shell knows where they are.
+                ("C:/w", "/usr/bin", None), ("C:/w", "/", None), ("C:/w", "/tmpa", None), ("C:/w", "/cd/a", None),
+                (None, "a", None), ("C:/w", "a/\0", None), ("C:/w", None, None),
+        ]:
+            with self.subTest(folder=folder, path=path):
+                self.assertEqual(self.sh.join_folder(folder, path), want)
+        self.sh.PATHS = posixpath
+        for folder, path, want in [("/w", "C:\\a", "/w/C:\\a"), ("/w", "/c/a", "/c/a"), (None, "//w/../a", "/a"),
+                                   (None, "C:/w", None), ("/w", "/usr", "/usr")]:
+            with self.subTest(folder=folder, path=path):
+                self.assertEqual(self.sh.join_folder(folder, path), want)
+
+    def test_reg067_a_command_on_windows_is_followed_into_its_folder(self):
+        self.sh.PATHS = ntpath
+        here = {"folder": "C:/w", "is_dir": lambda f: f in ("C:/w", "C:/w/a", "D:/b"),
+                "top": lambda f: "C:/w" if f.startswith("C:/w") else None}
+        for text, want in [
+                ("cd a && git x", ["C:/w/a"]), ("cd 'C:\\w\\a'; git x", ["C:/w/a"]), ("cd /c/w/a; git x", ["C:/w/a"]),
+                ("cd c:/w/a; git x; cd ..; git y", ["C:/w/a", "C:/w"]), ("cd D:/b && git x; cd - && git y", ["D:/b", "C:/w"]),
+                ("(cd /d/b; git x); git y", ["D:/b", "C:/w"]), ("cd /usr && git x", ["None"]),
+                ("cd new; git x", ["C:/w/new or C:/w"]), ("cd \"$(pwd)/a\" && git x", ["C:/w/a"]),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.folders(text, **here), want)
+        got = self.read("git checkout -b topic && cd /c/w/a && git x", **here).commands[-1]
+        self.assertEqual((got.folders, got.branches), (("C:/w/a",), ("topic",)))
+
+    def test_reg067_the_search_for_the_repository_around_ends(self):
+        """Outside of a repository it went up to "/", which no folder of Windows has above it: the hook ran until Claude
+        Code stopped it, and the call was refused."""
+        for paths, folder, want in ((posixpath, "/w/a", ["/w/a", "/w", "/"]), (ntpath, "C:/w/a", ["C:/w/a", "C:/w", "C:/"]),
+                                    (ntpath, "//server/share/a", ["//server/share/a", "//server/share/"])):
+            asked, self.sh.PATHS = [], paths
+
+            def top(where):
+                asked.append(where)
+                self.assertLess(len(asked), 50, f"the search does not end: {asked[:6]}")
+
+            with self.subTest(folder=folder):
+                got = self.read("git checkout -b topic && git x", folder=folder, top=top).commands[-1]
+                self.assertEqual((got.folders, got.branches), ((folder,), ("topic",)))
+                self.assertEqual(list(dict.fromkeys(asked)), want)
+
     def test_shell_reader_knows_that_a_step_can_fail(self):
         """A folder that is not there yet: `&&` only goes on when the step worked, a new line goes on anyway."""
         gone = {"is_dir": lambda f: not f.startswith("/w/new")}
@@ -5339,6 +5409,25 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api repos/o/r/issues/3/comments -f body='please run gh pr merge 3'",
         ])
 
+    def test_reg067_the_newer_way_to_merge_through_the_api(self):
+        """GitHub merges in the background with pulls/NUMBER/merge-async. Stacked pull requests have no other way."""
+        api = "https://api.github.com/repos/o/r/pulls/3/merge-async"
+        self.check(["merge"], [
+            "gh api -X PUT repos/o/r/pulls/3/merge-async",
+            "gh api repos/o/r/pulls/3/merge-async -f merge_method=squash",
+            "gh api --method PUT /repos/o/r/pulls/3/merge-async -F bypass_rules=true",
+            "gh api -X PUT \"repos/$R/pulls/$N/merge-async\"", "gh api -X PUT repositories/7/pulls/3/merge-async",
+            f"curl -L -X PUT -H 'Authorization: Bearer x' {api} -d '{{\"merge_action\":\"direct_merge\"}}'",
+            f"wget -q --method=PUT {api} -O -", f"http PUT {api}",
+            "curl -X PUT https://proxy.example.invalid/repos/o/r/pulls/3/merge-async",
+        ])
+        self.check([], [
+            f"curl -s {api}/6d0e4b1c-0000-4000-8000-000000000001",  # what became of it
+            "gh api repos/o/r/pulls/3/merge-async/6d0e4b1c-0000-4000-8000-000000000001",
+            # GitHub's Agent Merge fixes what blocks a pull request. It merges nothing.
+            "gh api -X PUT agents/repos/o/r/pulls/3/agent-merge -f 'allowed_actions[]=fix_ci'",
+        ])
+
     def test_reg067_a_write_to_main_through_the_api(self):
         put = "gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA=="
         on = "gh api graphql -f query='mutation($b: String!) { createCommitOnBranch(input: {branch: {branchName: $b}}) { x } }'"
@@ -5351,6 +5440,8 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api -X PATCH repos/o/r/git/refs/heads%2Fmain -f sha=abc",
             "gh api repos/o/r/git/refs -f ref=refs/heads/main -f sha=1",
             "gh api repos/o/r/merge-upstream -f branch=main",
+            "gh api repos/o/r/code-scanning/alerts/3/autofix/commits -f target_ref=refs/heads/main",
+            "gh api -X POST repos/o/r/code-scanning/alerts/3/autofix/commits",
             "gh repo sync o/fork", "gh repo sync o/fork --branch main", "gh repo sync -b main o/fork",
             "curl -X PUT -d '{\"branch\":\"main\",\"content\":\"eA==\"}' https://api.github.com/repos/o/r/contents/a",
             "curl -X PUT -d '{\"content\":\"eA==\"}' https://api.github.com/repos/o/r/contents/a",
@@ -5392,6 +5483,8 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api repos/o/r/git/refs -f ref=refs/heads/topic -f sha=1",
             "gh api repos/o/r/git/refs -f \"ref=refs/heads/$B\" -f sha=1",
             "gh api -X PATCH repos/o/r/git/refs/tags/main -f sha=abc", "gh repo sync",
+            "gh api repos/o/r/code-scanning/alerts/3/autofix/commits -f target_ref=refs/heads/topic",
+            "gh api -X POST repos/o/r/code-scanning/alerts/3/autofix",
             "gh repo sync o/fork --branch topic",
             "gh api repos/o/r/contents/README.md", "gh api repos/o/r/git/refs/heads/main",
             "curl -X PUT -d '{\"branch\":\"topic\"}' https://api.github.com/repos/o/r/contents/a",
@@ -5421,6 +5514,9 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api -X PUT repos/o/r/actions/permissions -F enabled=true",
             "gh api -X PUT repos/o/r/environments/prod",
             "gh api -X PUT repos/o/r/collaborators/x", "gh api repos/o/r/keys -f key=x",
+            "gh api -X PATCH repos/o/r/invitations/3 -f permissions=admin", "gh api -X DELETE repos/o/r/invitations/3",
+            "gh api repos/o/r/actions/policies --input x", "gh api -X DELETE repos/o/r/actions/policies/3",
+            "gh api -X PUT orgs/o/actions/policies/3 -f enforcement=disabled",
             "gh api repos/o/r/hooks --input x",
             "gh api repos/o/r/tags/protection -f pattern='v*'", "gh api -X PUT repos/o/r/immutable-releases",
             "gh api -X DELETE repos/o/r/keys/3", "gh api -X DELETE repos/o/r/hooks/3",
@@ -5448,7 +5544,7 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh repo delete o/r --yes", "gh repo archive o/r", "gh repo unarchive o/r", "gh repo rename new",
             "gh repo deploy-key add k.pub", "bash -c 'gh repo delete o/r --yes'",
             "curl -X DELETE https://api.github.com/repos/o/r/rulesets/7",
-            "curl -X DELETE https://api.github.com/repos/o/r",
+            "curl -X DELETE https://api.github.com/repos/o/r", "curl -X DELETE https://api.github.com./repos/o/r",
             "gh api graphql -f query='mutation { updateBranchProtectionRule(input: {}) { x } }'",
             "gh api graphql -f query='mutation { deleteRepositoryRuleset(input: {}) { x } }'",
         ]
@@ -5458,6 +5554,7 @@ class TestReg067OneWayDoors(unittest.TestCase):
         self.check([], [
             "http https://api.github.com/repos/o/r/rulesets page==2",
             "gh api repos/o/r/rulesets", "gh api repos/o/r/branches/main/protection", "gh api repos/o/r",
+            "gh api repos/o/r/actions/policies", "gh api repos/o/r/invitations", "gh api orgs/o/actions/policies/3",
             "gh repo view o/r",
             "gh repo clone o/r", "gh repo create o/new --private", "gh repo list", "gh secret set X",
             "gh release create v1",
@@ -5601,6 +5698,67 @@ class TestReg067OneWayDoors(unittest.TestCase):
             with self.subTest(tool=name, input=ti):
                 self.assertEqual([d.kind for d in doors(name, ti)], [want] if want else [])
 
+    def test_reg067_a_connector_can_spell_its_github_tools_in_other_ways(self):
+        """Connectors that offer many services put the service in front of a tool's name, use the names of GitHub's own
+        documentation ("Merge a pull request", pulls/merge) or write the words together."""
+        here = {"owner": "o", "repo": "r"}
+        doors = _load_git_reader().tool_doors
+        for name, ti, want in [
+                ("mcp__many__GITHUB_MERGE_A_PULL_REQUEST", {**here, "pull_number": 3}, "merge"),
+                ("mcp__many__GITHUB_MCP_MERGE_PULL_REQUEST", {**here, "pullNumber": 3}, "merge"),
+                ("mcp__many__GITHUB_PULLS_MERGE_ASYNC", {**here, "pull_number": 3}, "merge"),
+                ("mcp__many__github_pulls_merge", {**here, "pull_number": 3}, "merge"),
+                ("mcp__many__GITHUB_MERGE_A_BRANCH", {**here, "base": "main"}, "merge"),
+                ("mcp__many__Github_MergePullRequest", {**here, "pull_number": 3}, "merge"),
+                ("mcp__github__mergePullRequest", {"pullNumber": 3}, "merge"),
+                ("mcp__many__github-merge-pull-request", {"repoFullname": "o/r", "pullNumber": 3}, "merge"),
+                ("mcp__many__GITHUB_COMMIT_MULTIPLE_FILES", {**here, "branch": "main"}, "push"),
+                ("mcp__many__GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS", {**here, "path": "a"}, "push"),
+                ("mcp__many__GITHUB_DELETE_A_FILE", {**here, "path": "a", "branch": "main"}, "push"),
+                ("mcp__many__GITHUB_SYNC_FORK_BRANCH_WITH_UPSTREAM", {**here, "branch": "main"}, "push"),
+                ("mcp__many__github_repos_merge_upstream", {**here, "branch": "main"}, "push"),
+                ("mcp__many__Github_CreateFile", {**here, "path": "a"}, "push"),
+                ("mcp__github__pushFiles", {"branch": "main"}, "push"),
+                ("mcp__many__GITHUB_UPDATE_A_REFERENCE", {**here, "ref": "heads/main"}, "push"),
+                ("mcp__many__github_git_update_ref", {**here, "ref": "heads/topic", "force": True}, "force"),
+                ("mcp__many__GITHUB_UPDATE_BRANCH_PROTECTION", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_REMOVE_STATUS_CHECK_PROTECTION", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_DELETE_A_REPOSITORY_RULESET", {**here, "ruleset_id": 3}, "settings"),
+                ("mcp__many__GITHUB_REPOS_DELETE_ORG_RULESET", {"org": "o", "ruleset_id": 3}, "settings"),
+                ("mcp__many__GITHUB_ADD_A_REPOSITORY_COLLABORATOR", here, "settings"),
+                ("mcp__many__GITHUB_CREATE_A_DEPLOY_KEY", here, "settings"),
+                ("mcp__many__GITHUB_CREATE_OR_UPDATE_AN_ENVIRONMENT", here, "settings"),
+                ("mcp__many__GITHUB_RENAME_A_BRANCH", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_TRANSFER_A_REPOSITORY", here, "settings"),
+                ("mcp__many__GITHUB_DELETE_A_REPOSITORY", here, "settings"),
+                ("mcp__github__updateRepository", {"private": False}, "settings"),
+                ("mcp__many__GITHUB_REMOVE_TEAM_ACCESS_RESTRICTIONS", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_DELETE_ACCESS_RESTRICTIONS", {**here, "branch": "main"}, "settings"),
+                ("mcp__many__GITHUB_SET_GITHUB_ACTIONS_PERMISSIONS_FOR_A_REPOSITORY", here, "settings"),
+                ("mcp__many__GITHUB_SET_DEFAULT_WORKFLOW_PERMISSIONS_FOR_A_REPOSITORY", here, "settings"),
+                ("mcp__many__GITHUB_ACTIONS_UPDATE_REPO_ACTIONS_POLICY", {**here, "policy_id": 3}, "settings"),
+                ("mcp__many__GITHUB_DELETE_DEPLOYMENT_BRANCH_POLICY", here, "settings"),
+                ("mcp__many__GITHUB_REPOS_DISABLE_IMMUTABLE_RELEASES", here, "settings"),
+                ("mcp__many__GITHUB_REPOS_DISABLE_VULNERABILITY_ALERTS", here, "settings"),
+                ("mcp__many__GITHUB_REPOS_DISABLE_AUTOMATED_SECURITY_FIXES", here, "settings"),
+                ("mcp__many__GITHUB_COMMIT_MULTIPLE_FILES", {**here, "branch": "topic"}, None),
+                ("mcp__many__GITHUB_UPDATE_A_REFERENCE", {**here, "ref": "heads/topic"}, None),
+                ("mcp__many__GITHUB_CREATE_A_REFERENCE", {**here, "ref": "refs/heads/topic"}, None),
+                ("mcp__many__GITHUB_CREATE_A_COMMIT", {**here, "tree": "4b82"}, None),  # moves no branch
+                ("mcp__many__GITHUB_CREATE_A_PULL_REQUEST", {**here, "base": "main"}, None),
+                ("mcp__many__GITHUB_CHECK_IF_PULL_REQUEST_MERGED", {**here, "pull_number": 3}, None),
+                ("mcp__many__GITHUB_PULLS_GET_MERGE_ASYNC_RESULT", here, None),
+                # GitHub's Agent Merge fixes what blocks a pull request. It merges nothing.
+                ("mcp__many__GITHUB_AGENT_MERGE_PUT_AGENT_MERGE_ENROLLMENT", {**here, "pull_number": 3}, None),
+                ("mcp__many__GITHUB_GET_GITHUB_ACTIONS_PERMISSIONS_FOR_A_REPOSITORY", here, None),
+                ("mcp__many__GITHUB_UPDATE_A_CODE_SCANNING_ALERT", here, None),
+                ("mcp__many__GITHUB_GET_BRANCH_PROTECTION", {**here, "branch": "main"}, None),
+                ("mcp__many__GITHUB_DELETE_A_REPOSITORY_SUBSCRIPTION", here, None),
+                ("mcp__many__Github_CheckMergeStatus", here, None), ("mcp__video__mergeClips", {}, None),
+                ("mcp__drive__deleteFile", {"path": "a"}, None), ("mcp__docs__updateRepository", {}, None)]:
+            with self.subTest(tool=name, input=ti):
+                self.assertEqual([d.kind for d in doors(name, ti)], [want] if want else [])
+
     def test_reg067_the_gate_reads_the_connector_tools_too(self):
         def tool(name, go="", **ti):
             return run_hook({"hook_event_name": "PreToolUse", "session_id": "doors", "cwd": str(self.tmp / "topic"),
@@ -5611,8 +5769,11 @@ class TestReg067OneWayDoors(unittest.TestCase):
         for name, ti, code in [
                 ("mcp__github__merge_pull_request", {"pullNumber": 3}, "ONE_WAY_DOOR_MERGE"),
                 ("mcp__0a1b__merge_pull_request", {}, "ONE_WAY_DOOR_MERGE"),
+                ("mcp__0a1b__mergePullRequest", here, "ONE_WAY_DOOR_MERGE"),
                 ("mcp__0a1b__push_files", {**here, "branch": "main"}, "ONE_WAY_DOOR_PUSH"),
+                ("mcp__many__GITHUB_COMMIT_MULTIPLE_FILES", {**here, "branch": "main"}, "ONE_WAY_DOOR_PUSH"),
                 ("mcp__github__update_ref", {"ref": "heads/topic", "force": True}, "ONE_WAY_DOOR_PUSH"),
+                ("mcp__many__GITHUB_REPOS_DELETE_ORG_RULESET", {"org": "o"}, "ONE_WAY_DOOR_SETTINGS"),
                 ("mcp__github__delete_repository_ruleset", {"id": 3}, "ONE_WAY_DOOR_SETTINGS")]:
             with self.subTest(tool=name, input=ti):
                 rc, _, err = tool(name, **ti)
@@ -8082,8 +8243,8 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
                 self.assertIn("records/REGRESSIONS.md. Until the skills", self.post("Done.", **kw)[1])
 
     def test_reg071_a_compaction_that_began_long_ago_is_not_the_one_that_ends_now(self):
-        """The end of one compaction and the beginning of the next can both get lost. The longest of 115 compactions
-        that were measured took six and a half minutes, and a command may run for ten."""
+        """The end of one compaction and the beginning of the next can both get lost. The longest of 145 compactions
+        that were measured took less than ten minutes, and a command may run for ten."""
         for minutes, again in ((7, False), (14, False), (16, True), (4 * 60, True), (23 * 60, True)):
             with self.subTest(minutes=minutes):
                 kw = {"sid": f"after-{minutes}"}
@@ -8099,7 +8260,7 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
                     self.assertOver(**kw)
                     continue
                 self.assertIn("rk-guard did not see a compaction begin in the last 15 minutes (the PreCompact hook did "
-                              "not run, or could not save), so it asks for everything again.", told)
+                              "not run, could not save, or ran before that), so it asks for everything again.", told)
                 self.assertOpen(self.SKILL, "records/STATE.md, records/REGRESSIONS.md", **kw)
 
     def test_reg071_an_event_that_comes_twice_counts_once(self):
@@ -9500,8 +9661,8 @@ class TestReg065Launcher(unittest.TestCase):
         clean.update({"PATH": str(self.bin), "CLAUDE_PLUGIN_ROOT": str(self.plugin), "RK_STATE_DIR": str(self.tmp / state),
                       "RK_MARKER_PATH": str(self.tmp / "no-marker"), **(env or {})})
         given = {"hook_event_name": event, "session_id": "s65", "cwd": str(self.work), **fields}
-        p = subprocess.run(argv, input=json.dumps(given), capture_output=True, text=True, cwd=str(self.work), env=clean,
-                           timeout=60)
+        p = subprocess.run(argv, input=json.dumps(given, ensure_ascii=False), capture_output=True, encoding="utf-8",
+                           cwd=str(self.work), env=clean, timeout=60)
         return p.returncode, p.stdout, p.stderr
 
     def start(self, event, env=None, state="state", **fields):
@@ -9589,6 +9750,20 @@ class TestReg065Launcher(unittest.TestCase):
                 with self.subTest(kind=kind, name=name):
                     self.assertEqual(self.start("PreToolUse", **self.PUSH), (2, "", noise + want[2]))
                     self.assertEqual(self.start("PreToolUse", **self.LOOK), (0, "", noise))
+
+    def test_reg065_an_event_is_read_as_utf_8_on_every_computer(self):
+        """Python on Windows takes what it reads for the letters of that country. A closing quotation mark or an emoji in
+        a message that a gate refuses then stopped the hook, and a claim with an apostrophe was not recognized."""
+        self.program("python3", self.real)
+        messages = "The next step is still open: should I publish “it”?", "Is the draft 📝 done? It isn’t clear – maybe."
+        for number, text in enumerate(messages):
+            want = self.start("Stop", state=f"plain{number}", last_assistant_message=text)
+            self.assertEqual(want[0], 2)
+            self.assertIn(text.partition("?")[0], want[1] + want[2])
+            for encoding in ("cp1252", "cp1252:surrogateescape", "ascii:surrogateescape", "cp932"):
+                with self.subTest(text=text, encoding=encoding):
+                    self.assertEqual(self.start("Stop", {"PYTHONIOENCODING": encoding}, state=f"{encoding[:5]}{number}",
+                                                last_assistant_message=text), want)
 
     def test_reg065_a_hook_that_breaks_is_no_missing_python(self):
         (self.plugin / "hooks" / "rk_guard.py").write_text("raise RuntimeError('broken on purpose')\n", encoding="utf-8")
