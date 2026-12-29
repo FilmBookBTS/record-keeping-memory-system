@@ -82,7 +82,7 @@ class TestCrossEditionParity(unittest.TestCase):
         self.assertIn("RECORDS.md", text[route:text.index("## 1. Boot & Recovery")])
         one_file = text[chat:]
         for needed in ("SOURCE: RECORDS.md", "Not saved yet. Put this in RECORDS.md:", "Saved to RECORDS.md",
-                       "owner's exact words", "not checked yet", "## Status", "## Decisions", "## Open questions"):
+                       "owner's exact words", "not checked yet", "each part was checked", "## Status", "## Decisions", "## Open questions"):
             self.assertIn(needed, one_file)
         for absent in ("records/tools/", "Standing Records Thread", "workstreams/<slug>"):
             self.assertNotIn(absent, one_file, "the one-file section must not send a chat user to a repository")

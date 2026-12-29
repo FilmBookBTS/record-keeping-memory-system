@@ -176,6 +176,9 @@ Windows to start the hooks.
   skill's folder at the top, so nobody has to unzip and zip again. The skills no longer set `background`, a field the
   Agent Skills format does not define and Anthropic's skill checker rejects. Links in the chat-edition README work
   from inside its ZIP.
+- **In a chat, "Done" needs a check of every part** (`REG-083`): asked to mark an item done when the owner had checked one
+  part and passed on a colleague's word for the others, the skill marked the whole item `Done` in half of the
+  simulated chats. It now splits the row until each part was checked.
 - **Links to the latest download** (`REG-082`): the release ZIPs no longer have a version in their names (`rk-guard.zip`,
   `records-starter.zip`, `chat-edition.zip`, `skill-<name>.zip`), so `releases/latest/download/<file>` always gives the
   newest one, and the guides link to the files themselves. The version is in the release tag. Releases up to

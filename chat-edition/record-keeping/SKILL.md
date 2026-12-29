@@ -44,7 +44,7 @@ Use the first line that matches. Do not create a second set of records beside an
 One `RECORDS.md` holds everything. There are no scripts, branches, threads or workstream folders here, so do not mention them to the owner.
 
 1. **Status:** read `RECORDS.md` in this chat, then open with `SOURCE: RECORDS.md, last updated <date>`. Give each item as its row has it, with its "Checked" date. For a live page, link or system you did not open in this chat, say "not checked yet" right behind that statement and give the recorded date.
-2. **Status rows are pieces of work, not decisions.** `Done` means checked, with the evidence named. `Reported` means someone said so and nobody checked. Otherwise use `In progress`, `Waiting on owner` or `Dropped`.
+2. **Status rows are pieces of work, not decisions.** `Done` means checked, with the evidence named. An item with several parts is `Done` when each part was checked, also when the owner says to mark it done; until then, split the row by part. `Reported` means someone said so and nobody checked. Otherwise use `In progress`, `Waiting on owner` or `Dropped`.
 3. **Decisions:** in the same reply as the decision, write a new row with the owner's exact words, even when it came up in passing, update the status row it affects, and remove the question it answers (its number stays in "Settles"). A "maybe" is an open question. A correction is a new row; the old row stays and its "Settles" cell gains "replaced by D-n".
 4. **Before asking the owner anything:** look for the answer in `RECORDS.md` first. If a request conflicts with a recorded decision, quote that decision and its date.
 5. **Saving:** end every reply that changes the records with one of these two lines.
