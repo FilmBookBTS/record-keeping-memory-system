@@ -17,6 +17,6 @@ report counts as a check only with `RESULT: COMPLETE`, a `LINT:` line that begin
 
 `check_records.sh` validates every block, and it fails when the last report that counts is five days old
 ([the dates](THREE_DAY_CHECK.md#dates)). A completed run waiting on an unmerged PR branch is reported as pending, not
-accepted, for three days. The blocks that `main` has stay as they are: a pull request that changes, moves or removes one
-fails, and so does one with a new block that was written more than a day after its time. Before `rk_validate.py init`, no
-deadline applies.
+accepted, for three days at most. The blocks that `main` has stay as they are: a pull request that changes, moves or
+removes one fails, and so does one with a new block that was written more than a day after its time. Before
+`rk_validate.py init`, no deadline applies.

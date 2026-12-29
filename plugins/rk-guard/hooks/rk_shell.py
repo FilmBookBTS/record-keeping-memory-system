@@ -23,6 +23,7 @@ rk_guard.py loads it for the Bash calls that need it.
 from __future__ import annotations
 
 import functools
+import os
 import posixpath
 import re
 
@@ -30,6 +31,7 @@ UNKNOWN = "\0"  # in a word: a piece only the shell will know
 BRANCH = "\1"   # in a word or in Command.branches: the branch that is checked out now
 PERHAPS = UNKNOWN * 2  # as the value of an exported variable: it may not be exported at all
 PIPED = 2  # as Command.hushed: the next part of the pipeline reads the output
+PATHS = os.path  # how this computer writes folders. This reader always writes them with slashes, on Windows as C:/w
 
 MAX_DEPTH = 30     # substitutions, groups and scripts inside each other
 MAX_STEPS = 60000  # commands and words read
@@ -89,13 +91,15 @@ _GIT_COMMANDS = frozenset((
     "show-ref sparse-checkout stage stash status submodule subtree switch symbolic-ref tag update-index update-ref "
     "version worktree").split())
 _NEW_BRANCH = ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan")
-_GIT_OPTIONS = {  # their options that take a value
-    "checkout": "-b -B --orphan --conflict --pathspec-from-file",
-    "switch": "-c -C --create --force-create --orphan --conflict",
-    "branch": "-u --set-upstream-to", "stash": "-m --message", "symbolic-ref": "-m",
-    "rebase": "--onto -s --strategy -X --strategy-option -x --exec -C --empty",
+_GIT_OPTIONS = {  # their options that take a value | the others that count
+    "checkout": "-b -B --orphan --conflict --pathspec-from-file | --detach --track --patch",
+    "switch": "-c -C --create --force-create --orphan --conflict | --detach --track --force",
+    "branch": "-u --set-upstream-to | --move", "stash": "-m --message |", "symbolic-ref": "-m |",
+    "rebase": "--onto -s --strategy -X --strategy-option -x --exec -C --empty --whitespace --trailer | --root",
+    "worktree": "-b -B --reason | --detach --orphan",
 }
-_GIT_OPTIONS = {name: frozenset(options.split()) for name, options in _GIT_OPTIONS.items()}
+_GIT_OPTIONS = {name: [frozenset(part.split()) for part in options.split("|")]
+                for name, options in _GIT_OPTIONS.items()}
 
 _BLANK = re.compile(r"(?:[ \t\r]|\\\n)+")
 _PLAIN = re.compile(r"[^\s;&|<>()\\'\"$`{}*?\[]+")
@@ -116,6 +120,7 @@ _LIST = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=(?=\()")
 _PLACE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[.*?\])?(?:(\+?)=|$)", re.S)  # a word that names a variable
 _REDIRECT = re.compile(r"(\d+|\{[A-Za-z_]\w*\})?(<<<|<<-?|<>|<&|>&|>>|>\||<(?!\()|>(?!\())|&>>?")
 _DOCUMENT = re.compile(r"(?<!<)<<(?!<)")
+_DRIVE = re.compile(r"(?:([A-Za-z]):|/([A-Za-z]))(?=/|\Z)")  # C:/w, and /c/w as Git Bash writes it
 _RESERVED = re.compile(r"(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|function|select|time|coproc|\[\["
                        r"|!|\{|\})(?=[\s;&|<>()]|$)")
 _FUNCTION = re.compile(r"[ \t]*\([ \t]*\)")
@@ -522,6 +527,12 @@ def base_name(word):
     return word.rsplit("/", 1)[-1]
 
 
+def may_be(word, name):
+    """Whether WORD can turn out to be NAME: g${X}it. Only the shell will know a piece of it, and the others fit."""
+    return UNKNOWN in word and word.strip(UNKNOWN) != "" and re.fullmatch(
+        ".*".join(map(re.escape, re.split("\0+", word))), name, re.S) is not None
+
+
 def options(args, valued=frozenset(), i=1):
     """Reads the options from ARGS[I] on. Returns (index of the first other word, [(option, value)]). VALUED names
     the options that take the next word as their value. "-abc" counts as -a, -b and -c."""
@@ -553,6 +564,25 @@ def options(args, valued=frozenset(), i=1):
     return i, got
 
 
+def git_words(sub, rest):
+    """The words behind a subcommand as git reads them: an option may also stand behind the names, and a long one may be
+    cut short. Returns (the names in front of "--", the words behind it or None, [(option, value)])."""
+    valued, others = _GIT_OPTIONS.get(sub, ((), ()))
+    words, names, got, i = [""], [], [], 1
+    for word in rest:
+        name, eq, value = word.partition("=")
+        like = [o for o in (*valued, *others) if o.startswith(name)] if name[:2] == "--" != name else []
+        words.append(like[0] + eq + value if len(like) == 1 else word)
+    while i < len(words):
+        i, found = options(words, valued, i)
+        got += found
+        if words[i - 1] == "--":
+            return names, words[i:], got
+        names += words[i:i + 1]
+        i += 1
+    return names, None, got
+
+
 class GitCall:
     """The words of one git command: its options, its subcommand and the rest."""
 
@@ -576,7 +606,7 @@ def git_call(command):
     """GitCall for a command that is git, else None. An unknown program counts as git when a git word follows it."""
     args = command.args
     name = base_name(args[0])
-    if name.lower() in ("git", "git.exe", "hub"):
+    if name.lower() in ("git", "git.exe", "hub") or may_be(name, "git"):
         return GitCall(args)
     if name.startswith("git-") and len(name) > 4:
         return GitCall(["git", name[4:]] + args[1:])
@@ -607,12 +637,29 @@ def called(args):
     return name if re.fullmatch(r"\[|[\w.+-]{1,40}", name) else "a program that only the shell will know"
 
 
+def native(path):
+    """PATH as Python can open it. On Windows Git Bash has names of its own: /c/w is C:/w and /tmp the folder for
+    temporary files. Where its other folders are, such as /usr, only the shell will know."""
+    if PATHS is posixpath or not path or UNKNOWN in path:
+        return path
+    path = path.replace("\\", "/")
+    if path[:5] in ("/tmp", "/tmp/"):
+        import tempfile
+        path = tempfile.gettempdir().replace("\\", "/") + path[4:]
+    drive = _DRIVE.match(path)
+    if drive:
+        return (drive[1] or drive[2]).upper() + ":/" + path[drive.end():].lstrip("/")
+    return UNKNOWN if path[:1] == "/" and path[:2] != "//" else path
+
+
 def join_folder(folder, path):
     """PATH as seen from FOLDER, or None when only the shell will know it."""
-    if path is None or UNKNOWN in path or not path.startswith("/") and folder is None:
+    path = native(path)
+    if path is None or UNKNOWN in path or folder is None and not PATHS.isabs(path):
         return None
-    full = posixpath.normpath(posixpath.join(folder or "/", path))
-    return "/" + full.lstrip("/")
+    if PATHS is posixpath:
+        return "/" + posixpath.normpath(posixpath.join(folder or "/", path)).lstrip("/")
+    return PATHS.normpath(PATHS.join(folder or "", path)).replace("\\", "/")
 
 
 def _data(name, args):
@@ -895,8 +942,8 @@ class _Reader:
                     w.fields[-1][2] = True
                 if "~" in piece:
                     if c == "~" and self.i == w.start:
-                        home = self.shared.env.get("HOME")
-                        piece = _TILDE.sub(home if home and piece[1:2] in ("", "/") else UNKNOWN, piece, 1)
+                        home = self.shared.env.get("HOME") if piece[1:2] in ("", "/") else None
+                        piece = (home or UNKNOWN) + _TILDE.sub("", piece, 1)
                         w.bare = False
                     if whole or _ASSIGN.match(t, w.start):
                         piece = _TILDE_LATER.sub(UNKNOWN, piece)
@@ -2223,8 +2270,8 @@ class _Reader:
         top, up = self.shared.top(folder) if folder else None, folder
         if top or not folder:
             return (top,)
-        while not top and up != "/":
-            up = posixpath.dirname(up)
+        while not top and up != PATHS.dirname(up):
+            up = PATHS.dirname(up)
             top = self.shared.top(up)
         return (folder, top) if top else (folder,)
 
@@ -2606,8 +2653,7 @@ class _Reader:
         """The state after the commands that git rebase --exec, git bisect run and git submodule foreach run."""
         rest, where, texts, words = call.rest, st.but(folders=folders), [], []
         if call.sub == "rebase":
-            for a, value in zip(rest, rest[1:] + [""]):
-                texts += [value] if a in ("-x", "--exec") else [a[7:]] if a.startswith("--exec=") else []
+            texts = [value for option, value in git_words(call.sub, rest)[2] if option in ("-x", "--exec")]
         elif call.sub == "bisect" and rest[:1] == ["run"]:
             words = rest[1:]
         elif call.sub == "submodule" and "foreach" in rest:
@@ -2640,14 +2686,21 @@ class _Reader:
         def to(name):
             return self.switched(st, folders, (name,)), st
 
-        words = [call.sub] + call.rest
-        i, got = options(words, _GIT_OPTIONS.get(call.sub, frozenset()))
-        names, got = words[i:], dict(got)
+        names, behind, got = git_words(call.sub, call.rest)
+        got = dict(got)
+        if call.sub != "checkout":
+            names, behind = names + (behind or []), None
         if call.sub == "branch":
-            moved = any(o in got for o in ("-m", "-M", "--move")) and names
-            return to(names[-1]) if moved and (len(names) == 1 or names[0] in self.branches(st, folders)) else (st, st)
+            if not names or not any(o in got for o in ("-m", "-M", "--move")):
+                return st, st
+            now = self.branches(st, folders)
+            if len(names) == 1 or now == (names[0],) and UNKNOWN not in names[0]:
+                return to(names[-1])
+            maybe = names[0] in now or any(BRANCH in name or UNKNOWN in name for name in (*now, names[0]))
+            return (_join(to(names[-1])[0], st), st) if maybe else (st, st)
         if call.sub == "rebase":
-            return to(names[1]) if len(names) == 2 else (st, st)
+            first = 0 if "--root" in got else 1  # git rebase UPSTREAM BRANCH, git rebase --root BRANCH
+            return to(names[first]) if len(names) == first + 1 else (st, st)
         if call.sub == "stash":
             return to(names[1]) if names[:1] == ["branch"] and len(names) > 1 else (st, st)
         if call.sub == "symbolic-ref":
@@ -2655,12 +2708,11 @@ class _Reader:
                 return st, st
             return to(names[1][len("refs/heads/"):] if names[1].startswith("refs/heads/") else UNKNOWN)
         if call.sub == "worktree":
-            i, got = options(names, _GIT_OPTIONS["checkout"])
-            path, *start = names[i:] or [""]
+            path, *start = names[1:] or [""]
             if names[:1] != ["add"] or not path:
                 return st, st
-            got = dict(got)
-            new = next((got[o] for o in _NEW_BRANCH if o in got), start[0] if start else base_name(path.rstrip("/")))
+            new = next((got[o] for o in _NEW_BRANCH if got.get(o)),
+                       start[0] if start else base_name(path.rstrip("/")))
             there = tuple(join_folder(f, path) for f in folders)
             return self.switched(st, there, ("" if "-d" in got or "--detach" in got else new,), new=True), st
         if call.sub not in ("checkout", "switch"):
@@ -2668,7 +2720,7 @@ class _Reader:
         new = next((got[o] for o in _NEW_BRANCH if got.get(o)), None)
         if new:
             return to(new)
-        if "--" in call.rest or len(names) > 1 or any(o in got for o in ("--pathspec-from-file", "-p", "--patch")):
+        if behind or len(names) > 1 or any(o in got for o in ("--pathspec-from-file", "-p", "--patch")):
             return st, st  # git checkout BRANCH -- FILE: files only
         if "--detach" in got or "-d" in got:
             return to("")

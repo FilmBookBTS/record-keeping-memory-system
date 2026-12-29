@@ -243,6 +243,7 @@ TEXT_SUFFIXES = (".md", ".csv", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", "
 
 # The scheduled check of the records (REG-062), see records/ops/THREE_DAY_CHECK.md.
 CADENCE_DAYS = 3  # from a check to the date of the next one
+WAIT_DAYS = 14    # from the last accepted check to the last day on which a report that waits for its merge helps
 SKIP_HOURS = 66   # a complete check is not repeated earlier; not 72, because a report is written after its check began
 LINT_RE = re.compile(r"rk_validate \d+\.\d+\.\d+ PASS at ([0-9a-f]{7,64})(?![0-9a-f])")
 # What stands on the "Scheduled task:" line and names no task: one of these words alone (or only marks, or <...>), a
@@ -283,7 +284,9 @@ SECRET_RE = re.compile(
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abprs]-[A-Za-z0-9-]{10,}"
     r"|(?i:(?:password|passwd|api[_-]?key|secret|token)\s*[:=]\s*['\"]?[A-Za-z0-9/+_-]{12,}))"
 )
-SECRET_SCAN_SKIP = ("check_records.sh", "privacy_check.py", "test_starter_tools.py", "rk_validate.py")
+SECRET_SCAN_SKIP = tuple(  # these hold the patterns and made-up secrets for their tests
+    R + "/tools/" + name for name in ("check_records.sh", "privacy_check.py", "rk_validate.py",
+                                      "tests/test_starter_tools.py"))
 
 
 # ----------------------------------------------------------------------------------------------------- utilities
@@ -531,7 +534,10 @@ class WorktreeSnapshot(Snapshot):
         return sorted(out)
 
     def _read(self, path):
-        fp = os.path.join(self.root, *path.split("/"))
+        parts = path.split("/")
+        if not {"", ".", ".."}.isdisjoint(parts):  # git has no such names, and ".." leads out of the repository
+            return None
+        fp = os.path.join(self.root, *parts)
         try:
             with open(fp, "rb") as f:
                 return f.read()
@@ -1558,6 +1564,7 @@ class Checker:
         if result == "COMPLETE" and not LINT_RE.match(run["fields"].get("LINT", "")):
             lacks.append(("WARN", "CHECK_NOT_ACCEPTED", "LINT must begin 'rk_validate <version> PASS at <commit>'"))
         return {"n": int(m.group(2)), "date": when[0], "next": nxt[0].date(), "result": result or "no RESULT",
+                "text": run["text"].rstrip(),
                 "done": self.schema >= 1 and result == "COMPLETE" and not lacks, "lacks": lacks,
                 "fields": run["fields"]}
 
@@ -1565,30 +1572,46 @@ class Checker:
     def name_run(v):
         return f"run #{v['n']}, {v['date']:%Y-%m-%d %H:%M} UTC"
 
+    def unknown_commit(self, v):
+        """What is wrong with the commit that the report of a check names, or nothing. A shallow clone cannot tell."""
+        commit = LINT_RE.match(v["fields"]["LINT"]).group(1) if v["done"] and not self.shallow else ""
+        if commit and git(["cat-file", "-e", commit + "^{commit}"], self.root).returncode:
+            return f"LINT names the commit {commit}, which this repository does not have"
+        return ""
+
     def reports_elsewhere(self, here, n):
         """The reports with a number above N that only other branches have (HERE are the ones of this tree), the oldest
-        first, each with its 'ref'."""
+        first, each with its 'ref'. One counts where a pull request with its log could be merged: it names a commit that
+        exists, and its log keeps the reports of this tree up to the last accepted one."""
         if not (self.in_git and self.check_branches):
             return []
         rem = os.environ.get("REMOTE", "origin")
         refs = git(["for-each-ref", "--format=%(refname:short)", f"refs/remotes/{rem}/"], self.root)
         prefix = git(["rev-parse", "--show-prefix"], self.root).stdout.decode().strip()
-        known, found = {(v["n"], v["date"]) for v in here}, []
+        known, found = {(v["n"], v["date"]) for v in here}, {}
+        kept = {v["text"] for v in here[:1 + max((i for i, v in enumerate(here) if v["done"]), default=-1)]}
         for ref in refs.stdout.decode().split():
             if ref.endswith("/HEAD") or ref == rem:
                 continue
             o = git(["show", f"{ref}:{prefix}{CHECK_LOG}"], self.root)
-            for raw in self.parse_check_runs(o.stdout.decode("utf-8", "replace")):
+            raws = self.parse_check_runs(o.stdout.decode("utf-8", "replace"))
+            whole = kept <= {raw["text"].rstrip() for raw in raws}
+            for raw in raws:
                 v = self.validate_run(raw, ref, report=False)
-                if v and v["n"] > n and (v["n"], v["date"]) not in known:
-                    known.add((v["n"], v["date"]))
-                    found.append({**v, "ref": ref})
-        return sorted(found, key=lambda v: v["date"])
+                one = v and (v["n"], v["date"])
+                if not v or v["n"] <= n or one in known or one in found and (found[one]["done"] or not v["done"]):
+                    continue
+                wrong = "" if not v["done"] else self.unknown_commit(v) if whole else \
+                    "the log of its branch changes or leaves out a report that is accepted here"
+                if wrong:
+                    v = {**v, "done": False, "lacks": [("WARN", "CHECK_NOT_ACCEPTED", wrong)]}
+                found[one] = {**v, "ref": ref}
+        return sorted(found.values(), key=lambda v: v["date"])
 
     def new_reports(self, runs):
         """The log is append-only: the reports of the base stay as they are, in their order. Returns the reports after
-        them."""
-        old = self.parse_check_runs(self.base.text(CHECK_LOG))
+        them, and those that stand in the place of another one."""
+        old, changed = self.parse_check_runs(self.base.text(CHECK_LOG)), []
         for i, was in enumerate(old):
             if i < len(runs) and runs[i]["text"].rstrip() == was["text"].rstrip():
                 continue
@@ -1597,10 +1620,11 @@ class Checker:
                 self.E("CHECK_LOG_REWRITTEN", f"CHECK_LOG: '{was['header'][:60]}' of the base is changed, moved or "
                                               "gone. Put it back as it was; a new check gets a new report below it")
                 break
-        return runs[len(old):]
+            changed += runs[i:i + 1]
+        return runs[len(old):], changed
 
     def check_new_report(self, run, v):
-        """A report that the base does not have was written on the day of its check, and names a commit that exists."""
+        """A report that the base does not have was written on the day of its check."""
         tree = self.snap.kind.startswith("tree:")
         commits = f"{self.base.kind[5:]}..{self.snap.kind[5:] if tree else 'HEAD'}"
         head = " | ".join(run["header"].split(" | ")[:2])
@@ -1612,11 +1636,6 @@ class Checker:
             self.E("CHECK_LOG_BACKDATED", f"CHECK_LOG: {self.name_run(v)}, was written {late:.1f} days later. A report "
                                           "has the time of its check and is written within a day; a check that was "
                                           "missed stays missed")
-        if v["done"]:
-            commit = LINT_RE.match(v["fields"]["LINT"]).group(1)
-            if git(["cat-file", "-e", commit + "^{commit}"], self.root).returncode:
-                self.E("CHECK_LOG_SCHEMA", f"CHECK_LOG line {run['line']}: LINT names the commit {commit}, which this "
-                                           "repository does not have")
 
     def check_log(self):
         t = self.snap.text(CHECK_LOG)
@@ -1626,20 +1645,21 @@ class Checker:
         # records that the base does not have at all came with their log from elsewhere: nothing here can tell how it
         # was written, so the newest report is looked at as it is without a base
         known = self.base is not None and any(self.base.text(name) is not None for name in (CONFIG, CHECK_LOG))
-        new = self.new_reports(raws) if known else raws[-1:]
+        new, changed = self.new_reports(raws) if known else (raws[-1:], [])
         for raw in raws:
             v = self.validate_run(raw, "CHECK_LOG")
             if not v:
                 continue
             runs.append(v)
-            if not any(raw is one for one in new):
-                continue
-            for sev, code, what in v["lacks"]:
+            is_new = any(raw is one for one in new)
+            for sev, code, what in v["lacks"] * is_new:
                 self.f.add(sev, code, f"CHECK_LOG line {raw['line']}: run #{v['n']} says COMPLETE and does not count: "
                                       f"{what}" + ("" if known else
                                                    ". If it is already merged, leave it and log a new check"))
-            if known and not self.shallow:
+            if is_new and known and not self.shallow:
                 self.check_new_report(raw, v)
+            if known and (is_new or any(raw is one for one in changed)) and self.unknown_commit(v):
+                self.E("CHECK_LOG_SCHEMA", f"CHECK_LOG line {raw['line']}: {self.unknown_commit(v)}")
         for a, b in zip(runs, runs[1:]):
             if b["n"] != a["n"] + 1:
                 self.E("CHECK_LOG_SCHEMA", f"CHECK_LOG: run #{b['n']} follows run #{a['n']} (numbers must "
@@ -1668,19 +1688,26 @@ class Checker:
             self.f.add("INFO", "LATER_REPORTS", f"not accepted{which}: " + "; ".join(
                 f"{self.name_run(v)}, {v['result']}" + "".join(f", but {what}" for _, _, what in v["lacks"])
                 + (f", waiting on {v['ref']}" if "ref" in v else "") for v in later[-5:]))
-        # a complete report that waits for its merge puts the error off for the days that a check is good for
-        pending = [v for v in waiting if v["done"] and (self.today - v["date"].date()).days <= CADENCE_DAYS]
-        waits = pending and f"run #{pending[-1]['n']} (NEXT {pending[-1]['next']}) is on {pending[-1]['ref']}, " \
-                            f"waiting for merge. That counts until {pending[-1]['next']}"
+        # a complete report that waits for its merge puts the error off for the days that a check is good for. The ones
+        # that wait behind it add nothing, and WAIT_DAYS after the last accepted check none of them helps any more
+        ready, waits = [v for v in waiting if v["done"]], ""
+        if ready:
+            last_day = (best["date"] if best else start or self.now).date() + dt.timedelta(days=WAIT_DAYS)
+            until = min(ready[0]["next"], last_day)
+            if self.today <= until:
+                waits = f"run #{ready[-1]['n']} (NEXT {ready[-1]['next']}) is on {ready[-1]['ref']}, waiting for " \
+                        f"merge. That counts until {until}"
         refused = "".join(f"Run #{v['n']} does not count: {'; '.join(what for _, _, what in v['lacks'])}. "
                           for v in [v for v in later if v["lacks"]][-1:])
-        do_it = refused + "Do the check now, or have it done: records/ops/THREE_DAY_CHECK.md says how"
+        do_it = refused + (f"Merge run #{ready[-1]['n']}, which waits on {ready[-1]['ref']}"
+                           if ready and (self.today - ready[-1]["next"]).days <= 1 else
+                           "Do the check now, or have it done: records/ops/THREE_DAY_CHECK.md says how")
         if best is None:
             if start is None:
                 self.W("CHECK_LOG_NONE", "CHECK_LOG: no scheduled check has run yet" if not runs else
                        "CHECK_LOG: the reports of a legacy repository are not accepted as checks")
             elif (self.now - start).days > 3:
-                if pending:
+                if waits:
                     self.W("CHECK_LOG_PENDING", f"CHECK_LOG: no completed check accepted here yet; {waits}")
                 else:
                     self.E("CHECK_LOG_NONE", f"CHECK_LOG: no scheduled check was accepted since initialization "
@@ -1688,7 +1715,7 @@ class Checker:
             return
         late = (self.today - best["next"]).days
         if late > 1:
-            if pending:
+            if waits:
                 self.W("CHECK_LOG_PENDING", f"CHECK_LOG: this tree's last report (run #{best['n']}) is stale, but "
                                             f"{waits}")
             else:
@@ -1701,8 +1728,8 @@ class Checker:
                                    ("UNPROVEN", set(self.ledger_rows), "ledger"),
                                    ("PENDING DECISIONS", self.question_ids, "question")):
             val = run["fields"].get(field, "")
-            for tok in re.findall(r"\b[A-Z][A-Z0-9]*-[A-Z]?\d+\b", val):
-                if tok not in known:
+            for tok, start in re.findall(r"\b(([A-Z][A-Z0-9]*-[A-Z]?\d+)(?:-[A-Za-z0-9]+)*)\b", val):
+                if tok not in known and start not in known:  # "RK-99-1", and also "RK-01-as before"
                     self.E("ORPHAN_REFERENCE", f"CHECK_LOG run #{run['n']}: {field} names {tok}, which is not in "
                                                f"any {what} record")
 
@@ -1759,7 +1786,7 @@ class Checker:
     # -- 9. secrets, checksums, history, cross-branch IDs
     def check_secrets(self):
         for p in self.snap.files():
-            if not p.startswith(R + "/") or p.rsplit("/", 1)[-1] in SECRET_SCAN_SKIP:
+            if not p.startswith(R + "/") or p in SECRET_SCAN_SKIP:
                 continue
             t = self.snap.text(p)
             if t is None:

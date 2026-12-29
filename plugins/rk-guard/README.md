@@ -15,9 +15,11 @@ claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-s
 ```
 On claude.ai, upload the ZIP of a release (**Plugins**, then **Add > Upload plugin**). Use one of the two ways, not both.
 
-It needs Claude Code 2.1.330 or later and Python 3.8 or later, and on Windows also Git for Windows. **It works in every
-repository, also in those without records.** What it refuses there, how to switch it off for one project, how to update
-it and what you can set: [INSTALL.md](https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/INSTALL.md).
+It needs Claude Code 2.1.330 or later and Python 3.8 or later, on macOS or Linux.
+[Windows isn't supported yet](https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/COMPATIBILITY.md#windows).
+**It works in every repository, also in those without records.** What it refuses there, how to switch it off for one
+project, how to update it and what you can set:
+[INSTALL.md](https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/INSTALL.md).
 
 ## What's Inside
 - `.claude-plugin/plugin.json` — Plugin metadata (`version: 1.0.3`, `engines.claude-code: >=2.1.330`).

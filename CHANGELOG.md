@@ -42,8 +42,10 @@ Windows to start the hooks.
   `git push ... main` and `gh pr merge` in the text, so `sh -c "..."`, a full path, `git push` with `main` checked out,
   `git push -uf`, a push setting or alias, `gh api .../merge` and `curl` passed, and an `echo` or a commit message that
   only mentioned a push was blocked. Two new parts of the hook, `rk_shell.py` and `rk_git.py`, find the commands that a
-  call really runs and what they push, merge or change. A push whose branch the text leaves open is blocked, and the
-  message says how to write it. Without the two files, or when one is damaged, such a call is refused
+  call really runs and what they push, merge or change. GitHub's newer request that merges in the background
+  (`.../merge-async`) counts too. A push whose branch the text leaves open is blocked, and the message says how to write
+  it. Without the two files, or when one is damaged, such a call is refused. `rm -rf /` is blocked in other spellings
+  too, such as `rm -r -f /` and `cd / && rm -rf *`
   ([what it does not see](docs/LIMITATIONS.md#one-way-doors-reg-067)).
 - **Commits in other spellings get the records checks too** (`REG-058`): the hook looked for `git commit` at the start
   of a command in the root folder and checked the staged files. A commit with `git -C`, by a full path or from a
@@ -51,11 +53,13 @@ Windows to start the hooks.
   staged and then deleted from the folder passed; and without `privacy_check.py` that check was left out without a word.
   A new part of the hook, `rk_commit.py`, now finds the commits of a call, has git build the files that it will hold,
   and runs the checks on them. What the text leaves open is refused, and the message says how to write it. So a commit
-  no longer runs behind a command that may change files, such as a test run or `refresh_sums.sh`: it needs a call of its
-  own ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that
+  no longer runs behind a command that may change files, such as a test run or `refresh_sums.sh`, or behind a git
+  setting that starts a program it does not know: it needs a call of its own
+  ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that
   failed. It was cut after 200 characters, often in the middle of what to do.
-- **The privacy check reads every file** (`REG-058`): the starter's `privacy_check.py` skipped the search for secrets in
-  any file named like one of its tools (`rk_validate.py`, `check_records.sh`, ...), in any folder.
+- **The search for secrets reads every file** (`REG-058`): the starter's `privacy_check.py` and its validator skipped any
+  file named like one of the tools (`rk_validate.py`, `check_records.sh`, ...), in any folder. Now only the validator
+  leaves some out: the tools themselves.
 - **One rule for question ids in every tool** (`REG-066`): four places said what a question id is, and they disagreed.
   The gate on messages to worker threads did not see `UI2-Q1`, `A-Q1` or `Q-01`, and it saw no id at the start of a line,
   so a list of answers to two workstreams, one per line, reached one worker. `route_answer.py` wrote ids that
@@ -67,7 +71,7 @@ Windows to start the hooks.
 - **A workstream's folder counts without a slash behind it** (`REG-073`): the gate on messages to worker threads and
   the lock of a thread that is bound to one workstream looked for `records/workstreams/<slug>/` in the JSON text of the
   call. A message that named two folders without the slash passed, and so did a search in the folder of another
-  workstream and a path with backslashes.
+  workstream and a path with backslashes or `..`.
 - **After a compaction, changes wait until the records are read again** (`REG-059`): only the editing tools and messages
   to the owner waited. A shell command, a connector, a new agent and the other agents of the session could go on changing
   things. Now every call that may change something waits, in every agent, until the skills are loaded and the records read
@@ -113,9 +117,10 @@ Windows to start the hooks.
 - **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing
   showed it. The build is the SHA-256 of a list of the files that decide what the plugin does. The hook tells it to
   Claude at the start of a session, and `rk_guard.py --compat` prints it. A release carries the list as `FILES.sha256`,
-  so a copy names the files that were changed since. `tools/check_installed.py` compares all copies on a computer with
-  the ZIP of a release and runs nothing of them. `tools/verify_release.py` refuses a ZIP without a true list and can
-  check an old release against its tag ([what this proves](docs/LIMITATIONS.md#which-build-is-installed-reg-064)).
+  so a copy names the files that were changed since. `tools/check_installed.py` compares the copies that Claude Code keeps
+  on a computer with the ZIP of a release and runs nothing of them. `tools/verify_release.py` refuses a ZIP without a
+  true list and can check an old release against its tag
+  ([what this proves](docs/LIMITATIONS.md#which-build-is-installed-reg-064)).
 - **The recorded test results name their build** (`REG-069`): after a change of the plugin the old record still passed
   `--check` as long as the tests kept their names. The record now names the version and the build, and one of another
   build is refused. One recording is enough; it took two.
@@ -137,9 +142,10 @@ Windows to start the hooks.
   branch that nobody merged or a deleted log kept an overdue check quiet, and reports could be changed, or added later
   with the dates of missed days. Now a placeholder counts as `NONE`, and `BY HAND` is an answer for people without
   scheduled tasks. A report counts when its `LINT:` line names the version and the commit that passed and its `NEXT:` is
-  three days after the check. A report that waits in a pull request counts for three days, the log is append-only, and a
-  report is written within a day of its check. The result shows what is scheduled, the last accepted check, later attempts
-  and the delay. `rk_validate.py due` says whether a check has to run, so a daily task does not come a day late, and a
+  three days after the check. A report that waits in a pull request counts for three days, however many wait behind it,
+  and only when it could be merged: its commit exists, and its log keeps the accepted reports. The log is append-only,
+  and a report is written within a day of its check. The result shows what is scheduled, the last accepted check, later
+  attempts and the delay. `rk_validate.py due` says whether a check has to run, so a daily task does not come a day late, and a
   check that failed is repeated the next day. The reports of 1.0.3 do not say what passed, so after the update rk-guard
   refuses the commits of a repository in use until it has one check in the new form
   ([how to update](docs/INSTALL.md#update-a-records-repository),
@@ -148,8 +154,10 @@ Windows to start the hooks.
   reviewed file and two pages that could not be reached, because evidence that cannot be looked up offline is only
   reported as `UNKNOWN`. `check_records.sh --strict` now fails for each finished item with such evidence. For an item with
   parts (`[A1]`, `[A2]`), the `review_note` says which of them the evidence shows (`covers: A1,A2`), and every part needs
-  evidence that was looked up. The scheduled check runs it and lists the items on the new line `UNPROVEN:` of its report.
-  Without `--strict` the result stays as it was ([what counts](docs/LIMITATIONS.md#proof-of-finished-items-reg-063)).
+  evidence that was looked up. A path that leads out of the repository (`../`) names no file any more. The scheduled check
+  runs it and lists the items on the new line `UNPROVEN:` of its report, where an id of three parts (`RK-99-1`) is read as
+  a whole. Without `--strict` the result stays as it was
+  ([what counts](docs/LIMITATIONS.md#proof-of-finished-items-reg-063)).
 - **The same files on Windows** (`REG-075`, `REG-076`): Git for Windows writes other line ends into text files by default.
   An installed copy was not the released one there, and a clone of a records repository failed its own checks. This
   repository and the starter now have a `.gitattributes` that prevents it. A records repository that was made earlier gets
@@ -158,8 +166,16 @@ Windows to start the hooks.
   a computer that has Python under another name, or none, every tool call was refused with the raw error
   `Executable not found in $PATH: "python3"`. A small script now looks for Python 3.8 or later under the names `python3`,
   `python` and `py -3`. When it finds none, the refusal says so and names both ways out: install Python, or switch the
-  plugin off. The hook runs from a compiled copy, so a call takes about half the processor time. On Windows, Claude Code
-  needs Git for Windows to start the hooks ([how they start](docs/LIMITATIONS.md#how-the-hooks-start-reg-065)).
+  plugin off. The hook runs from a compiled copy, so a call takes about half the processor time
+  ([how the hooks start](docs/LIMITATIONS.md#how-the-hooks-start-reg-065)).
+- **Windows: tried in part, and not supported yet** (`REG-065`, `REG-067`): Claude Code usually gives its commands to
+  PowerShell there, and rk-guard reads only commands for Bash. The guides say so now. What goes through Bash was tried on a
+  Windows computer of GitHub. Folders are followed there in every spelling (`C:\w`, `C:/w`, `/c/w`). And a refused message
+  with a curly quotation mark or an emoji ended in an error of Python, because the hook read it in another character set; it
+  now reads UTF-8 on every computer ([what was tried](docs/COMPATIBILITY.md#windows)).
+- **Half an emoji no longer lets a reply out** (`REG-065`): a text that was cut inside of an emoji holds a sign that no file
+  can hold. The hook stopped with an error when it wrote its notes about such a text. So a final reply that it should
+  refuse went out, and another message was held back without a reason. Now both are refused like any other.
 - **The guides say what the plugin does in your other projects, and tests keep them true** (`REG-065`):
   `docs/INSTALL.md` now says what is refused in every repository, how to switch the plugin off for one project, what it
   needs, which settings it has and how to update a records repository. One list in the code says how strict each check is.
@@ -186,9 +202,10 @@ Windows to start the hooks.
 
 ### Changed
 - **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
-  branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments and Actions
-  permissions. The owner makes them on GitHub's own pages. GitHub connector tools and shells behind a connector follow
-  the same rules as Bash.
+  branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, and the
+  permissions and policies of Actions. The owner makes them on GitHub's own pages. GitHub connector tools and shells
+  behind a connector follow the same rules as Bash, however a connector spells the tool's name: `merge_pull_request`,
+  `mergePullRequest` or `GITHUB_MERGE_A_PULL_REQUEST`.
 - **Every tool call starts the hook** (`REG-059`): tools without a gate started none before. The hook looks whether a
   recovery is open and ends at once when none is. The owner's prompt is a new event of the hook (`UserPromptSubmit`): it
   only looks for "release recovery" while a recovery is open, and keeps nothing of the text.

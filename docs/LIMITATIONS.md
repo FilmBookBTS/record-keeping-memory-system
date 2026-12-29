@@ -45,7 +45,7 @@ mean that nothing gets past: the sections below say for each check what it does 
 | Nothing is kept only in a chat or a summary, and a worker acts only on its own approved part | **guidance** | The `record-keeping` skill, the project instructions, `REVIEW.md` | |
 | Everything, in a chat with only the skills of `chat-edition/` | **guidance** | No hook runs there | |
 | The hook in [ordinary Claude chats](COMPATIBILITY.md#ordinary-claude-chats) | **unverified** | Accounts with the unified Claude experience | |
-| The hook on [Windows](COMPATIBILITY.md#python-and-operating-systems) | **unverified** | It needs Git for Windows or WSL | |
+| The hook on [Windows](COMPATIBILITY.md#windows) | **experimental** | Not supported yet: it does not read commands for PowerShell | |
 | The context of a worker thread holds nothing of another workstream | **unverified** | [The host puts it together](#the-go-protocol-what-is-and-is-not-isolated-codex-35), and no hook sees it | |
 | Codex CLI | **experimental** | [What is known](COMPATIBILITY.md) | |
 
@@ -147,8 +147,9 @@ the owner, repository and number. A very long answer that the host cuts off is n
   "CI is green on PR 1 (`failed: 0`)". Fields on lines of their own are not read.
 - A short repository name means the folder's own repository when the names match. Without a checkout, any repository
   with that name that was read counts, so name the owner when a fork exists.
-- Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com` and connector tools. A
-  script that writes to GitHub in another way does not make earlier reads stale.
+- Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com`, and connector tools that
+  have GitHub in their name or get an owner and a repository as input. A script that writes to GitHub in another way does
+  not make earlier reads stale.
 - "CI is green" means that every check run listed for the head commit succeeded. A skipped run counts as not
   proven, `commits/NAME/check-runs` counts for an unnamed "CI" only when NAME is `main`, `master` or a branch that was
   read, and not when a read of that branch shows another commit (or came later and the check runs were read without
@@ -176,8 +177,9 @@ final reply is refused, Claude is asked to write the whole reply again, because 
 the statement or question that they stand in or right behind, and for no other one: "The launch is still open (not
 checked yet)." or "The launch is still open. Not checked yet." They may say where or with whom nothing was checked, as
 in "Not checked yet against any live system." A bracket behind a question belongs to it: "Which colour? (Q1), not
-checked yet." A row of a table counts as one statement, and a heading goes by the list or the paragraph below it. The
-refusal quotes each statement that is left. For claims about live systems the words count
+checked yet." Behind a full stop it is a sentence of its own. A row of a table counts as one statement, and a heading
+goes by the list or the paragraph below it. A line that says something itself is no heading, also in bold letters or
+with a colon at its end. The refusal quotes each statement that is left. For claims about live systems the words count
 [only in the same clause](#live-state-claims-reg-055), and the refusal does not suggest them: it asks for a read of the
 system or, where that is not possible, for a sentence that says so.
 
@@ -186,9 +188,10 @@ system or, where that is not possible, for a sentence that says so.
 - In front of a statement ("Not checked yet: the launch is still open"), on another line and in a heading above a list
   the words excuse nothing. The sentence behind a statement counts only when it says nothing else, apart from where or
   with whom. "I have not checked yet whether that is still true." and "Not checked yet, sorry." do not count.
-- Of two statements joined by "and" the words excuse the one right before them. Say them in each.
+- Of two statements joined by "and" or ", and" the words excuse the one right before them. Say them in each.
 - It goes by wording, so a rare sentence is misread. "Current status: ST-04: done, ST-05 (not checked yet)." passes
-  as a whole, and "The next step, should I publish the site? Not checked yet." is refused.
+  as a whole, and so does "Current status: shipped, and the banner failed (not checked yet)." "The next step, should I
+  publish the site? Not checked yet." is refused.
 - When the words occur in a reply, quoted lines (`>`) and code are not looked at.
 - "Already done", "marked done" and "completed" switch the check for finished items off for the sentence they stand in.
   "SH-01 was completed, please finish it again" passes.
@@ -200,16 +203,18 @@ system or, where that is not possible, for a sentence that says so.
 The hook reads the command of a `Bash` or `Monitor` call the way a shell does and judges every command in it: in
 `sh -c`, `eval`, functions, loops, `$(...)`, here-documents, `xargs`, `find -exec`, git aliases, and variables whose
 value stands in the text. Text that nothing runs, such as a commit message or an `echo`, does not count. When a push does not
-say which branch it pushes, the hook asks git for the current branch and for the push settings. The input of GitHub
-connector tools is judged by the same rules.
+say which branch it pushes, the hook asks git for the current branch and for the push settings. The GitHub tools of a
+connector are judged by the same rules, by their name and their input. The usual spellings of a name count:
+`merge_pull_request`, `mergePullRequest`, `GITHUB_MERGE_A_PULL_REQUEST`.
 
 | Step | Without the owner's go | With `RK_OWNER_GO=1` in the hook's own environment |
 |---|---|---|
 | A push that reaches `main` or `master`, or a write to them through the GitHub API | blocked | allowed |
 | A force push, to any branch | blocked | allowed |
-| A merge on GitHub: `gh pr merge`, auto-merge, the REST and GraphQL calls | blocked | allowed |
-| A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, Actions permissions | blocked | blocked: the owner does it on GitHub's own pages |
+| A merge on GitHub: `gh pr merge`, auto-merge, the REST calls (`merge`, `merge-async`) and the GraphQL calls | blocked | allowed |
+| A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, permissions and policies of Actions | blocked | blocked: the owner does it on GitHub's own pages |
 | One of these that the text leaves open, such as `git push origin $BRANCH` | blocked, and the message says how to write it | allowed, except for the settings |
+| `rm -r` of the top folder of the computer or of all that is in it | blocked | blocked |
 
 **It applies in every repository**, also in one without records, wherever the plugin is installed. A setting in the
 command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
@@ -221,13 +226,18 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 - A command that comes out of a `$(...)` which may print nothing or stop half-way:
   `bash -c "$(test -f x && echo 'git push origin main')"`, or one that `set -e` or `set -u` ends early.
 - Aliases, functions and variables from the start files of your own shell, and aliases defined in `gh`.
-- Claude Code's `PowerShell` tool on Windows. Without Git Bash the hooks cannot start there at all
-  ([how the hooks start](#how-the-hooks-start-reg-065)).
+- Another program with the name `git`, `gh` or `curl`, such as one in a folder that a changed `PATH` puts first.
+- A new branch or tag through the GitHub API whose name the text leaves open. GitHub creates only names that are not
+  there yet, so it cannot change `main`.
+- Claude Code's `PowerShell` tool, which Claude usually takes on Windows. So
+  [Windows isn't supported yet](COMPATIBILITY.md#windows).
 - A program that pushes by itself (`jj git push`, a release tool), and command strings given to a program it does not
   know (`parallel`, `tmux send-keys`).
 - `git $COMMAND`, `gh $COMMAND` and `curl $URL` when nothing else in the call says what they do.
 - Pushes inside submodules that `git push --recurse-submodules=on-demand` starts.
-- Secrets, variables, releases and Pages, and the tools of other hosts (`glab mr merge`).
+- Secrets, variables, releases and Pages, switching a workflow off, letting a waiting deployment go on, which teams of an
+  organization may use a repository, and the tools of other hosts (`glab mr merge`).
+- What GitHub adds later. The requests were compared with GitHub's own list on 2026-12-29.
 - A web browser, and anything that runs outside Claude.
 - Who wrote the go. `RK_OWNER_GO` in `env` of a settings file counts: in your own `~/.claude/settings.json` and in a file
   of the project (`.claude/settings.local.json`, `.claude/settings.json`), also when that file came with the clone of
@@ -238,6 +248,8 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
   of a repository that you did not write.
 - For a shell on another machine behind a connector: which branch is checked out there, and its push settings. A push
   has to name its branch there.
+- A connector's tool whose name does not say what it does, one that runs other tools named in its input, and one that
+  runs git by itself (`git_push`).
 
 **What it blocks although nothing would happen**: a push that git itself would refuse, `--dry-run`, and text that the
 reader cannot follow (an open quote, `select`, `coproc`) when its words name a push or a merge.
@@ -259,6 +271,7 @@ on the files in the folder.
 | The records or the privacy check fails, or does not finish within 20 seconds | blocks |
 | `rk-config.json`, `privacy_check.py` or the validator is missing, or the commit would take one of the first two out of the repository | blocks |
 | Another command runs before it in the same call and may change a file: a test run, a script, `sed -i`, `git pull`, a redirect into the repository | blocks: run the commit in a call of its own |
+| A git setting in the same call starts a program that rk-guard does not know: `core.sshCommand`, `GIT_EDITOR`, a credential helper, a filter | blocks |
 | The text does not say which files it holds (`git commit $FILES`, `-p`), or which repository it goes to while records are near (`git -C "$DIR" commit`) | blocks, and the message says how to write it |
 | Commands that change no file run before it: reading and searching, `git add`, `git status`, `git diff`, `git fetch`, `git push`, a new branch, the records checks themselves | checks the commit |
 | It goes to a repository without records | leaves it alone |
@@ -270,7 +283,7 @@ So `bash records/tools/refresh_sums.sh && git add -A && git commit -m "..."` tak
 
 - Commits that other git commands make: `merge`, `rebase`, `cherry-pick`, `revert`, `am` and `pull`.
 - Commits by a script file, by another program, through the GitHub API or a connector, and in a shell on another machine.
-- What the git hooks of the repository change in a commit.
+- What the git hooks of the repository change in a commit, and the programs that its own settings start.
 - Records in a folder beside the one that the commit starts in. It looks in that folder, in the folder of the shell and of
   the session, and in every folder above them.
 - Records that the same call only just creates, such as the first commit after `cp -r .../records .`.
@@ -302,7 +315,7 @@ pull request's own copies and their tests. So a pull request cannot make records
 - **What did not run is named.** A `COVERAGE` line stands for checks that a run left out: `NO_BASE` when there is nothing to
   compare with, `OTHER_BRANCHES` without a Git repository or when they are switched off, `COMMITTED_FILES` when Git cannot
   list its files, `NO_RECORDS` when the privacy check runs outside the root of the records repository, and on GitHub a
-  tool that `main` does not have yet. The other tools refuse to run outside that root.
+  tool that `main` does not have yet. `check_records.sh` and `rk_validate.py` refuse to run outside that root.
 
 **What it does not do.**
 
@@ -335,8 +348,10 @@ last accepted check (`LAST_CHECK`), what was tried after it (`LATER_REPORTS`) an
   `rk_validate.py` that passed and the commit it looked at, and when its `NEXT:` date is three days after the check.
 - **Up to five days can lie between two accepted checks** before anything fails, because the day after the due date is
   free. So this is no proof of a check every 72 hours.
-- **A report that waits in an open pull request** turns the error into a warning, until three days after its check. The
-  validator sees the branches that the clone has fetched from `origin`.
+- **A report that waits in an open pull request** turns the error into a warning, until three days after its check. More
+  reports that wait behind it add nothing, and two weeks after the last accepted one it is over. The commit that a
+  report names has to exist, and its branch has to keep the accepted reports. The validator sees the branches that the
+  clone has fetched from `origin`, so delete the branch when you close its pull request without merging it.
 - **Reports stay as they are.** Compared with `main`, a report that is changed, moved or gone fails, and so does a new one
   that was written more than a day after its time.
 - **Nobody is locked out.** An old report that breaks a rule is no error, it only does not count. A new check ends the
@@ -367,7 +382,8 @@ that the records can be checked without a network. With `--strict` it fails for 
 and says what is missing. The scheduled check runs it and lists the items in its report (`UNPROVEN:`). Nothing else uses
 it, so such an item never blocks a commit or a pull request.
 
-- **What counts.** A file or a section that is still as it was when it was reviewed, and a commit that the clone has.
+- **What counts.** A file of the repository, or a section of one, that is still as it was when it was reviewed, and a
+  commit that the clone has.
   Every row of the item has to count, except retired ones.
 - **What does not count.** A web page, a note (kind `manual`, also one with the owner's word), a commit that the clone does
   not have, and evidence that only the ledger row names. A `review_note` cannot turn one of them into proof.
@@ -445,7 +461,9 @@ plain text before a tool call is invisible to the hook: no call waits for it, an
 **One compaction, one recovery** (`REG-071`). What is loaded or read while a compaction still runs counts: in the
 sessions that were looked at, Claude Code kept those messages word for word. It does not promise that in writing, and
 another version may do it differently. When the hook did not see a compaction begin in the last 15 minutes, it asks for
-everything and says why. The longest of 115 compactions that were measured took six and a half minutes.
+everything and says why. Of 145 compactions that were measured, the longest took less than ten minutes from its first
+signal to its last. Claude Code can write the summary ahead, while the work goes on, so a session that rests in between
+can take longer. Everything is asked for again then.
 
 **What it does not see.**
 
@@ -504,9 +522,9 @@ Claude Code gives the hook 25 seconds. When they are over it stops the hook and 
 **What it does not do.**
 
 - On Windows, Claude Code starts hooks with the shell of Git for Windows, and with PowerShell when that is missing
-  ([its documentation](https://code.claude.com/docs/en/hooks), read on 2026-12-28). PowerShell has no `sh`, so every tool
-  call should be refused there, with an error of PowerShell and not with the explanation above. None of it was tried on
-  Windows.
+  ([its documentation](https://code.claude.com/docs/en/hooks), read on 2026-12-28). With Git for Windows they started
+  ([what was tried](COMPATIBILITY.md#windows)). PowerShell has no `sh`, so without it every tool call should be refused, with
+  an error of PowerShell and not with the explanation above. That was not tried.
 - `RK_GUARD_MODE=off` and `observe` also switch off the refusal without Python.
 - Python runs a compiled copy of the hook from `hooks/__pycache__/`. It compiles again when the time or the size of the
   file is another one, so a file that was changed and has the old time and the old size runs in its old form. The check

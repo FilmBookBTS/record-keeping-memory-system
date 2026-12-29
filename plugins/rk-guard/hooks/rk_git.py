@@ -57,6 +57,7 @@ _PUSH_LONG = tuple("--" + name for name in (
     "ipv6 verbose quiet repo stdin remote").split())
 _PUSH_VALUED = frozenset("-o --push-option --repo --receive-pack --exec --recurse-submodules --remote".split())
 _SUBTREE_VALUED = frozenset("-P --prefix -m --message -b --branch --annotate --onto".split())
+_TELLS = ("--create", "--force-create", "--force", "--move", "--copy", "--track", "--set-upstream-to")
 _GIT_ENV = re.compile(r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|NAMESPACE|CONFIG_\w+)|HOME|XDG_CONFIG_HOME")
 _ASKED = (r"^(alias\..*|push\.default|remote\.pushdefault|remote\..*\.(push|mirror|url)"
           r"|branch\..*\.(merge|remote|pushremote)|branch\.autosetupmerge)$")
@@ -75,8 +76,10 @@ _CREATE_VALUED = frozenset("-s --source -d --description -h --homepage -t --team
 _CURL_VALUED = frozenset((
     "-A -b -c -C -d -D -e -E -F -H -K -m -o -P -Q -r -t -T -u -U -w -x -X -y -Y -z --request --data --data-raw "
     "--data-ascii --data-binary --data-urlencode --json --form --form-string --upload-file --url --header --user "
-    "--output --config --user-agent --cookie --cookie-jar --max-time --connect-timeout --retry --retry-delay "
-    "--retry-max-time --proxy --referer --write-out --cacert --cert --key --resolve --dump-header --range").split())
+    "--output --config --variable --user-agent --cookie --cookie-jar --max-time --connect-timeout --retry "
+    "--retry-delay --retry-max-time --proxy --referer --write-out --cacert --cert --key --resolve --dump-header "
+    "--range").split())
+_CURL_SETS = re.compile(r"(\\[{}\[\]]|\{(?:\\.|[^\\{}\[\]])+\}|\[[\w\0]+-[\w\0]+(?::[\d\0]+)?\])", re.S)
 _CURL_DATA = ("-d", "--data", "--data-raw", "--data-ascii", "--data-binary", "--data-urlencode", "--json")
 _WGET_VALUED = frozenset("-a -A -B -D -e -i -I -l -o -O -P -Q -R -t -T -U -w -X --method --body-data --body-file "
                          "--post-data --post-file --header --output-document --user-agent".split())
@@ -91,20 +94,24 @@ _SETTINGS = (
     ("POST PUT PATCH DELETE", "branches/>/protection"), ("POST PUT PATCH DELETE", "branches/>/protection/>"),
     ("POST PUT PATCH DELETE", "rulesets"), ("POST PUT PATCH DELETE", "rulesets/*"),
     ("PUT PATCH POST DELETE", "actions/permissions"), ("PUT PATCH POST DELETE", "actions/permissions/>"),
+    ("POST PUT PATCH DELETE", "actions/policies"), ("POST PUT PATCH DELETE", "actions/policies/*"),
     ("PUT DELETE", "environments/*"), ("PUT DELETE", "environments/*/*"),  # the name can hold a /
     ("POST", "environments/>/deployment-branch-policies"),
     ("PUT DELETE", "environments/>/deployment-branch-policies/*"),
     ("POST", "environments/>/deployment_protection_rules"),
     ("DELETE", "environments/>/deployment_protection_rules/*"),
-    ("PUT DELETE", "collaborators/*"), ("POST", "keys"), ("DELETE", "keys/*"), ("POST", "hooks"),
+    ("PUT DELETE", "collaborators/*"), ("PATCH DELETE", "invitations/*"),
+    ("POST", "keys"), ("DELETE", "keys/*"), ("POST", "hooks"),
     ("PATCH DELETE", "hooks/*"), ("PATCH", "hooks/*/config"), ("POST", "tags/protection"),
     ("DELETE", "tags/protection/*"), ("PUT DELETE", "immutable-releases"), ("PUT DELETE", "vulnerability-alerts"),
     ("PUT DELETE", "automated-security-fixes"), ("PUT DELETE", "private-vulnerability-reporting"),
 )
 _ORG_SETTINGS = tuple(("POST PUT PATCH DELETE", "orgs/*/" + place) for place in (
-    "rulesets", "rulesets/*", "actions/permissions", "actions/permissions/>"))
-_MERGES = (("PUT POST", "pulls/>/merge"), ("PUT POST", "pulls/>/auto_merge"), ("POST", "merges"))
-_WRITES = (("PUT DELETE", "contents/>"), ("POST", "merge-upstream"), ("PATCH DELETE", "git/refs/heads/>"))
+    "rulesets", "rulesets/*", "actions/permissions", "actions/permissions/>", "actions/policies", "actions/policies/*"))
+_MERGES = (("PUT POST", "pulls/>/merge"), ("PUT POST", "pulls/>/merge-async"), ("PUT POST", "pulls/>/auto_merge"),
+           ("POST", "merges"))
+_WRITES = (("PUT DELETE", "contents/>"), ("POST", "merge-upstream"), ("PATCH DELETE", "git/refs/heads/>"),
+           ("POST", "code-scanning/alerts/>/autofix/commits"))
 _AFTER_NAME = frozenset((
     "pulls merges merge-upstream git contents branches rulesets actions environments collaborators keys hooks tags "
     "transfer immutable-releases vulnerability-alerts automated-security-fixes private-vulnerability-reporting issues "
@@ -150,7 +157,7 @@ def _split(args, valued=frozenset(), long=()):
             others.append(word)
         elif word[1] == "-":
             name, eq, value = word.partition("=")
-            like = [o for o in long if o.startswith(name)]
+            like = [o for o in long if o.startswith(name)] if name != "--" else []
             name = like[0] if len(like) == 1 and name not in long else name
             if not eq and name in valued and i < len(args):
                 value, i = args[i], i + 1
@@ -175,8 +182,29 @@ def _last(got, *names):
 
 def _main(name):
     """2 when a push to NAME reaches main or master, 1 when it may, because a piece of it is not known, else 0."""
-    pattern = re.compile(".*".join(re.escape(piece) for piece in re.split("[*\0]", name)), re.S)
+    pattern = re.compile(".*".join(re.escape(piece) for piece in re.split("[*\0]+", name)), re.S)
     return (1 if UNKNOWN in name else 2) if any(pattern.fullmatch(main) for main in _MAIN) else 0
+
+
+def _addresses(address):
+    """The addresses that curl makes of one: {a,b} and [1-3] stand for several."""
+    out = [""]
+    for k, piece in enumerate(_CURL_SETS.split(address)):
+        if k % 2 and piece[0] == "{":
+            choices = [re.sub(r"\\(.)", r"\1", c, flags=re.S)
+                       for c in re.findall(r"((?:\\.|[^\\,])*),", piece[1:-1] + ",", re.S)]
+        else:
+            choices = [piece] if not k % 2 else [piece[1]] if piece[0] == "\\" else [UNKNOWN]
+        out = [a + b for a in out for b in (choices if len(out) * len(choices) <= 64 else [UNKNOWN])]
+    return out
+
+
+def _named(key, value, name=""):
+    """The texts that KEY has somewhere in the VALUE of a JSON text, or in a field such as input[KEY]."""
+    if isinstance(value, str):
+        return [value] if re.split(r"[\[\]]+", name.rstrip("]"))[-1] == key else []
+    items = value.items() if isinstance(value, dict) else [(name, v) for v in value] if isinstance(value, list) else ()
+    return [text for name, item in items for text in _named(key, item, name)]
 
 
 def _fits(place, route):
@@ -333,7 +361,8 @@ class Call:
 
     def __init__(self, text, folder, env, repos=None):
         here = folder is not None
-        self.text, self.folder, self.env = text, os.path.normpath(folder or "/") if here else None, env
+        self.text, self.env = text, env
+        self.folder = sh.join_folder(None, folder or "/") or os.path.normpath(folder) if here else None
         self.repos, self.zsh = repos or Repos(env, here), repos is not None
         self.makes = _MAKES.search(text) is not None
         self.around = {}       # for a folder that is not there: the one around it that is
@@ -359,7 +388,8 @@ class Call:
         if self.folder is None:
             return False
         calls = [sh.git_call(c) for c in self.script.commands if not c.away]
-        return any(call and (call.sub in ("commit", "commit-tree") or UNKNOWN in call.sub and "commit" in call.rest)
+        return any(call and (call.sub in ("commit", "commit-tree") or sh.may_be(call.sub, "commit")
+                             or UNKNOWN in call.sub and "commit" in call.rest)
                    for call in calls) or self.names_commit() > 0 or not self.script.sure and "commit" in self.text
 
     def commits(self):
@@ -414,7 +444,8 @@ class Call:
             if sh.base_name(command.args[0]) == "gh" and words[:1] == ["repo"]:
                 self.new += self.made(command.folders, words[2:])
             return
-        names, got = _split(call.rest, frozenset(["-u", "--set-upstream-to"] if call.sub == "branch" else ()))
+        names, got = _split(call.rest, frozenset(["-u", "--set-upstream-to"] if call.sub == "branch" else ()),
+                            ("--set-upstream",) if call.sub in ("fetch", "pull") else _TELLS)
         given = {o for o, _ in got}
         folders = self.where(command, call)[0]
         if call.sub in ("clone", "init"):
@@ -660,7 +691,7 @@ class Call:
         if call and not (name == "hub" and call.sub in ("api", "delete")):
             return self.git(command, call)
         first = next((w for w in words if w[:1] != "-"), "")
-        if name in ("gh", "hub") or UNKNOWN in name and first in ("pr", "api", "repo"):
+        if name in ("gh", "hub") or sh.may_be(name, "gh") or UNKNOWN in name and first in ("pr", "api", "repo"):
             return self.gh(command, words, name)
         if name == "curl" or UNKNOWN in name and any("://" in w for w in words):
             return self.curl(command, words)
@@ -731,7 +762,10 @@ class Call:
         return self.request(command, method, address, body)
 
     def curl(self, command, words):
-        doors, i = [], 0
+        doors, i, words = [], 0, list(words)
+        for k, word in enumerate(words):
+            if word.startswith("--expand-"):  # curl puts its own variables into the value: {{name}}
+                words[k:k + 2] = ["--" + word[9:]] + [re.sub(r"\{\{.*?\}\}", UNKNOWN, w) for w in words[k + 1:k + 2]]
         while i <= len(words):
             j = next((k for k in range(i, len(words)) if words[k] in ("--next", "-:")), len(words))
             others, got = _split(words[i:j], _CURL_VALUED)
@@ -751,7 +785,8 @@ class Call:
             else:
                 body = Body(shown=not data and not given & {"-F", "--form", "--form-string"})
             for address in others + [v for o, v in got if o == "--url"]:
-                doors += self.request(command, method, address, body)
+                for one in [address] if given & {"-g", "--globoff"} else _addresses(address):
+                    doors += self.request(command, method, one, body)
         return doors
 
     def wget(self, command, words):
@@ -796,7 +831,7 @@ class Call:
     def request(self, command, method, address, body):
         """The doors of a request to a whole address, scheme and host included."""
         host, _, path = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", address).partition("/")
-        host = host.rpartition("@")[2].partition(":")[0].lower()
+        host = host.rpartition("@")[2].partition(":")[0].lower().rstrip(".")
         query = Body(dict(parse_qsl(address.partition("?")[2].partition("#")[0])))
         path = _path(path)
         if "branch" in query.fields and "branch" not in body.fields:
@@ -809,7 +844,7 @@ class Call:
             host, path = "api.github.com", known.group(1)
         if host == "api.github.com":
             return self.rest(command, method, path, body)
-        merge = re.search(r"(?:^|/)(pulls/[^/]+/merge)$", path)
+        merge = re.search(r"(?:^|/)(pulls/[^/]+/merge(?:-async)?)$", path)
         return self.rest(command, method, "repos/o/r/" + merge.group(1), body) if merge else []
 
     def rest(self, command, method, path, body):
@@ -855,7 +890,7 @@ class Call:
             force = "false" if method == "DELETE" else body.get("force") or "false"
             return pushes(place[len("git/refs/heads/"):], force)
         if write:
-            return pushes(body.get("branch"))
+            return pushes(body.get("target_ref" if "autofix" in write else "branch"))
         if place == "git/refs" and self.allows("POST", method):  # it makes a branch
             return pushes(body.get("ref") or "") if _main(body.get("ref") or "") == 2 else []
         if UNKNOWN not in place or place.rpartition("/")[2] in _HARMLESS:
@@ -878,20 +913,36 @@ class Call:
         doors += [Door("merge", "MERGE", "GraphQL " + name) for name in _GRAPHQL_MERGE.findall(bare)]
         doors += [Door("unknown", "PUSH", "GraphQL " + name) for name in _GRAPHQL_MOVE.findall(bare)]
 
-        def values(pattern):
-            named = [a if not b else body.get(b) or UNKNOWN for a, b in pattern.findall(query)]
-            return named or [UNKNOWN]
+        sent = body.fields.get("variables")
+        sent = _json(sent).fields if isinstance(sent, str) else sent if isinstance(sent, dict) else {}
+        fields = {**body.fields, **sent}
+
+        def values(pattern, key):
+            """The values of KEY in the query, in its variables and in the objects that they hold."""
+            named = [a if not b else fields.get(b) for a, b in pattern.findall(query)] + _named(key, fields)
+            return [value if isinstance(value, str) and value else UNKNOWN for value in named or [UNKNOWN]]
 
         if re.search(r"\bcreateCommitOnBranch\b", bare):
             doors += self.results([(_main(b), False, "GraphQL createCommitOnBranch on " + b)
-                                   for b in values(_GRAPHQL_BRANCH)])
-        if re.search(r"\bcreateRef\b", bare) and any(_main(name) == 2 for name in values(_GRAPHQL_NAME)):
+                                   for b in values(_GRAPHQL_BRANCH, "branchName")])
+        if re.search(r"\bcreateRef\b", bare) and any(_main(name) == 2 for name in values(_GRAPHQL_NAME, "name")):
             doors.append(Door("push", "PUSH", "GraphQL createRef"))
         if not doors and UNKNOWN in bare:
             doors.append(Door("unknown", "SETTINGS", "a GraphQL mutation that the text does not show"))
         return doors
 
     # ---- the whole text
+
+    def wipes(self):
+        """Whether the text deletes everything: rm -r of the top folder, or of all that is in it."""
+        for command in self.script.commands:
+            names, got = _split(command.args[1:], long=("--recursive",))
+            paths = [sh.join_folder(folder, name) or "?" for folder in command.folders for name in names]
+            name = sh.base_name(command.args[0])
+            if (name == "rm" or sh.may_be(name, "rm")) and {"-r", "-R", "--recursive"} & {o for o, _ in got} and any(
+                    not path.strip("/.*") for path in paths):
+                return True
+        return False
 
     def doors(self):
         """Every door in the text. On a Mac zsh runs it, so what zsh would do counts too."""
@@ -916,27 +967,44 @@ class Call:
         return doors
 
 
+# The names of a connector's GitHub tools as _tool_name writes them: what merges, changes settings, writes to a branch
+_ANY_MERGE = re.compile(r"(?:^|_)merge_(?:pull|merge)_request$|(?:^|_)merge_pr$")
+_TOOL_MERGE = re.compile(r"^(?:enable|set|create)_.*auto_?merge|^merge(?:$|_(?!upstream))|^enqueue_")
+_TOOL_SETTINGS = re.compile(
+    r"^(?:create|update|delete|add|remove|set|edit|enable|disable|replace)_.*(?:protection|ruleset|collaborator"
+    r"|deploy_key|webhook|environment$|access_restriction|branch_policy|(?:actions|workflow)_(?:permission|polic)"
+    r"|immutable_releases|vulnerability_(?:alerts|reporting)|automated_security_fixes)"
+    r"|^(?:update|delete|edit|archive|unarchive|transfer|rename)_repo(?:sitory)?(?:_settings)?$|^rename_branch$")
+_TOOL_WRITE = re.compile(
+    r"^(?:push|commit)_(?:multiple_)?files?$|^(?:create|update|delete|create_or_update)_files?(?:_contents?)?$"
+    r"|^(?:merge_upstream|sync_fork(?:_branch_with_upstream)?)$|^create_commit(?:_on_branch)?$")
+
+
+def _tool_name(name):
+    """The tool of mcp__SERVER__TOOL, written as GitHub's own connector does. Others say GITHUB_MERGE_A_PULL_REQUEST,
+    mergePullRequest or github_pulls_merge."""
+    tool = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[^A-Za-z0-9]+", "_", name.rpartition("__")[2]).lower()
+    tool = re.sub(r"^(?:git_?hub|gh)_(?:mcp_)?", "", tool)
+    tool = re.sub(r"^repos_([a-z]+)$", r"\1_repo", re.sub(r"_(?:an?|the)(?=_)", "", tool))
+    return re.sub(r"^(?:repos|pulls|git|actions)_", "", tool)
+
+
 def tool_doors(name, given):
     """The doors of one call of a connector tool: NAME is mcp__SERVER__TOOL, GIVEN its input."""
-    server, _, tool = name.partition("__")[2].rpartition("__")
-    tool = re.sub(r"[^a-z0-9]+", "_", tool.lower())
-    github = "github" in server.lower() or "owner" in given and "repo" in given
-    if re.search(r"(?:^|_)merge_(?:pull|merge)_request$|(?:^|_)merge_pr$", tool) or github and re.search(
-            r"^(?:enable|set|create)_.*auto_?merge|^merge_(?!upstream)|^enqueue_", tool):
+    tool, github = _tool_name(name), "github" in name.lower() or "owner" in given and "repo" in given
+    if _ANY_MERGE.search(tool) or github and _TOOL_MERGE.search(tool):
         return [Door("merge", "MERGE", tool)]
     if not github:
         return []
-    if re.search(r"^(?:create|update|delete|add|remove|set|edit|enable|disable|replace)_.*"
-                 r"(?:protection|ruleset|collaborator|deploy_key|webhook|environment$)"
-                 r"|^(?:update|delete|edit|archive|unarchive|transfer|rename)_repo(?:sitory)?(?:_settings)?$", tool):
+    if _TOOL_SETTINGS.search(tool):
         return [Door("settings", "SETTINGS", tool)]
 
     def level(key):
         value = given.get(key)
         return 2 if not value else _main(str(value))
 
-    if re.search(r"^(?:push|commit)_files?$|^(?:create|update|delete|create_or_update)_files?(?:_contents?)?$|"
-                 r"^(?:merge_upstream|sync_fork)$|^create_commit(?:_on_branch)?$", tool) and level("branch"):
+    moves = tool != "create_commit" or "tree" not in given  # with a tree it only stores a commit
+    if _TOOL_WRITE.search(tool) and moves and level("branch"):
         return [Door("push", "PUSH", f"{tool} on {given.get('branch') or 'the default branch'}")]
     if re.search(r"^(?:update|delete)_(?:git_)?ref(?:erence)?$", tool):
         doors = [Door("push", "PUSH", f"{tool} on {given.get('ref')}")] if level("ref") else []

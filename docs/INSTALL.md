@@ -38,8 +38,8 @@ Replies and commits are checked only where records are kept. The whole list, and
 
 - Claude Code 2.1.330 or later, or a Claude Code project on claude.ai.
 - Python 3.8 or later. `python3 --version` shows which one you have. Claude's cloud sessions have one.
-- On Windows also [Git for Windows](https://git-scm.com/downloads/win), because its shell starts the hooks, or WSL. We have
-  not tried rk-guard on Windows yet.
+- macOS or Linux. **Windows isn't supported yet**: Claude Code usually gives its commands to PowerShell there, and rk-guard
+  reads only commands for Bash ([what we tried](COMPATIBILITY.md#windows)).
 
 ### Switch it off for one project
 
@@ -212,8 +212,8 @@ Ask Claude "Which build of rk-guard is running?". At the start of a session the 
 means that a file of the copy is not the released one: install the release again. When Claude knows of no rk-guard, none
 is running.
 
-To compare every copy on a computer with a release, unpack its `public-release.zip`, copy `rk-guard.zip` and
-`SHA256SUMS` into that folder, and run there:
+To compare every copy that Claude Code keeps on a computer (in `~/.claude/plugins`) with a release, unpack its
+`public-release.zip`, copy `rk-guard.zip` and `SHA256SUMS` into that folder, and run there:
 
 ```bash
 python3 -I tools/check_installed.py --release rk-guard.zip --sums SHA256SUMS

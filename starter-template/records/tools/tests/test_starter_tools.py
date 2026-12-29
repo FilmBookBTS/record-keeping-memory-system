@@ -190,6 +190,24 @@ class TestStage1ReproducibleStarter(Base):
         self.assertIn("OPEN names RK-03", r.stdout)
         self.assertIn("PENDING DECISIONS names Q-01", r.stdout)
 
+    def test_reg063_an_id_of_three_parts_is_read_as_a_whole(self):
+        """The ledgers accept RK-99-1. The report that named it failed, because RK-99 was not in any of them."""
+        repo = self.make_repo_copy()
+        self.append(repo / "records" / "WORK_LEDGER.csv", "RK-99-1,0,A part of a thing,Open,Claude,none,\n")
+        log = repo / "records" / "ops" / "CHECK_LOG.md"
+        empty = log.read_text(encoding="utf-8")
+        for field, value, named in (("OPEN", "RK-01, RK-99-1", ""), ("UNPROVEN", "RK-99-1 (no page)", ""),
+                                    ("OPEN", "RK-01-as before", ""), ("OPEN", "RK-99-2", "RK-99-2"),
+                                    ("UNPROVEN", "RK-01, RK-98-1", "RK-98-1"), ("OPEN", "RK-99", "RK-99")):
+            with self.subTest(field=field, value=value):
+                log.write_text(empty + "\n```text\nCHECK 2026-12-10 20:00 UTC | run #1 | prev: none\nSOURCE: here"
+                               f"\n{field}: {value}\nRESULT: INCOMPLETE\nNEXT: 2026-12-13\n```\n", encoding="utf-8")
+                self.sums(repo)
+                r = self.check(repo)
+                self.assertEqual(re.findall(r"(?m)^ERROR ORPHAN_REFERENCE: .* names (\S+), which", r.stdout),
+                                 [named] * bool(named), r.stdout)
+                self.assertEqual(r.returncode, int(bool(named)), r.stdout)
+
     def test_no_invented_owner_decisions_or_records(self):
         records = self.make_repo_copy() / "records"
         for p in [records / "DECISION_LOG.md"] + sorted((records / "workstreams").glob("*/DECISION_LOG.md")):
@@ -886,6 +904,23 @@ class TestStage5Schemas(Base):
                 p.write_bytes(before)
         self.ok(run([sys.executable, "-I", "records/tools/privacy_check.py"], repo))
 
+    def test_reg058_only_the_tools_themselves_are_left_out(self):
+        """The validator left out every file with the name of a tool, wherever it was."""
+        repo = self.make_repo_copy()
+        for name, left_out in (("notes/rk_validate.py", False), ("workstreams/example-store/check_records.sh", False),
+                               ("tools/old/privacy_check.py", False), ("tools/tests/rk_validate.py", False),
+                               ("tools/test_starter_tools.py", False), ("tools/tests/test_starter_tools.py", True)):
+            with self.subTest(name=name):
+                p = repo / "records" / name
+                before = p.read_bytes() if p.exists() else b""
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(before + b"\n# pass" + b"word = superSecretWords123\n")
+                self.sums(repo)
+                r = self.check(repo)
+                self.assertEqual(r.returncode, 0 if left_out else 1, r.stdout)
+                self.assertEqual(f"ERROR SECRET: possible secret: {name}:" in r.stdout, not left_out, r.stdout)
+                p.write_bytes(before) if before else p.unlink()
+
     def test_reg078_privacy_check_reads_every_file_that_git_keeps(self):
         """It left out the folders that tools fill, also when their files were committed."""
         repo = self.make_repo_copy()
@@ -1159,6 +1194,28 @@ class TestReg063StrictEvidence(Base):
         found = self.named(shallow)
         self.assertEqual({name: "git fetch --unshallow" in said for name, said in found.items()},
                          {"RK-11": True, "RK-12": False})
+
+    def test_reg063_a_path_out_of_the_repository_proves_nothing(self):
+        """Files were read with ".." in their path, so that a file of this computer finished an item. In a commit no
+        file has such a name, so the check of the pull request refused it."""
+        repo = self.make_repo_copy()
+        proof = b"# Proof\n"
+        (self.tmp / "outside.md").write_bytes(proof)
+        (repo / "records" / "ops" / "proof.md").write_bytes(proof)
+        digest = "sha256:" + hashlib.sha256(proof).hexdigest()
+        self.append(repo / "records" / "WORK_LEDGER.csv", "RK-11,1,One thing,Done,Claude,see the list,2026-12-11\n")
+        rows = (repo / "records" / "EVIDENCE.csv").read_text(encoding="utf-8")
+        for ref, there in (("records/ops/proof.md", True), ("../outside.md", False), ("./records/ops/proof.md", False),
+                           ("records//ops/proof.md", False), ("records/ops/../ops/proof.md", False),
+                           (str(self.tmp / "outside.md"), False)):
+            (repo / "records" / "EVIDENCE.csv").write_text(
+                rows + f"RK-11,root,{ref},file,{digest},2026-12-11T10:00Z,confirmed,\n", encoding="utf-8")
+            self.commit(repo, ref)
+            for snapshot in ("worktree", "index", "tree:HEAD"):
+                with self.subTest(ref=ref, snapshot=snapshot):
+                    r = self.check(repo, "--strict", "--snapshot", snapshot)
+                    self.assertEqual(r.returncode, 0 if there else 1, r.stdout)
+                    self.assertEqual("ERROR EVIDENCE_MISSING" in r.stdout, not there, r.stdout)
 
     def test_reg063_each_part_needs_a_row_that_names_it(self):
         """The writer says in the note which parts the evidence shows. A form that can be misread does not count."""
@@ -1496,32 +1553,79 @@ class TestReg062ScheduledCheck(Base):
         self.sums(repo)
         self.assertEqual(self.found(repo, "2027-01-05T10:00Z"), ["CHECK_LOG_MISSING", "CHECK_LOG_NONE"])
 
+    def waiting(self, repo, main, mine, theirs, now, branch="claude/check"):
+        """[the codes] in MAIN with the log MINE while the log THEIRS waits on a BRANCH."""
+        self.ok(run(["git", "reset", "-q", "--hard", main], repo))
+        self.write(repo, *theirs)
+        self.commit(repo, "the reports")
+        self.ok(run(["git", "update-ref", "refs/remotes/origin/" + branch, "HEAD"], repo))
+        self.ok(run(["git", "reset", "-q", "--hard", main], repo))
+        self.write(repo, *mine)
+        return [code for code in self.found(repo, now, branches="1") if code != "ID_CLASH_SKIPPED"]
+
     def test_reg062_a_report_that_waits_counts_for_three_days(self):
-        """A report on an unmerged branch kept an overdue check quiet, for as long as its own NEXT said."""
+        """A report on an unmerged branch kept an overdue check quiet, for as long as its own NEXT said. Then a branch
+        that got a new report every three days kept it quiet for ever."""
         first = self.report(1, "2027-01-01 10:00")
         repo = self.in_use(first)
         self.commit(repo, "main")
         waits, overdue, none = ["CHECK_LOG_PENDING"], ["CHECK_LOG_OVERDUE"], ["CHECK_LOG_NONE"]
         main = self.ok(run(["git", "rev-parse", "HEAD"], repo)).stdout.strip()
-        for main_log, report, now, found in (
-                ([first], self.report(2, "2027-01-07 09:00"), "2027-01-10T23:59Z", waits),
-                ([first], self.report(2, "2027-01-07 09:00"), "2027-01-11T00:00Z", overdue),
-                ([first], self.report(2, "2027-01-07 09:00", NEXT="2027-02-28"), "2027-01-08T09:00Z", overdue),
-                ([first], self.report(2, "2027-01-07 09:00", LINT=None), "2027-01-08T09:00Z", overdue),
-                ([first], self.report(2, "2027-01-07 09:00", "INCOMPLETE"), "2027-01-08T09:00Z", overdue),
-                ([], self.report(1, "2027-01-07 09:00"), "2027-01-10T23:59Z", waits),
-                ([], self.report(1, "2027-01-07 09:00"), "2027-01-11T00:00Z", none)):
-            with self.subTest(main=len(main_log), report=report, now=now):
-                self.ok(run(["git", "reset", "-q", "--hard", main], repo))
-                self.write(repo, *main_log, report)
-                self.commit(repo, "the report")
-                self.ok(run(["git", "update-ref", "refs/remotes/origin/claude/check", "HEAD"], repo))
-                self.ok(run(["git", "reset", "-q", "--hard", main], repo))
-                self.write(repo, *main_log)
-                self.assertEqual([code for code in self.found(repo, now, branches="1") if code != "ID_CLASH_SKIPPED"],
-                                 found)
-                self.assertRegex(self.said.stdout, r"run #\d, 2027-01-07 09:00 UTC, \w+.* on origin/claude/check")
+        self.ACCEPTED = "rk_validate 1.0.3 PASS at " + main[:7]
+        late, later = "2027-01-07 09:00", "2027-01-14 09:00"
+        early, second = self.report(2, "2027-01-04 09:00"), self.report(3, "2027-01-07 09:00")
+        for main_log, reports, now, found in (
+                ([first], [self.report(2, late)], "2027-01-10T23:59Z", waits),
+                ([first], [self.report(2, late)], "2027-01-11T00:00Z", overdue),
+                ([first], [self.report(2, late, NEXT="2027-02-28")], "2027-01-08T09:00Z", overdue),
+                ([first], [self.report(2, late, LINT=None)], "2027-01-08T09:00Z", overdue),
+                ([first], [self.report(2, late, "INCOMPLETE")], "2027-01-08T09:00Z", overdue),
+                ([], [self.report(1, late)], "2027-01-10T23:59Z", waits),
+                ([], [self.report(1, late)], "2027-01-11T00:00Z", none),
+                # one that waits behind another one adds nothing
+                ([first], [early, second], "2027-01-07T23:59Z", waits),
+                ([first], [early, second], "2027-01-08T00:00Z", overdue),
+                # and one that is written anew each time does not help for ever
+                ([first], [self.report(2, later)], "2027-01-15T23:59Z", waits),
+                ([first], [self.report(2, later)], "2027-01-16T00:00Z", overdue),
+                ([], [self.report(1, later)], "2027-01-15T23:59Z", waits),
+                ([], [self.report(1, later)], "2027-01-16T00:00Z", none)):
+            with self.subTest(main=len(main_log), reports=reports, now=now):
+                self.assertEqual(self.waiting(repo, main, main_log, main_log + reports, now), found)
+                self.assertRegex(self.said.stdout, r"run #\d, 2027-01-\d\d 09:00 UTC, \w+.* on origin/claude/check")
                 self.assertIn("last accepted check: run #1" if main_log else "no accepted check yet", self.said.stdout)
+                if reports[-1:] == [second] and found == overdue:
+                    self.assertIn("Merge run #3, which waits on origin/claude/check", self.said.stdout)
+
+    def test_reg062_only_a_report_that_can_be_merged_waits(self):
+        """One on a branch counted without a look at the commit that it names, and also where the branch had taken the
+        reports of main away. In a pull request both are refused."""
+        first = self.report(1, "2027-01-01 10:00")
+        repo = self.in_use(first)
+        self.commit(repo, "main")
+        main, now = self.ok(run(["git", "rev-parse", "HEAD"], repo)).stdout.strip(), "2027-01-07T10:00Z"
+        good, bogus = (self.report(2, "2027-01-06 09:00", LINT="rk_validate 1.0.3 PASS at " + commit)
+                       for commit in (main[:7], "0123abc"))
+        waits, overdue = ["CHECK_LOG_PENDING"], ["CHECK_LOG_OVERDUE"]
+        for what, theirs, found, word in (
+                ("a commit that is not there", [first, bogus], overdue, "names the commit 0123abc"),
+                ("the reports of main are gone", [good], overdue, "changes or leaves out"),
+                ("a report of main is another one", [first.replace("main:1", "main:2"), good], overdue,
+                 "changes or leaves out"),
+                ("as a pull request may have it", [first, good], waits, "waiting on origin/claude/check")):
+            with self.subTest(what):
+                self.assertEqual(self.waiting(repo, main, [first], theirs, now), found)
+                self.assertIn(word, self.said.stdout)
+                r = self.ok(run([sys.executable, "-I", "records/tools/rk_validate.py", "due"], repo, now=now))
+                self.assertEqual(r.stdout.split(":")[0], "SKIP" if found == waits else "DUE")
+        # the same report on another branch, whose log is as it should be
+        self.assertEqual(self.waiting(repo, main, [first], [good], now, "claude/a"), waits)
+        shallow = self.tmp / "shallow"   # a clone without the history cannot look the commit up
+        self.waiting(repo, main, [first], [first, bogus], now)
+        self.ok(run(["git", "branch", "-q", "check", "refs/remotes/origin/claude/check"], repo))
+        self.ok(run(["git", "clone", "-q", "--depth", "1", "--no-single-branch", "file://" + str(repo), str(shallow)],
+                    self.tmp))
+        self.assertIn("CHECK_LOG_PENDING", self.found(shallow, now, branches="1"))
 
     def test_reg062_every_report_is_listed_once(self):
         """The same report stands on many branches, and an old branch can have another report with an old number."""
@@ -1648,6 +1752,19 @@ class TestReg062ScheduledCheck(Base):
                 self.assertEqual(self.found(repo, "2027-01-04T11:00Z", "--compare-base", "HEAD"), found)
                 if found:
                     self.assertIn("0123abc", self.said.stdout)
+        # nor may one that is put right in its place, while the log of a legacy repository moves over, name another one
+        config = repo / "records" / "rk-config.json"
+        settings = config.read_text(encoding="utf-8")
+        config.unlink()
+        self.write(repo, self.report(1, "2027-01-01 10:00", "HALF"))
+        self.commit(repo, "a legacy base")
+        config.write_text(settings, encoding="utf-8")
+        for commit, found in ((here, []), ("0123abc", ["CHECK_LOG_SCHEMA"])):
+            with self.subTest(put_right=commit):
+                self.write(repo, self.report(1, "2027-01-01 10:00", LINT="rk_validate 1.0.3 PASS at " + commit))
+                self.assertEqual(self.found(repo, "2027-01-04T11:00Z", "--compare-base", "HEAD"), found)
+        self.write(repo, self.report(1, "2027-01-01 10:00"))
+        self.commit(repo, "main again")
         shallow = self.tmp / "shallow"   # a clone without the history cannot tell
         self.ok(run(["git", "clone", "-q", "--depth", "1", "file://" + str(repo), str(shallow)], self.tmp))
         log = shallow / "records" / "ops" / "CHECK_LOG.md"
@@ -1703,7 +1820,8 @@ class TestReg062ScheduledCheck(Base):
             self.write(repo, first, second)
             self.assertTrue(due(repo, "2027-01-08T09:07Z"))
         # a complete report that waits for its merge is not repeated either
-        self.write(repo, first, self.report(2, "2027-01-07 09:20"))
+        here = self.ok(run(["git", "rev-parse", "HEAD"], repo)).stdout.strip()
+        self.write(repo, first, self.report(2, "2027-01-07 09:20", LINT="rk_validate 1.0.3 PASS at " + here))
         self.commit(repo, "the report")
         self.ok(run(["git", "update-ref", "refs/remotes/origin/claude/check", "HEAD"], repo))
         self.write(repo, first)
@@ -1839,10 +1957,11 @@ class TestKeptChecks(Base):
                 "LINT: rk_validate 1.0.3 PASS at 1a2b3c4\nRESULT: COMPLETE\nNEXT: 2026-12-05\n")
         clog.write_text(base + "\n" + run1, encoding="utf-8")
         self.commit(repo, "stale main")
+        here = self.ok(run(["git", "rev-parse", "--short", "HEAD"], repo)).stdout.strip()
         self.ok(run(["git", "push", "-q", "-u", "origin", "main"], repo))
         self.ok(run(["git", "checkout", "-q", "-b", "claude/check-run"], repo))
         clog.write_text(base + "\n" + run1 + "CHECK 2026-12-10 12:00 UTC | run #2 | prev: 2026-12-02\n"
-                        "SOURCE: records@main:b\nLINT: rk_validate 1.0.3 PASS at 1a2b3c4\n"
+                        f"SOURCE: records@main:b\nLINT: rk_validate 1.0.3 PASS at {here}\n"
                         "RESULT: COMPLETE\nNEXT: 2026-12-13\n", encoding="utf-8")
         self.commit(repo, "fresh check branch")
         self.ok(run(["git", "push", "-q", "-u", "origin", "claude/check-run"], repo))
@@ -3003,9 +3122,9 @@ report counts as a check only with `RESULT: COMPLETE`, a `LINT:` line that begin
 
 `check_records.sh` validates every block, and it fails when the last report that counts is five days old
 ([the dates](THREE_DAY_CHECK.md#dates)). A completed run waiting on an unmerged PR branch is reported as pending, not
-accepted, for three days. The blocks that `main` has stay as they are: a pull request that changes, moves or removes one
-fails, and so does one with a new block that was written more than a day after its time. Before `rk_validate.py init`, no
-deadline applies.
+accepted, for three days at most. The blocks that `main` has stay as they are: a pull request that changes, moves or
+removes one fails, and so does one with a new block that was written more than a day after its time. Before
+`rk_validate.py init`, no deadline applies.
 """,
     "ops/THREE_DAY_CHECK.md": """\
 # Three-Day Autonomous Records Check & Dreaming Audit
@@ -3029,7 +3148,8 @@ A placeholder such as `TBD`, `yes` or `paused` counts as `NONE`.
 - The clocks start with `python3 -I records/tools/rk_validate.py init`. Within 3 days after it, the line above needs an
   answer and the first check has to run; one day later `check_records.sh` fails. Before that, no deadline applies.
 - A report counts when it is merged and has the form that [CHECK_LOG.md](CHECK_LOG.md) asks for. While a complete report
-  waits in an open pull request, `check_records.sh` only warns, until three days after its check.
+  waits in an open pull request, `check_records.sh` only warns, until three days after its check. More reports that wait
+  behind it add nothing, so merge them in time.
 
 ## Procedure
 
