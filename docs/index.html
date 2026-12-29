@@ -202,9 +202,9 @@ footer a{color:#fff}
  <h2>Plain files, bash and Python. No services to run.</h2>
  <p>Three ways to use it with Claude share the same records and rules. Each card says how far that version has been tested.</p>
  <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))">
-  <div class="card"><span class="tag sim">Pending release check</span><h3>Claude Code Projects</h3><p>Cloud threads with a Coordinator. The <code>rk-guard</code> hooks enforce the rules, and CI checks your private records repository. Seventeen live trials in Claude Code 2.1.358 on 29 December 2026, with stand-ins for <code>gh</code> and the project message tools.</p>
+  <div class="card"><span class="tag sim">1.0.3 live</span><h3>Claude Code Projects</h3><p>Cloud threads with a Coordinator. The <code>rk-guard</code> hooks enforce the rules, and CI checks your private records repository. 1.0.3 runs in live project threads; 1.0.4 has not run in a Project yet.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="https://github.com/FilmBookBTS/record-keeping-memory-system/blob/main/docs/INSTALL.md">Setup guide</a></div>
-  <div class="card"><span class="tag">Tested offline</span><h3>Claude Code</h3><p>1. Install the <code>rk-guard</code> plugin. This command was run on 28 December 2026 with Claude Code 2.1.358 and 2.1.330.</p>
+  <div class="card"><span class="tag">Tested offline and in 17 live trials</span><h3>Claude Code</h3><p>1. Install the <code>rk-guard</code> plugin. This command was run on 28 December 2026 with Claude Code 2.1.358 and 2.1.330.</p>
    <div class="copybox"><pre class="nw">claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system</pre><button type="button" data-copy>Copy</button></div>
    <p>2. Make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
    <div class="copybox"><pre class="nw">python3 -I records/tools/rk_validate.py init

@@ -180,13 +180,23 @@ Not tested on any version: Windows, phones, and uploading the chat skills to the
 
 | Version | Where it runs | What enforces the rules | Tested so far |
 |---|---|---|---|
-| [Claude Code Projects](#use-it-in-claude-code-projects) | Claude Code Projects (cloud threads with a Coordinator) | the `rk-guard` hooks, plus CI on your records repository | PENDING: final facts from the 1.0.4 release |
-| [Claude Code](#use-it-in-claude-code) | Claude Code on your computer (CLI) | the `rk-guard` hooks, plus CI on your records repository | PENDING: final facts from the 1.0.4 release |
+| [Claude Code Projects](#use-it-in-claude-code-projects) | Claude Code Projects (cloud threads with a Coordinator) | the `rk-guard` hooks, plus CI on your records repository | 1.0.3 in live project threads; 1.0.4 not yet run in a Project |
+| [Claude Code](#use-it-in-claude-code) | Claude Code on your computer (CLI) | the `rk-guard` hooks, plus CI on your records repository | offline tests, plus seventeen live trials of 1.0.4 in Claude Code 2.1.358 on Linux |
 | [Claude chats](#use-it-in-claude-chats-no-coding) | ordinary chats in the Claude app | instructions only (skills); nothing is blocked | in simulation only; not yet tested in the live Claude app |
 
 ### Use it in Claude Code Projects
 
-PENDING: setup steps and test results for Claude Code Projects, from the 1.0.4 release. Until then, the Projects steps are in [Use it in Claude Code](#use-it-in-claude-code) below.
+> [!NOTE]
+> **Tested so far:** 1.0.3 runs in the threads of this project's own Claude Code Project. The seventeen live trials of 1.0.4 used the Claude Code CLI; 1.0.4 has not run in a Project yet.
+
+A Project runs in the cloud. It does not load a copy that was installed with the CLI on your computer, nor one that a repository's `.claude/settings.json` turns on.
+
+1. On claude.ai, open **Plugins** (older menu: **Customize > Plugins**), choose **Add > Upload plugin**, pick [`rk-guard.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/rk-guard.zip) from the release and switch it on. It then works in every session of your account, not only in one Project.
+2. Make a **private** repository for your records from [`records-starter.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/records-starter.zip), connect the Project to it, and paste **Template A** from [docs/PROMPT_TEMPLATES.md](docs/PROMPT_TEMPLATES.md) into the Project instructions.
+3. The checks of replies need a `records/` folder in the session. A Coordinator without a clone needs a project file `rk_enabled.json` with `{"enabled": true}`, or the variable `RK_GUARD_ENABLED=1`.
+4. To update: remove the old copy, upload the new ZIP, then start a new thread.
+
+Full steps (A to D): [docs/INSTALL.md](docs/INSTALL.md), section 1.
 
 ### Use it in Claude Code
 
