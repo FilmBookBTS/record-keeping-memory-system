@@ -5237,6 +5237,29 @@ class TestReg067OneWayDoors(unittest.TestCase):
                         "gh repo create o/new --push=false --source=."], "main")
         self.check([], ["git push", "git push origin HEAD"], "detached")  # git refuses these itself
 
+    def test_reg067_git_takes_options_behind_the_names_too(self):
+        """Tried with git and a remote: each text of the first list moved main there, none of the second one did."""
+        self.check(["push"], [
+            "git checkout main -q && git push", "git checkout main -f && git push origin HEAD",
+            "git switch main --quiet && git push", "git switch -- main && git push", "git switch main -- && git push",
+            "git checkout main -- && git push", "git branch -M topic main && git push",
+            "git branch -m topic main && git push origin HEAD", "git branch topic main --mov; git push",
+            "git branch -M \"$(git branch --show-current)\" main && git push -u origin HEAD",
+            "git checkout -b new && git branch -m new main && git push",
+            "git rebase --root main && git push origin HEAD", "git rebase topic main -q; git push",
+            "git rebase --whitespace fix topic main && git push", "git switch --force-cre main other && git push",
+            "git stash branch -- main && git push", "git worktree add ../new -q main && cd ../new && git push",
+            "git worktree add --orphan -b main ../new && cd ../new && git push origin HEAD"])
+        self.check([], [
+            "git checkout main -- README.md && git push", "git checkout -- main; git push",
+            "git checkout main README.md -q && git push", "git checkout -b new main -q && git push",
+            "git switch -c new -q && git push", "git checkout topic -q && git push",
+            "git switch main --detach && git push origin HEAD:refs/heads/x", "git branch -m topic better && git push",
+            "git branch -M main old && git push", "git branch -m main other; git push",
+            "git branch -f main topic; git push", "git branch -c topic main; git push",
+            "git rebase --root -q && git push", "git rebase main topic && git push",
+            "git worktree add ../new -q main && git push"])
+
     def test_reg067_the_push_settings_count(self):
         """What git does with these was tried with real repositories."""
         self.check(["push"], ["git push", "git push origin", "git push origin topic"], "upstream")
@@ -5502,6 +5525,39 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "http PUT https://api.github.com/repos/o/r/contents/a branch=topic content=x",
         ])
 
+    def test_reg067_curl_writes_addresses_in_its_own_way(self):
+        """curl makes several addresses of {a,b} and [1-3], and puts its own variables in."""
+        api = "https://api.github.com/repos/o/r/"
+        for kind, put in (
+                ("merge", ["pulls/1/merg{e,e}", "pulls/{1,2}/merge", "pulls/[1-3]/merge", "{issues/3,pulls/3/merge}",
+                           "pulls/1/{merg\\e}"]),
+                ("settings", ["branches/main/protectio{n,n}", "rulese{ts,ts}/1", "{x,}rulesets/[1-9]"]),
+                ("push", ["contents/{a,b}", "contents/a?branch=mai{n,n}"]),
+                ("unknown", ["pulls/1/merg[e-e]", "pulls/1/m[a-z:2]rge"])):
+            self.check([kind], [f"curl -X PUT '{api}{place}'" for place in put])
+        self.check(["push"], [f"curl -X PATCH '{api}git/refs/heads/mai{{n,n}}' -d '{{\"sha\": \"1\"}}'"])
+        self.check(["unknown"], [f"curl -X PUT --variable v=merge --expand-url '{api}pulls/1/{{{{v}}}}'"])
+        self.check([], [
+            f"curl -g -X PUT '{api}pulls/1/merg{{e,e}}'", f"curl --globoff -X PUT '{api}pulls/1/merg{{e,e}}'",
+            f"curl '{api}pulls/{{1,2}}'", f"curl '{api}pulls/[1-3]/merge'", f"curl -X PATCH '{api}issues/[1-3]' -d x",
+            f"curl -X PUT '{api}pulls/1/merg\\{{e,e\\}}'", "curl -X PUT 'http://[::1]:8080/repos/o/r/pulls/1/update'"])
+
+    def test_reg067_the_variables_of_a_graphql_request_count(self):
+        def sent(query, **variables):
+            return ("curl https://api.github.com/graphql -d '"
+                    + json.dumps({"query": "mutation" + query, "variables": variables}) + "'")
+
+        ref = "($n: String!) { createRef(input: {name: $n}) { x } }"
+        commit = "($b: String!) { createCommitOnBranch(input: {branch: {branchName: $b}}) { x } }"
+        inside = "($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { x } }"
+        self.check(["push"], [sent(ref, n="refs/heads/main"), sent(commit, b="main"),
+                              sent("($input: CreateRefInput!) { createRef(input: $input) { x } }",
+                                   input={"name": "refs/heads/main", "oid": "1"}),
+                              sent(inside, input={"branch": {"branchName": "main"}})])
+        self.check(["unknown"], [sent(commit, c="topic"), sent(inside, input={"branch": {"id": "x"}})])
+        self.check([], [sent(ref, n="refs/heads/topic"), sent(commit, b="topic"),
+                        sent(inside, input={"branch": {"branchName": "topic"}})])
+
     def test_reg067_every_change_of_the_repository_settings(self):
         texts = [
             "gh api repos/o/r/branches/main/protection -X DELETE", "gh api -X DELETE repos/o/r/rulesets/7",
@@ -5589,6 +5645,32 @@ class TestReg067OneWayDoors(unittest.TestCase):
                                 ("git commit --allow-empty -m 'why git push origin main is blocked'", "topic")]:
             with self.subTest(command=command):
                 rc, _, err = self.hook(command, folder)
+                self.assertEqual(rc, 0, err)
+
+    def test_reg067_words_that_only_the_shell_puts_together(self):
+        """The reader knows what these texts run, but the hook looked for the words git and push in them first."""
+        for command in ["a=gi; b=t; c=pu; d=sh; $a$b $c$d origin main",
+                        "$'\\x67\\x69\\x74' $'\\x70\\x75\\x73\\x68' origin main",
+                        "g${x}it p${x}ush origin main", "g`true`it pu`true`sh origin main",
+                        "gi\\\nt pu\\\nsh origin main",
+                        "printf 'g\\151t pu\\163h origin main' | sh"]:
+            with self.subTest(command=command):
+                rc, _, err = self.hook(command)
+                self.assertEqual(rc, 2, err)
+                self.assertIn("ONE_WAY_DOOR_PUSH", err)
+
+    def test_reg067_nothing_deletes_the_whole_computer(self):
+        for command in ["rm -rf /", "sudo rm -rf /", "sh -c 'rm -rf /'", "rm -fr /", "rm -r -f /", "rm -Rf -- '/'",
+                        "rm --recursive --force /", "rm -rf /*", "rm -rf --no-preserve-root /", "x=/; rm -rf $x",
+                        "/bin/rm -rf a //", "echo / | xargs rm -rf /", "r${x}m -rf /", "rm / -rf", "rm -rf /../*"]:
+            with self.subTest(command=command):
+                rc, _, err = self.hook(command)
+                self.assertEqual(rc, 2, err)
+                self.assertIn("ONE_WAY_DOOR_RM", err)
+        for command in ["rm -rf /tmp/x", "rm -rf ./*", "rm -rf \"$X\"/x", "echo 'rm -rf /'", "rm -f /x; ls /",
+                        "git rm -rf --cached x", "rm -rf x # /", "grep -rf / x"]:
+            with self.subTest(command=command):
+                rc, _, err = self.hook(command)
                 self.assertEqual(rc, 0, err)
 
     def test_reg067_the_message_shows_no_secret(self):
@@ -5854,6 +5936,23 @@ class TestReg067OneWayDoors(unittest.TestCase):
                 call = reader.Call(step * 3000 + "git push origin main", str(self.tmp / "topic"), self.env)
                 self.assertEqual([d.kind for d in call.doors()], ["push"])
                 self.assertLess(time.process_time() - start, 4)
+
+    def test_reg067_a_long_row_of_signs_is_read_in_time(self):
+        """With each * in a refspec, and with every second -C in front of a word, the time doubled."""
+        reader, guard = _load_git_reader(), _load_hook_module()
+        for name, read in (
+                ("stars", lambda: reader.Call("git push origin 'r" + "*" * 16 + "z'", str(self.tmp / "topic"),
+                                              self.env).doors()),
+                ("folders", lambda: guard.GIT_PUSH_RE.search("git " + "-C " * 34 + "status")),
+                ("force", lambda: guard.GIT_PUSH_FORCE_RE.search("git " + "-C " * 34 + "status")),
+                ("options", lambda: guard.GIT_PUSH_RE.search("git " + "--a " * 23 + "status"))):
+            with self.subTest(name=name):
+                start = time.process_time()
+                self.assertFalse(read())
+                self.assertLess(time.process_time() - start, 1)
+        for text in ("git -C a -c b=c --x -p push origin main", "git -C -c push origin main", "git -C - push"):
+            self.assertTrue(guard.GIT_PUSH_RE.search(text), text)
+        self.assertFalse(guard.GIT_PUSH_RE.search("git -x a push"))
 
     def test_reg067_the_search_for_a_folder_that_is_there_ends(self):
         """Nothing is around "gone", nor around a Windows drive that is not there: each is its own last parent. The
@@ -6268,6 +6367,55 @@ class TestReg058CommitGate(unittest.TestCase):
             "true | trap 'make' EXIT; git commit -m x", "alias ls='make'; ls; git commit -m x",
         ], f"rm -f {self.tmp}/link; ln -s $PWD {self.tmp}/link", words="call of its own")
 
+    def test_reg058_a_setting_that_starts_a_program_is_not_harmless(self):
+        """git starts such a program itself, for a fetch, a tag or a log. The program can change a file that the commit
+        behind it holds, after the checks ran."""
+        run = "sh -c \"echo x >> docs/a.md\""
+        self.blocked([
+            f"git -c core.sshCommand='{run}' ls-remote ssh://x/y; git commit -qam x",
+            f"GIT_SSH_COMMAND='{run}' git fetch; git commit -qam x",
+            f"export GIT_SSH_COMMAND='{run}'; git fetch; git commit -qam x",
+            f"git config core.sshCommand '{run}'; git fetch; git commit -qam x",
+            "git config --global core.editor ./x; git tag -a v1; git commit -qam x",
+            "GIT_SSH=./x git fetch; git commit -qam x",
+            "GIT_SSH_COMMAND='ssh -o ProxyCommand=./x' git fetch; git commit -m x",
+            "GIT_SSH_COMMAND='ssh; ./x' git fetch; git commit -qam x",
+            "GIT_EDITOR=./x git tag -a v1; git commit -qam x",
+            "EDITOR=./x git tag -a v1; git commit -qam x", "git -c core.editor=./x tag -a v1; git commit -qam x",
+            "GIT_PAGER=./x git log; git commit -qam x", "git -c core.pager=./x -p log; git commit -qam x",
+            "git -c core.askPass=./x fetch; git commit -qam x", "GIT_ASKPASS=./x git fetch; git commit -qam x",
+            "git -c credential.helper='!./x' fetch; git commit -qam x",
+            "git -c credential.https://a.example.helper=./x fetch; git commit -qam x",
+            "git -c gpg.program=./x log --show-signature; git commit -qam x",
+            "git -c gpg.ssh.defaultKeyCommand=./x log; git commit -qam x",
+            "git -c remote.origin.uploadpack=./x fetch; git commit -qam x",
+            "git -c remote.origin.vcs=x fetch; git commit -qam x",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.sshCommand GIT_CONFIG_VALUE_0=./x git fetch; git commit -qam x",
+            "GIT_CONFIG_GLOBAL=./x git fetch; git commit -qam x", "GIT_EXEC_PATH=./x git fetch; git commit -qam x",
+            "GIT_PROXY_COMMAND=./x git fetch; git commit -qam x", "GIT_TRACE=$PWD/docs/a.md git log; git commit -qam x",
+            "git push --e=./x ../plain; git commit -qam x", "git ls-remote --exe=./x ../plain; git commit -qam x",
+            "git cat-file --t HEAD:notes.md; git commit -qam x", "git cat-file --fi HEAD:notes.md; git commit -qam x",
+            "uniq notes.md -out; git commit -qam x",  # on a Mac uniq writes to a file with that name
+            "git -c core.editor=./x commit -q --allow-empty; git commit -qam x",
+        ], *self.DIRTY, words="may change what it holds")
+        self.blocked(["git -c core.fsmonitor=./x commit -qam x", "git -c core.fsmonitor=./x add -A; git commit -qm x",
+                      "git -c filter.x.clean=./x commit -qam x",
+                      "git -c filter.x.process=./x add -A; git commit -qm x"],
+                     *self.DIRTY, words="a setting starts a program while git reads the files")
+        away = str(self.tmp / "away")
+        self.same([
+            "GIT_PAGER=cat git log -3; git -c core.pager=cat log -3; PAGER='less -FRX' git log -1; git commit -qam x",
+            "GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git fetch 2>/dev/null; git commit -qam x",
+            "GIT_SSH_COMMAND='ssh -i ~/.ssh/k -o StrictHostKeyChecking=no' git fetch 2>/dev/null; git commit -qam x",
+            "export GIT_SSH_COMMAND=\"ssh -i $KEY\"; git add -A && git commit -qm x && git push 2>/dev/null",
+            "git -c color.ui=never diff; git config core.editor true; git commit -qam x",
+            "git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch 2>/dev/null; "
+            "git commit -qam x",
+            "GIT_EDITOR=true git tag v9; GIT_CURL_VERBOSE=1 GIT_TRACE=1 git fetch 2>/dev/null; git commit -qam x",
+            f"GIT_TRACE={away} git status; git -c core.fsmonitor=false commit -qam x; rm -f {away}",
+            "git cat-file -t HEAD; uniq -c notes.md; git ls-remote --exit-code . >/dev/null; git commit -qam x",
+        ], *self.DIRTY)
+
     def test_reg058_a_git_add_that_may_not_have_run_is_blocked(self):
         self.blocked([
             "test -f x && git add -A; git commit -m x", "test -f x || git add -A && git commit -m x",
@@ -6478,6 +6626,16 @@ class TestReg058CommitGate(unittest.TestCase):
                 self.assertIn(code, err)
         self.assertEqual(self.hook("git commit --allow-empty -m x", place / "kit")[0], 0)
         self.assertEqual(self.hook("make && git commit -m x", place / "plain")[0], 0)
+
+    def test_reg058_the_hook_finds_a_commit_that_the_shell_puts_together(self):
+        place = self.place(self.BROKEN)
+        for text, code in (("a=gi; b=t; c=com; d=mit; $a$b $c$d -am x", "RECORDS_CHECK_FAILED"),
+                           ("$'\\x67it' \"com${X}mit\" -am x", "RECORDS_CHECK_FAILED"),
+                           ("$'\\x67it' com${X}mit -am x", "COMMIT_NOT_CHECKED")):  # that can be several words
+            with self.subTest(text=text):
+                rc, _, err = self.hook(text, place / "kit")
+                self.assertEqual(rc, 2, err)
+                self.assertIn(f"RK_GUARD[{code}]: git commit blocked", err)
 
     def test_reg058_the_hook_blocks_commits_when_the_gate_is_missing_or_broken(self):
         place = self.place()
@@ -9772,6 +9930,20 @@ class TestReg065Launcher(unittest.TestCase):
                     self.assertEqual("Python 3.8" in out, event == "SessionStart")
                     self.assertNotIn("refuses", out)
         self.assertEqual(self.start("PreToolUse", {"RK_GUARD_MODE": "offline"}, **self.PUSH)[0], 2)  # as in the hook
+
+    def test_reg065_the_launcher_also_starts_from_its_own_folder(self):
+        """Its first line shows: sh rk_start.sh EVENT. That stopped every event, with a message about a missing file."""
+        self.program("python3", self.real)
+        for event, fields, code in (("UserPromptSubmit", {"prompt": "x"}, 0), ("PreToolUse", self.LOOK, 0),
+                                    ("PreToolUse", self.PUSH, 2)):
+            with self.subTest(event=event):
+                got, _, err = self.run_it([self.sh, "-c", f"cd '{self.plugin}/hooks' && sh rk_start.sh {event}"], event,
+                                          "own", None, fields)
+                self.assertEqual(got, code, err)
+        (self.bin / "python3").unlink()
+        for mode, code in ((" off ", 0), ("\tObserve", 0), (" on", 2)):  # rk_guard.py cuts the spaces off as well
+            with self.subTest(mode=mode):
+                self.assertEqual(self.start("PreToolUse", {"RK_GUARD_MODE": mode}, **self.PUSH)[0], code)
 
     def test_reg065_the_next_python_answers_when_one_does_not_work(self):
         want = self.direct("PreToolUse", **self.PUSH)
