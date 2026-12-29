@@ -336,6 +336,7 @@ class Call:
         self.text, self.folder, self.env = text, os.path.normpath(folder or "/") if here else None, env
         self.repos, self.zsh = repos or Repos(env, here), repos is not None
         self.makes = _MAKES.search(text) is not None
+        self.around = {}       # for a folder that is not there: the one around it that is
         known = {k: v for k, v in env.items() if here and (k in ("HOME", "CDPATH") or k.startswith("GIT_"))}
         self.script = sh.read(text, self.folder, known, os.path.isdir, self.top, self.repos.has_branch, self.alias,
                               self.zsh)
@@ -385,9 +386,16 @@ class Call:
         """FOLDER, or for one that the text still has to make the folder around it. None when nobody knows."""
         if folder is None or not self.repos.here or os.path.isdir(folder):
             return folder
-        while not self.makes and not os.path.isdir(folder):
+        if self.makes:
+            return None
+        missing = []
+        while folder not in self.around and not os.path.isdir(folder):
+            self.around[folder] = folder  # ends the search where a folder is its own parent
+            missing.append(folder)
             folder = os.path.dirname(folder)
-        return None if self.makes else folder
+        folder = self.around.get(folder, folder)
+        self.around.update(dict.fromkeys(missing, folder))
+        return folder
 
     def top(self, folder):
         folder = self.there(folder)
