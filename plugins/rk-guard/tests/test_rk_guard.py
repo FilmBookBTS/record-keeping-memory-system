@@ -5339,6 +5339,24 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api repos/o/r/issues/3/comments -f body='please run gh pr merge 3'",
         ])
 
+    def test_reg067_the_newer_way_to_merge_through_the_api(self):
+        """GitHub merges in the background with pulls/NUMBER/merge-async. Stacked pull requests have no other way."""
+        api = "https://api.github.com/repos/o/r/pulls/3/merge-async"
+        self.check(["merge"], [
+            "gh api -X PUT repos/o/r/pulls/3/merge-async",
+            "gh api repos/o/r/pulls/3/merge-async -f merge_method=squash",
+            "gh api --method PUT /repos/o/r/pulls/3/merge-async -F bypass_rules=true",
+            "gh api -X PUT \"repos/$R/pulls/$N/merge-async\"", "gh api -X PUT repositories/7/pulls/3/merge-async",
+            f"curl -L -X PUT -H 'Authorization: Bearer x' {api} -d '{{\"merge_action\":\"direct_merge\"}}'",
+            f"wget -q --method=PUT {api} -O -", f"http PUT {api}",
+        ])
+        self.check([], [
+            f"curl -s {api}/6d0e4b1c-0000-4000-8000-000000000001",  # what became of it
+            "gh api repos/o/r/pulls/3/merge-async/6d0e4b1c-0000-4000-8000-000000000001",
+            # GitHub's Agent Merge fixes what blocks a pull request. It merges nothing.
+            "gh api -X PUT agents/repos/o/r/pulls/3/agent-merge -f 'allowed_actions[]=fix_ci'",
+        ])
+
     def test_reg067_a_write_to_main_through_the_api(self):
         put = "gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA=="
         on = "gh api graphql -f query='mutation($b: String!) { createCommitOnBranch(input: {branch: {branchName: $b}}) { x } }'"
@@ -5351,6 +5369,8 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api -X PATCH repos/o/r/git/refs/heads%2Fmain -f sha=abc",
             "gh api repos/o/r/git/refs -f ref=refs/heads/main -f sha=1",
             "gh api repos/o/r/merge-upstream -f branch=main",
+            "gh api repos/o/r/code-scanning/alerts/3/autofix/commits -f target_ref=refs/heads/main",
+            "gh api -X POST repos/o/r/code-scanning/alerts/3/autofix/commits",
             "gh repo sync o/fork", "gh repo sync o/fork --branch main", "gh repo sync -b main o/fork",
             "curl -X PUT -d '{\"branch\":\"main\",\"content\":\"eA==\"}' https://api.github.com/repos/o/r/contents/a",
             "curl -X PUT -d '{\"content\":\"eA==\"}' https://api.github.com/repos/o/r/contents/a",
@@ -5392,6 +5412,8 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api repos/o/r/git/refs -f ref=refs/heads/topic -f sha=1",
             "gh api repos/o/r/git/refs -f \"ref=refs/heads/$B\" -f sha=1",
             "gh api -X PATCH repos/o/r/git/refs/tags/main -f sha=abc", "gh repo sync",
+            "gh api repos/o/r/code-scanning/alerts/3/autofix/commits -f target_ref=refs/heads/topic",
+            "gh api -X POST repos/o/r/code-scanning/alerts/3/autofix",
             "gh repo sync o/fork --branch topic",
             "gh api repos/o/r/contents/README.md", "gh api repos/o/r/git/refs/heads/main",
             "curl -X PUT -d '{\"branch\":\"topic\"}' https://api.github.com/repos/o/r/contents/a",
@@ -5421,6 +5443,9 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api -X PUT repos/o/r/actions/permissions -F enabled=true",
             "gh api -X PUT repos/o/r/environments/prod",
             "gh api -X PUT repos/o/r/collaborators/x", "gh api repos/o/r/keys -f key=x",
+            "gh api -X PATCH repos/o/r/invitations/3 -f permissions=admin", "gh api -X DELETE repos/o/r/invitations/3",
+            "gh api repos/o/r/actions/policies --input x", "gh api -X DELETE repos/o/r/actions/policies/3",
+            "gh api -X PUT orgs/o/actions/policies/3 -f enforcement=disabled",
             "gh api repos/o/r/hooks --input x",
             "gh api repos/o/r/tags/protection -f pattern='v*'", "gh api -X PUT repos/o/r/immutable-releases",
             "gh api -X DELETE repos/o/r/keys/3", "gh api -X DELETE repos/o/r/hooks/3",
@@ -5458,6 +5483,7 @@ class TestReg067OneWayDoors(unittest.TestCase):
         self.check([], [
             "http https://api.github.com/repos/o/r/rulesets page==2",
             "gh api repos/o/r/rulesets", "gh api repos/o/r/branches/main/protection", "gh api repos/o/r",
+            "gh api repos/o/r/actions/policies", "gh api repos/o/r/invitations", "gh api orgs/o/actions/policies/3",
             "gh repo view o/r",
             "gh repo clone o/r", "gh repo create o/new --private", "gh repo list", "gh secret set X",
             "gh release create v1",
