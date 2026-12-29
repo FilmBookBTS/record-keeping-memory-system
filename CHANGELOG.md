@@ -38,21 +38,22 @@ Windows to start the hooks.
   replaced, as its setup steps say to do. They now run on example records of their own (`EXAMPLE_RECORDS`, identical
   to the starter's), with the tools of the repository they are in. A repository made from the 1.0.3 starter gets the fix
   with the new tools ([how to update](docs/INSTALL.md#update-a-records-repository)).
-- **No spelling gets around the push and merge blocks** (`REG-067`): the hook looked for `git push ... main` and
-  `gh pr merge` in the text, so `sh -c "..."`, a full path, `git push` with `main` checked out, `git push -uf`, a push
-  setting or alias, `gh api .../merge` and `curl` passed, and an `echo` or a commit message that only mentioned a push was
-  blocked. Two new parts of the hook, `rk_shell.py` and `rk_git.py`, find the commands that a call really runs and what
-  they push, merge or change. A push whose branch the text leaves open is blocked, and the message says how to write it.
-  Without the two files, or when one is damaged, such a call is refused.
-- **Every way of committing gets the records checks** (`REG-058`): the hook looked for `git commit` at the start of a
-  command in the root folder and checked the staged files. A commit with `git -C`, by a full path or from a subfolder ran
-  unchecked; `git commit FILE`, `--only` and `-i` were checked on the wrong files; a secret that was staged and then
-  deleted from the folder passed; and without `privacy_check.py` that check was left out without a word. A new part of
-  the hook, `rk_commit.py`, now finds every commit of a call, has git build the files that it will hold, and runs the
-  checks on them. What the text leaves open is refused, and the message says how to write it. So a commit no longer runs
-  behind a command that may change files, such as a test run or `refresh_sums.sh`: it needs a call of its own
-  ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that failed.
-  It was cut after 200 characters, often in the middle of what to do.
+- **Other spellings no longer get around the push and merge blocks** (`REG-067`): the hook looked for
+  `git push ... main` and `gh pr merge` in the text, so `sh -c "..."`, a full path, `git push` with `main` checked out,
+  `git push -uf`, a push setting or alias, `gh api .../merge` and `curl` passed, and an `echo` or a commit message that
+  only mentioned a push was blocked. Two new parts of the hook, `rk_shell.py` and `rk_git.py`, find the commands that a
+  call really runs and what they push, merge or change. A push whose branch the text leaves open is blocked, and the
+  message says how to write it. Without the two files, or when one is damaged, such a call is refused
+  ([what it does not see](docs/LIMITATIONS.md#one-way-doors-reg-067)).
+- **Commits in other spellings get the records checks too** (`REG-058`): the hook looked for `git commit` at the start
+  of a command in the root folder and checked the staged files. A commit with `git -C`, by a full path or from a
+  subfolder ran unchecked; `git commit FILE`, `--only` and `-i` were checked on the wrong files; a secret that was
+  staged and then deleted from the folder passed; and without `privacy_check.py` that check was left out without a word.
+  A new part of the hook, `rk_commit.py`, now finds the commits of a call, has git build the files that it will hold,
+  and runs the checks on them. What the text leaves open is refused, and the message says how to write it. So a commit
+  no longer runs behind a command that may change files, such as a test run or `refresh_sums.sh`: it needs a call of its
+  own ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that
+  failed. It was cut after 200 characters, often in the middle of what to do.
 - **The privacy check reads every file** (`REG-058`): the starter's `privacy_check.py` skipped the search for secrets in
   any file named like one of its tools (`rk_validate.py`, `check_records.sh`, ...), in any folder.
 - **One rule for question ids in every tool** (`REG-066`): four places said what a question id is, and they disagreed.
@@ -67,7 +68,7 @@ Windows to start the hooks.
   the lock of a thread that is bound to one workstream looked for `records/workstreams/<slug>/` in the JSON text of the
   call. A message that named two folders without the slash passed, and so did a search in the folder of another
   workstream and a path with backslashes.
-- **After a compaction nothing changes until the records are read again** (`REG-059`): only the editing tools and messages
+- **After a compaction, changes wait until the records are read again** (`REG-059`): only the editing tools and messages
   to the owner waited. A shell command, a connector, a new agent and the other agents of the session could go on changing
   things. Now every call that may change something waits, in every agent, until the skills are loaded and the records read
   again, and calls that only read go on. A new part of the hook, `rk_reads.py`, says which shell commands only read. A
