@@ -4,6 +4,14 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 
 ## Unreleased
 
+`rk-guard`, the records starter and the chat edition are released together. Most of it answers what real projects, trials in
+live Claude Code sessions and outside reviews found in 1.0.3. The rows named in brackets are in
+`plugins/rk-guard/REGRESSIONS.md`, each with its tests.
+
+**After the update,** a records repository that was made from the 1.0.3 starter needs the new tools and one new check of its
+records before its next commit ([steps](docs/INSTALL.md#update-a-records-repository)). On Windows, Claude Code needs Git for
+Windows to start the hooks.
+
 ### Fixed
 - **Live state needs a live read** (`REG-055`): a fresh Coordinator named "make the repository public" as the next
   step from a three-day-old chat post, when the repository was already public. Each claim in a reply about a live
@@ -157,16 +165,6 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   Tests compare that list with `docs/LIMITATIONS.md`, and the settings and commands in the guides with the plugin. The
   prompt templates have a worker thread bind itself to its workstream first, and `docs/COMPATIBILITY.md` says that no
   check reads Codex's `apply_patch`.
-
-### Changed
-- **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
-  branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments and Actions
-  permissions. The owner makes them on GitHub's own pages. GitHub connector tools and shells behind a connector follow
-  the same rules as Bash.
-- **Every tool call starts the hook** (`REG-059`): tools without a gate started none before. The hook looks whether a
-  recovery is open and ends at once when none is. The owner's prompt is a new event of the hook (`UserPromptSubmit`): it
-  only looks for "release recovery" while a recovery is open, and keeps nothing of the text.
-
 - **The chat edition works without a records repository** (`REG-080`): with no `records/` folder, the
   `record-keeping` skill told a chat user to fill in `records/workstreams/<slug>/STATE.md` and to ask a "Standing
   Records Thread", and in a connected folder it built a five-file workstream structure. The skill now starts by finding
@@ -181,6 +179,15 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   `records-starter.zip`, `chat-edition.zip`, `skill-<name>.zip`), so `releases/latest/download/<file>` always gives the
   newest one, and the guides link to the files themselves. The version is in the release tag. Releases up to
   1.0.3 keep their old names.
+
+### Changed
+- **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
+  branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments and Actions
+  permissions. The owner makes them on GitHub's own pages. GitHub connector tools and shells behind a connector follow
+  the same rules as Bash.
+- **Every tool call starts the hook** (`REG-059`): tools without a gate started none before. The hook looks whether a
+  recovery is open and ends at once when none is. The owner's prompt is a new event of the hook (`UserPromptSubmit`): it
+  only looks for "release recovery" while a recovery is open, and keeps nothing of the text.
 
 ## 1.0.3 — 2026-12-12
 
