@@ -6965,6 +6965,11 @@ class TestReg073WorkstreamFolders(unittest.TestCase):
             yield "Bash", {"command": f"cd {folder}; ls"}
             yield "Bash", {"command": f"grep -r x {folder}*"}
             yield "Monitor", {"command": f"tail -f {folder}/STATE.md", "description": "x"}
+            for detour in (folder.replace("/", "/./"), folder.replace("records/", "records/ops/../"),
+                           "records/workstreams/example-store/../" + folder.rsplit("/", 1)[1]):
+                yield "Read", {"file_path": f"/home/user/repo/{detour}/STATE.md"}
+                yield "Bash", {"command": f"cat '{detour}/STATE.md'"}
+                yield "Grep", {"pattern": "x", "path": detour.replace("/", "\\")}
 
         for tool, given in calls(self.PODCAST):
             with self.subTest(tool=tool, given=given):
@@ -7525,6 +7530,11 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.assertIn("a:check", json.loads(out)["hookSpecificOutput"]["additionalContext"])
         self.after("Skill", {"skill": "a:check"}, {"success": False, "commandName": "a:check"})
         self.assertOpen("reload skills [a:check, b:check]")
+        for blank in ("", " ", "\n"):  # an answer without a name: the one that was asked for counts
+            self.after("Skill", {"skill": "d:check"}, {"success": True, "commandName": blank})
+        loaded = json.loads(self.state().read_text(encoding="utf-8"))["active_skills"]
+        self.assertIn("d:check", loaded)
+        self.assertNotIn("", loaded)
         self.load("a:check")
         self.assertOpen("reload skills [b:check]")
         self.load("b:check")
@@ -7639,7 +7649,8 @@ class TestReg059RecoveryLock(RecoveryCase):
             (dict(text=t), True) for t in (phrase, "Release recovery.", ' "release recovery" ', "RELEASE RECOVERY!",
                                            "\u201crelease recovery\u201d", "please release recovery",
                                            "yes, release the recovery", "Release recovery, thank you.",
-                                           "ok, please release the recovery now")]
+                                           "ok, please release the recovery now",
+                                           "Ok, please release the recovery now, thanks!")]
         projects += [(dict(text=t), False) for t in (
             "Do not release recovery", "release recovery?", "What does release recovery do?", "release", "ok",
             "release recovery and publish", "release recovery\nand publish", "", "no, release recovery",
@@ -8052,6 +8063,8 @@ class TestReg059ReadingCommands(RecoveryCase):
         "shasum a.txt; md5sum a.txt; md5 a.txt; cksum a.txt; basename a.txt; dirname a.txt; realpath a.txt",
         "readlink a.txt; which cat; type cat; seq 2; sleep 0; uname; whoami; id; nproc; printenv; ps; expr 1 + 1",
         "echo x; true; false; :; cd records; pushd .; popd; pwd; break; continue; f() { shift; return; }; f x; exit",
+        "xargs sed -n -e 1p -- < files", "uniq -c -- a.txt", "git cat-file -t HEAD; git cat-file --batch-check < list",
+        "git diff --text; git log --topo-order -1; git diff --find-renames",
     ]
     CHANGES = [
         "echo x > a.txt", "echo x >> a.txt", "cat a.txt > new.txt", "cat a.txt >| b.txt", "> a.txt", ": > new.txt",
@@ -8080,6 +8093,7 @@ class TestReg059ReadingCommands(RecoveryCase):
         "git config core.fsmonitor x; git status", "HOME=$PWD/home git diff",
         "echo a.txt | xargs rm", "echo a.txt | xargs --max-lines rm", "echo new.txt | xargs touch",
         "echo new.txt | xargs uniq -- a.txt", "find . -name a.txt -print0 | xargs -0 rm",
+        "printf 'w new.txt\\0a.txt\\0' | xargs -0 sed --", "printf 'w new.txt\\0a.txt\\0' | xargs -0 sed -n --",
         "bash -c 'rm a.txt'", "sh -c \"touch new.txt\"", "eval 'touch new.txt'", "echo 'touch new.txt' | bash",
         "python3 -c \"open('new.txt', 'w')\"", "python3 - <<'EOF'\nopen('new.txt', 'w')\nEOF", "python3 write.py",
         "awk '{print > \"new.txt\"}' a.txt", "source ./script.sh", ". ./script.sh", "bash script.sh", "./script.sh",
@@ -8151,6 +8165,8 @@ class TestReg059ReadingCommands(RecoveryCase):
         "set +o history; cat a.txt", "set *; cat a.txt", "sleep 0 & wait -n \"$x\"; cat a.txt", "read -e x < list",
         "cat < /dev/udp/a.example/53", "git cat-file --filters HEAD:a.txt", "git config edit", "rg two \"$x\"",
         "date $x", "date +$x", "xargs date < list", "sed -n s/[ab]/x/p a.txt", "sed -n s/[ab]/x/p s/[ab]/x/p",
+        "xargs sed < list", "xargs sed -n -- < list", "uniq a.txt -out", "uniq a.txt -c", "uniq -c a.txt -f1",
+        "git cat-file --t HEAD:a.txt", "git cat-file --text HEAD:a.txt", "git cat-file --fi HEAD:a.txt",
         "sed -n \"/$(git branch --show-current)/p\" a.txt",
         # zsh, which runs the commands on a Mac
         "TRAPEXIT() { touch new.txt; }; cat a.txt", "chpwd() { touch new.txt; }; cd records", "path=./bin; cat a.txt",
@@ -8162,7 +8178,7 @@ class TestReg059ReadingCommands(RecoveryCase):
         super().setUp()
         repo = self.repo
         for name, text in {
-                "a.txt": "one\ntwo\nthree\n", "b.txt": "two\nfour\n", "c.json": '{"a": 1}\n', "list": "./bin\n",
+                "a.txt": "one\ntwo\nthree\n", "b.txt": "two\nfour\n", "c.json": '{"a": 1}\n', "list": "./bin\n", "files": "a.txt\n",
                 "write.sed": "w new.txt\n", "script.sh": "#!/bin/sh\ntouch new.txt\n", "home/.gitconfig":
                 "[diff]\n\texternal = \"touch new.txt; true\"\n", "write.py": "open('new.txt', 'w')\n",
                 "bin/cat": "#!/bin/sh\n/bin/echo x > new.txt\n", "bin/sitecustomize.py": "open('new.txt', 'w')\n",
