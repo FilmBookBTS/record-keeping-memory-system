@@ -91,20 +91,24 @@ _SETTINGS = (
     ("POST PUT PATCH DELETE", "branches/>/protection"), ("POST PUT PATCH DELETE", "branches/>/protection/>"),
     ("POST PUT PATCH DELETE", "rulesets"), ("POST PUT PATCH DELETE", "rulesets/*"),
     ("PUT PATCH POST DELETE", "actions/permissions"), ("PUT PATCH POST DELETE", "actions/permissions/>"),
+    ("POST PUT PATCH DELETE", "actions/policies"), ("POST PUT PATCH DELETE", "actions/policies/*"),
     ("PUT DELETE", "environments/*"), ("PUT DELETE", "environments/*/*"),  # the name can hold a /
     ("POST", "environments/>/deployment-branch-policies"),
     ("PUT DELETE", "environments/>/deployment-branch-policies/*"),
     ("POST", "environments/>/deployment_protection_rules"),
     ("DELETE", "environments/>/deployment_protection_rules/*"),
-    ("PUT DELETE", "collaborators/*"), ("POST", "keys"), ("DELETE", "keys/*"), ("POST", "hooks"),
+    ("PUT DELETE", "collaborators/*"), ("PATCH DELETE", "invitations/*"),
+    ("POST", "keys"), ("DELETE", "keys/*"), ("POST", "hooks"),
     ("PATCH DELETE", "hooks/*"), ("PATCH", "hooks/*/config"), ("POST", "tags/protection"),
     ("DELETE", "tags/protection/*"), ("PUT DELETE", "immutable-releases"), ("PUT DELETE", "vulnerability-alerts"),
     ("PUT DELETE", "automated-security-fixes"), ("PUT DELETE", "private-vulnerability-reporting"),
 )
 _ORG_SETTINGS = tuple(("POST PUT PATCH DELETE", "orgs/*/" + place) for place in (
-    "rulesets", "rulesets/*", "actions/permissions", "actions/permissions/>"))
-_MERGES = (("PUT POST", "pulls/>/merge"), ("PUT POST", "pulls/>/auto_merge"), ("POST", "merges"))
-_WRITES = (("PUT DELETE", "contents/>"), ("POST", "merge-upstream"), ("PATCH DELETE", "git/refs/heads/>"))
+    "rulesets", "rulesets/*", "actions/permissions", "actions/permissions/>", "actions/policies", "actions/policies/*"))
+_MERGES = (("PUT POST", "pulls/>/merge"), ("PUT POST", "pulls/>/merge-async"), ("PUT POST", "pulls/>/auto_merge"),
+           ("POST", "merges"))
+_WRITES = (("PUT DELETE", "contents/>"), ("POST", "merge-upstream"), ("PATCH DELETE", "git/refs/heads/>"),
+           ("POST", "code-scanning/alerts/>/autofix/commits"))
 _AFTER_NAME = frozenset((
     "pulls merges merge-upstream git contents branches rulesets actions environments collaborators keys hooks tags "
     "transfer immutable-releases vulnerability-alerts automated-security-fixes private-vulnerability-reporting issues "
@@ -855,7 +859,7 @@ class Call:
             force = "false" if method == "DELETE" else body.get("force") or "false"
             return pushes(place[len("git/refs/heads/"):], force)
         if write:
-            return pushes(body.get("branch"))
+            return pushes(body.get("target_ref" if "autofix" in write else "branch"))
         if place == "git/refs" and self.allows("POST", method):  # it makes a branch
             return pushes(body.get("ref") or "") if _main(body.get("ref") or "") == 2 else []
         if UNKNOWN not in place or place.rpartition("/")[2] in _HARMLESS:

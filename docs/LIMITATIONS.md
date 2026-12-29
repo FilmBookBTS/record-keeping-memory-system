@@ -208,8 +208,8 @@ connector are judged by the same rules, by their name and their input. The usual
 |---|---|---|
 | A push that reaches `main` or `master`, or a write to them through the GitHub API | blocked | allowed |
 | A force push, to any branch | blocked | allowed |
-| A merge on GitHub: `gh pr merge`, auto-merge, the REST and GraphQL calls | blocked | allowed |
-| A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, Actions permissions | blocked | blocked: the owner does it on GitHub's own pages |
+| A merge on GitHub: `gh pr merge`, auto-merge, the REST calls (`merge`, `merge-async`) and the GraphQL calls | blocked | allowed |
+| A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, permissions and policies of Actions | blocked | blocked: the owner does it on GitHub's own pages |
 | One of these that the text leaves open, such as `git push origin $BRANCH` | blocked, and the message says how to write it | allowed, except for the settings |
 
 **It applies in every repository**, also in one without records, wherever the plugin is installed. A setting in the
@@ -228,7 +228,9 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
   know (`parallel`, `tmux send-keys`).
 - `git $COMMAND`, `gh $COMMAND` and `curl $URL` when nothing else in the call says what they do.
 - Pushes inside submodules that `git push --recurse-submodules=on-demand` starts.
-- Secrets, variables, releases and Pages, and the tools of other hosts (`glab mr merge`).
+- Secrets, variables, releases and Pages, switching a workflow off, letting a waiting deployment go on, which teams of an
+  organization may use a repository, and the tools of other hosts (`glab mr merge`).
+- What GitHub adds later. The requests were compared with GitHub's own list on 2026-12-29.
 - A web browser, and anything that runs outside Claude.
 - Who wrote the go. `RK_OWNER_GO` in `env` of a settings file counts: in your own `~/.claude/settings.json` and in a file
   of the project (`.claude/settings.local.json`, `.claude/settings.json`), also when that file came with the clone of
