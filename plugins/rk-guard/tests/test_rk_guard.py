@@ -5362,6 +5362,7 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh api -X PUT \"repos/$R/pulls/$N/merge-async\"", "gh api -X PUT repositories/7/pulls/3/merge-async",
             f"curl -L -X PUT -H 'Authorization: Bearer x' {api} -d '{{\"merge_action\":\"direct_merge\"}}'",
             f"wget -q --method=PUT {api} -O -", f"http PUT {api}",
+            "curl -X PUT https://proxy.example.invalid/repos/o/r/pulls/3/merge-async",
         ])
         self.check([], [
             f"curl -s {api}/6d0e4b1c-0000-4000-8000-000000000001",  # what became of it
@@ -5486,7 +5487,7 @@ class TestReg067OneWayDoors(unittest.TestCase):
             "gh repo delete o/r --yes", "gh repo archive o/r", "gh repo unarchive o/r", "gh repo rename new",
             "gh repo deploy-key add k.pub", "bash -c 'gh repo delete o/r --yes'",
             "curl -X DELETE https://api.github.com/repos/o/r/rulesets/7",
-            "curl -X DELETE https://api.github.com/repos/o/r",
+            "curl -X DELETE https://api.github.com/repos/o/r", "curl -X DELETE https://api.github.com./repos/o/r",
             "gh api graphql -f query='mutation { updateBranchProtectionRule(input: {}) { x } }'",
             "gh api graphql -f query='mutation { deleteRepositoryRuleset(input: {}) { x } }'",
         ]
