@@ -268,8 +268,9 @@ class Reads:
 
     def is_tool(self, c):
         """Whether C runs one of the records tools of this session, or the validator of the plugin, and only reads."""
-        path, words = self.sh.program(c.args)
-        if (not self.known(c.args[0]) if path != c.args[0] else "/" not in path) or None in c.folders or (
+        word, words = self.sh.program(c.args)
+        path = self.sh.native(word)
+        if (not self.known(c.args[0]) if word != c.args[0] else "/" not in path) or None in c.folders or (
                 self.sh.UNKNOWN in path):
             return False
         tool = self.sh.base_name(path)

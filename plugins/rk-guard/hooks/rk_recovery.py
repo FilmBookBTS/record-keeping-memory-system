@@ -103,8 +103,8 @@ def _named(sh, c):
         if place in c.loose:
             if c.loose[place]:
                 patterns += [os.path.normpath(os.path.join(folder, c.loose[place])) for folder in folders]
-        elif sh.UNKNOWN not in word:
-            files.update(os.path.realpath(os.path.join(folder, word)) for folder in folders)
+        elif sh.UNKNOWN not in sh.native(word):
+            files.update(os.path.realpath(os.path.join(folder, sh.native(word))) for folder in folders)
     return files, patterns
 
 

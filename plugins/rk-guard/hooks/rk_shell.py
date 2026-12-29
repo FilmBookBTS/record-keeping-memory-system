@@ -23,6 +23,7 @@ rk_guard.py loads it for the Bash calls that need it.
 from __future__ import annotations
 
 import functools
+import os
 import posixpath
 import re
 
@@ -30,6 +31,7 @@ UNKNOWN = "\0"  # in a word: a piece only the shell will know
 BRANCH = "\1"   # in a word or in Command.branches: the branch that is checked out now
 PERHAPS = UNKNOWN * 2  # as the value of an exported variable: it may not be exported at all
 PIPED = 2  # as Command.hushed: the next part of the pipeline reads the output
+PATHS = os.path  # how this computer writes folders. This reader always writes them with slashes, on Windows as C:/w
 
 MAX_DEPTH = 30     # substitutions, groups and scripts inside each other
 MAX_STEPS = 60000  # commands and words read
@@ -116,6 +118,7 @@ _LIST = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=(?=\()")
 _PLACE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[.*?\])?(?:(\+?)=|$)", re.S)  # a word that names a variable
 _REDIRECT = re.compile(r"(\d+|\{[A-Za-z_]\w*\})?(<<<|<<-?|<>|<&|>&|>>|>\||<(?!\()|>(?!\())|&>>?")
 _DOCUMENT = re.compile(r"(?<!<)<<(?!<)")
+_DRIVE = re.compile(r"(?:([A-Za-z]):|/([A-Za-z]))(?=/|\Z)")  # C:/w, and /c/w as Git Bash writes it
 _RESERVED = re.compile(r"(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|function|select|time|coproc|\[\["
                        r"|!|\{|\})(?=[\s;&|<>()]|$)")
 _FUNCTION = re.compile(r"[ \t]*\([ \t]*\)")
@@ -607,12 +610,29 @@ def called(args):
     return name if re.fullmatch(r"\[|[\w.+-]{1,40}", name) else "a program that only the shell will know"
 
 
+def native(path):
+    """PATH as Python can open it. On Windows Git Bash has names of its own: /c/w is C:/w and /tmp the folder for
+    temporary files. Where its other folders are, such as /usr, only the shell will know."""
+    if PATHS is posixpath or not path or UNKNOWN in path:
+        return path
+    path = path.replace("\\", "/")
+    if path[:5] in ("/tmp", "/tmp/"):
+        import tempfile
+        path = tempfile.gettempdir().replace("\\", "/") + path[4:]
+    drive = _DRIVE.match(path)
+    if drive:
+        return (drive[1] or drive[2]).upper() + ":/" + path[drive.end():].lstrip("/")
+    return UNKNOWN if path[:1] == "/" and path[:2] != "//" else path
+
+
 def join_folder(folder, path):
     """PATH as seen from FOLDER, or None when only the shell will know it."""
-    if path is None or UNKNOWN in path or not path.startswith("/") and folder is None:
+    path = native(path)
+    if path is None or UNKNOWN in path or folder is None and not PATHS.isabs(path):
         return None
-    full = posixpath.normpath(posixpath.join(folder or "/", path))
-    return "/" + full.lstrip("/")
+    if PATHS is posixpath:
+        return "/" + posixpath.normpath(posixpath.join(folder or "/", path)).lstrip("/")
+    return PATHS.normpath(PATHS.join(folder or "", path)).replace("\\", "/")
 
 
 def _data(name, args):
@@ -895,8 +915,8 @@ class _Reader:
                     w.fields[-1][2] = True
                 if "~" in piece:
                     if c == "~" and self.i == w.start:
-                        home = self.shared.env.get("HOME")
-                        piece = _TILDE.sub(home if home and piece[1:2] in ("", "/") else UNKNOWN, piece, 1)
+                        home = self.shared.env.get("HOME") if piece[1:2] in ("", "/") else None
+                        piece = (home or UNKNOWN) + _TILDE.sub("", piece, 1)
                         w.bare = False
                     if whole or _ASSIGN.match(t, w.start):
                         piece = _TILDE_LATER.sub(UNKNOWN, piece)
@@ -2223,8 +2243,8 @@ class _Reader:
         top, up = self.shared.top(folder) if folder else None, folder
         if top or not folder:
             return (top,)
-        while not top and up != "/":
-            up = posixpath.dirname(up)
+        while not top and up != PATHS.dirname(up):
+            up = PATHS.dirname(up)
             top = self.shared.top(up)
         return (folder, top) if top else (folder,)
 
