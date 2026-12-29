@@ -6636,11 +6636,11 @@ class RecoveryCase(unittest.TestCase):
         return self.before("mcp__hearthbot__post_message", {"text": text}, **kw)
 
     def sent(self, text, **kw):
-        """A message that the hook lets through and that is delivered."""
+        """A message that the hook lets through and that is delivered. What Claude is told then."""
         code, said = self.post(text, **kw)
         self.assertEqual(code, 0, said)
-        self.after("mcp__hearthbot__post_message", {"text": text}, [{"type": "text", "text": '{"message_id": "m"}'}],
-                   **kw)
+        return self.told(self.after("mcp__hearthbot__post_message", {"text": text},
+                                    [{"type": "text", "text": '{"message_id": "m"}'}], **kw)[1])
 
     def wake(self, text, reason="mention", trigger="true", who="human", trust="principal", **kw):
         """A prompt as a thread of a project gets it, with TEXT as the message in it."""
@@ -7368,6 +7368,47 @@ class TestReg059RecoveryLock(RecoveryCase):
         self.compact()
         self.assertIn(way_out, self.post("The page is drafted.")[1])
 
+    def test_reg059_the_answer_to_the_notice_says_what_else_can_be_done(self):
+        """In a live session of a project a skill was gone. Claude tried it, sent the notice and nothing else, and
+        waited for the message that rk-guard had promised. It came only with a refusal, so the owner heard nothing."""
+        self.load(self.SKILL, "retired:old-skill")
+        self.assertIn("When one of them cannot be loaded or read, rk-guard gives you a message for the owner as soon "
+                      "as you write to them; their answer \"release recovery\" ends the recovery.",
+                      self.told(self.compact()))
+        records = "records/STATE.md, records/REGRESSIONS.md"
+        said = self.sent(self.NOTICE)
+        self.assertIn(f"Still open: reload skills [retired:old-skill, {self.SKILL}]; re-read {records}. ", said)
+        self.assertIn(self.LOST.format(f"reload the skills retired:old-skill, {self.SKILL} and could not re-read "
+                                       f"{records}", "them"), said)
+        self.load(self.SKILL)
+        self.read()
+        ready = self.LOST.format("reload the skill retired:old-skill", "it")
+        self.assertEqual(self.sent(self.NOTICE), "rk-guard: The notice is out. Still open: reload skills "
+                         "[retired:old-skill]. If one of these cannot be loaded or read, send the owner this message "
+                         f"as it is, with only the names that are missing: {ready}")
+        self.assertEqual(self.sent(ready), "")
+        said = self.sent(self.NOTICE)
+        self.assertIn("You have already told the owner what you cannot restore. Wait for their answer.", said)
+        self.assertNotIn(ready, said)
+        self.wake("release recovery")
+        self.assertEqual(self.sent(self.NOTICE), "")
+
+    def test_reg059_only_a_notice_of_an_open_recovery_gets_that_answer(self):
+        self.load(self.SKILL)
+        self.assertEqual(self.sent(self.NOTICE), "")
+        self.compact()
+        call = ("mcp__hearthbot__post_message", {"text": self.NOTICE})
+        self.assertEqual(self.after(*call, {"error": "timeout"}, is_error=True), (0, "", ""))
+        for mode in ("observe", "off"):
+            self.assertEqual(self.sent(self.NOTICE, env={"RK_GUARD_MODE": mode}), "")
+        self.load(self.SKILL)
+        self.read()
+        self.assertEqual(self.sent(self.NOTICE), "")
+        self.compact("helper")
+        said = self.sent(self.NOTICE, agent="helper")
+        self.assertIn("stop here and say so in your final report", said)
+        self.assertNotIn("send the owner", said)
+
     def test_reg059_a_reload_and_a_command_say_only_what_matters(self):
         """A note about a skill or a record comes only when one of those that are to be restored does not count."""
         def load(skill, answer):
@@ -7884,7 +7925,8 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
         self.load(self.SKILL)
         self.read()
         told = self.told(self.fire("SessionStart", source="compact")[1])
-        self.assertIn("nothing is outstanding. Only say in one line that the context was compacted.", told)
+        self.assertIn("nothing is outstanding. One thing is left: say in one line that the context was compacted.",
+                      told)
         self.assertIn("COMPACTION_ANNOUNCE", self.post("The page is drafted.")[1])
 
     def test_reg071_half_a_recovery_goes_on_where_it_was(self):
@@ -8018,9 +8060,12 @@ class TestReg071OneRecoveryPerCompaction(RecoveryCase):
                 self.assertNotIn("STATE.md", said)
 
     def test_reg071_claude_is_told_when_a_recovery_is_over(self):
-        notice = " Only say in one line{} that the context was compacted."
-        for name, env, left in (("terminal", self.LOCAL, notice.format(" of your final reply")),
-                                ("projects", self.CLOUD, notice.format("")), ("announced", self.CLOUD, "")):
+        """Told to "only say in one line of your final reply that the context was compacted", Claude wrote a final reply
+        with that line and without the answer, which stood above its first call (seen in live sessions)."""
+        notice = " One thing is left: say in one line{} that the context was compacted{}."
+        final = notice.format(" of your final reply", ", and repeat there what you have already answered")
+        for name, env, left in (("terminal", self.LOCAL, final), ("projects", self.CLOUD, notice.format("", "")),
+                                ("announced", self.CLOUD, "")):
             with self.subTest(name):
                 kw = {"env": env, "sid": name}
                 self.load(self.SKILL, **kw)
