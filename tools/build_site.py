@@ -201,7 +201,7 @@ footer{background:var(--navy);color:var(--ice);padding:40px 24px;font-size:14px}
 footer .wrap{max-width:1120px;margin:0 auto;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:center}
 footer a{color:#fff}
 .reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s ease}.reveal.in{opacity:1;transform:none}
-@media (max-width:960px){.hero .wrap,.station,.station.flip{grid-template-columns:minmax(0,1fr)}.station.flip .copy{order:0}
+@media (max-width:960px){table{display:block;overflow-x:auto;font-size:13px}.hero .wrap,.station,.station.flip{grid-template-columns:minmax(0,1fr)}.station.flip .copy{order:0}
 .main{grid-template-columns:minmax(0,1fr)}.rail{display:none}.cards{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal,.ln{opacity:1!important;transform:none!important;transition:none!important}}
 </style>
@@ -304,15 +304,20 @@ footer a{color:#fff}
 <section id="get" class="reveal">
  <div class="kicker">Get it</div>
  <h2>Plain files, bash and Python. No services to run.</h2>
- <div class="cards">
-  <div class="card"><span class="tag">Tested offline</span><h3>Claude Code</h3><p>Install the <code>rk-guard</code> plugin, make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
+ <p>Three ways to use it with Claude share the same records and rules. Each card says how far that version has been tested.</p>
+ <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))">
+  <div class="card"><span class="tag sim">1.0.3 live</span><h3>Claude Code Projects</h3><p>Cloud threads with a Coordinator. The <code>rk-guard</code> hooks enforce the rules, and CI checks your private records repository. 1.0.3 runs in live project threads; 1.0.4 has not run in a Project yet.</p>
+   <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/docs/INSTALL.md">Setup guide</a></div>
+  <div class="card"><span class="tag">Tested offline and in 17 live trials</span><h3>Claude Code</h3><p>1. Install the <code>rk-guard</code> plugin. This command was run on 28 December 2026 with Claude Code 2.1.358 and 2.1.330.</p>
+   <div class="copybox"><pre class="nw">claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system</pre><button type="button" data-copy>Copy</button></div>
+   <p>2. Make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
    <div class="copybox"><pre class="nw">python3 -I records/tools/rk_validate.py init
 bash records/tools/refresh_sums.sh
 bash records/tools/check_records.sh</pre><button type="button" data-copy>Copy</button></div></div>
-  <div class="card"><span class="tag sim">Prompt-only</span><h3>Claude chats</h3><p>The chat edition is the three skills' instructions alone. Your records are one file, <code>RECORDS.md</code>. Nothing is blocked, so the model has to follow the instructions.</p>
+  <div class="card"><span class="tag sim">Simulation only</span><h3>Claude chats</h3><p>The chat edition is the skills' instructions alone. Your records are one file, <code>RECORDS.md</code>. Nothing is blocked. Tested in simulation, not yet in the live Claude app.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/chat-edition/README.md">Read the chat edition notes</a></div>
-  <div class="card"><span class="tag">Experimental</span><h3>Codex CLI</h3><p>The hooks are not verified on Codex: no end-to-end test exists yet. Set <code>RK_HOST=codex-cli</code> and every session says so.</p>
-   <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/docs/COMPATIBILITY.md">Compatibility matrix</a></div>
+ </div>
+ <p class="note" style="color:var(--muted)">Codex CLI is experimental: the hooks are not verified there. See the <a href="{{GITHUB}}/blob/main/docs/COMPATIBILITY.md">compatibility matrix</a>.</p>
  </div>
 </section>
 
