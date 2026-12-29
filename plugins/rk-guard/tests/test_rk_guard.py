@@ -16,7 +16,9 @@ import io
 import itertools
 import json
 import marshal
+import ntpath
 import os
+import posixpath
 import random
 import re
 import shlex
@@ -4702,6 +4704,61 @@ class TestShellReader(unittest.TestCase):
                 self.assertEqual(self.folders(text), want)
         self.assertEqual(self.folders("cd \"$(git rev-parse --show-toplevel)\" && git x", top=lambda f: "/up"),
                          ["/w", "/up"])
+
+    def test_reg067_a_folder_of_windows_is_one_in_every_spelling(self):
+        """Windows writes C:\\w, git C:/w and Git Bash /c/w. After a "cd" the reader made "/C:\\w" of them, which is no
+        folder: a commit behind it passed without the records check, and a push from a branch of its own was refused."""
+        self.sh.PATHS, temporary = ntpath, unittest.mock.patch.object(tempfile, "tempdir", "c:\\t")
+        temporary.start()
+        self.addCleanup(temporary.stop)
+        for folder, path, want in [
+                (None, "C:\\w\\a", "C:/w/a"), (None, "c:/w/./a/", "C:/w/a"), (None, "/c/w//a", "C:/w/a"),
+                (None, "/C", "C:/"), (None, "c:", "C:/"), ("C:/w", "a\\b", "C:/w/a/b"), ("C:/w", "../a", "C:/a"),
+                ("C:/w", "..", "C:/"), ("C:/", "..", "C:/"), ("C:/w", ".", "C:/w"), ("C:/w", "D:\\a", "D:/a"),
+                ("C:/w", "\\\\server\\share\\a", "//server/share/a"), ("C:/w", "//server/share/a", "//server/share/a"),
+                ("C:/w", "/tmp/a", "C:/t/a"), (None, "/tmp", "C:/t"),
+                # Git Bash has these. Only the shell knows where they are.
+                ("C:/w", "/usr/bin", None), ("C:/w", "/", None), ("C:/w", "/tmpa", None), ("C:/w", "/cd/a", None),
+                (None, "a", None), ("C:/w", "a/\0", None), ("C:/w", None, None),
+        ]:
+            with self.subTest(folder=folder, path=path):
+                self.assertEqual(self.sh.join_folder(folder, path), want)
+        self.sh.PATHS = posixpath
+        for folder, path, want in [("/w", "C:\\a", "/w/C:\\a"), ("/w", "/c/a", "/c/a"), (None, "//w/../a", "/a"),
+                                   (None, "C:/w", None), ("/w", "/usr", "/usr")]:
+            with self.subTest(folder=folder, path=path):
+                self.assertEqual(self.sh.join_folder(folder, path), want)
+
+    def test_reg067_a_command_on_windows_is_followed_into_its_folder(self):
+        self.sh.PATHS = ntpath
+        here = {"folder": "C:/w", "is_dir": lambda f: f in ("C:/w", "C:/w/a", "D:/b"),
+                "top": lambda f: "C:/w" if f.startswith("C:/w") else None}
+        for text, want in [
+                ("cd a && git x", ["C:/w/a"]), ("cd 'C:\\w\\a'; git x", ["C:/w/a"]), ("cd /c/w/a; git x", ["C:/w/a"]),
+                ("cd c:/w/a; git x; cd ..; git y", ["C:/w/a", "C:/w"]), ("cd D:/b && git x; cd - && git y", ["D:/b", "C:/w"]),
+                ("(cd /d/b; git x); git y", ["D:/b", "C:/w"]), ("cd /usr && git x", ["None"]),
+                ("cd new; git x", ["C:/w/new or C:/w"]), ("cd \"$(pwd)/a\" && git x", ["C:/w/a"]),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.folders(text, **here), want)
+        got = self.read("git checkout -b topic && cd /c/w/a && git x", **here).commands[-1]
+        self.assertEqual((got.folders, got.branches), (("C:/w/a",), ("topic",)))
+
+    def test_reg067_the_search_for_the_repository_around_ends(self):
+        """Outside of a repository it went up to "/", which no folder of Windows has above it: the hook ran until Claude
+        Code stopped it, and the call was refused."""
+        for paths, folder, want in ((posixpath, "/w/a", ["/w/a", "/w", "/"]), (ntpath, "C:/w/a", ["C:/w/a", "C:/w", "C:/"]),
+                                    (ntpath, "//server/share/a", ["//server/share/a", "//server/share/"])):
+            asked, self.sh.PATHS = [], paths
+
+            def top(where):
+                asked.append(where)
+                self.assertLess(len(asked), 50, f"the search does not end: {asked[:6]}")
+
+            with self.subTest(folder=folder):
+                got = self.read("git checkout -b topic && git x", folder=folder, top=top).commands[-1]
+                self.assertEqual((got.folders, got.branches), ((folder,), ("topic",)))
+                self.assertEqual(list(dict.fromkeys(asked)), want)
 
     def test_shell_reader_knows_that_a_step_can_fail(self):
         """A folder that is not there yet: `&&` only goes on when the step worked, a new line goes on anyway."""
@@ -9604,8 +9661,8 @@ class TestReg065Launcher(unittest.TestCase):
         clean.update({"PATH": str(self.bin), "CLAUDE_PLUGIN_ROOT": str(self.plugin), "RK_STATE_DIR": str(self.tmp / state),
                       "RK_MARKER_PATH": str(self.tmp / "no-marker"), **(env or {})})
         given = {"hook_event_name": event, "session_id": "s65", "cwd": str(self.work), **fields}
-        p = subprocess.run(argv, input=json.dumps(given), capture_output=True, text=True, cwd=str(self.work), env=clean,
-                           timeout=60)
+        p = subprocess.run(argv, input=json.dumps(given, ensure_ascii=False), capture_output=True, encoding="utf-8",
+                           cwd=str(self.work), env=clean, timeout=60)
         return p.returncode, p.stdout, p.stderr
 
     def start(self, event, env=None, state="state", **fields):
@@ -9693,6 +9750,20 @@ class TestReg065Launcher(unittest.TestCase):
                 with self.subTest(kind=kind, name=name):
                     self.assertEqual(self.start("PreToolUse", **self.PUSH), (2, "", noise + want[2]))
                     self.assertEqual(self.start("PreToolUse", **self.LOOK), (0, "", noise))
+
+    def test_reg065_an_event_is_read_as_utf_8_on_every_computer(self):
+        """Python on Windows takes what it reads for the letters of that country. A closing quotation mark or an emoji in
+        a message that a gate refuses then stopped the hook, and a claim with an apostrophe was not recognized."""
+        self.program("python3", self.real)
+        messages = "The next step is still open: should I publish “it”?", "Is the draft 📝 done? It isn’t clear – maybe."
+        for number, text in enumerate(messages):
+            want = self.start("Stop", state=f"plain{number}", last_assistant_message=text)
+            self.assertEqual(want[0], 2)
+            self.assertIn(text.partition("?")[0], want[1] + want[2])
+            for encoding in ("cp1252", "cp1252:surrogateescape", "ascii:surrogateescape", "cp932"):
+                with self.subTest(text=text, encoding=encoding):
+                    self.assertEqual(self.start("Stop", {"PYTHONIOENCODING": encoding}, state=f"{encoding[:5]}{number}",
+                                                last_assistant_message=text), want)
 
     def test_reg065_a_hook_that_breaks_is_no_missing_python(self):
         (self.plugin / "hooks" / "rk_guard.py").write_text("raise RuntimeError('broken on purpose')\n", encoding="utf-8")
