@@ -12,8 +12,7 @@ other, or the documentation with the code, lives here:
   - docs/COMPATIBILITY.md matches the hook's host matrix (RK-040);
   - the README graphics, the walkthrough page and the demo session build with no docs/archive/ (RK-060);
   - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), for this
-    version and build of the plugin (REG-069), and the published record, docs/examples/test-results-1.0.3.json, never
-    changes (REG-056);
+    version and build of the plugin (REG-069), and the published records, one for each release, never change (REG-056);
   - a records repository made from the starter passes the starter's own checks once it is in use (REG-060), also in a
     clone on Windows (REG-076);
   - on GitHub the tools of the base branch judge a pull request in such a repository, not only its own (REG-061);
@@ -41,10 +40,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "1.0.3"
-PUBLISHED = "docs/examples/test-results-1.0.3.json"
 CANDIDATE = "docs/examples/test-results-candidate.json"
-# The record as published with release 1.0.3 (tag v1.0.3). Written out here, not read from the tool it checks.
-PUBLISHED_SHA256 = "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b"
+# The records published with each release, as in its tag, oldest first. Written out here, not read from the tool that this
+# checks.
+PUBLISHED = {
+    "docs/examples/test-results-1.0.3.json": "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b",
+}
+NEWEST = list(PUBLISHED)[-1]
 # The build of the plugin in that release, as tools/check_installed.py names it for the published ZIP.
 RELEASED_BUILD = "650f1b6af95af4626e8cbab90a932f37f7e6dbe484a5b3d9018598fdc95d3006"
 SKILLS = ("record-keeping", "verify-facts", "roast")
@@ -354,7 +356,7 @@ class TestDocsBuildWithoutArchive(unittest.TestCase):
                 self.assertEqual(len(sizes), 1, f"{name}: {table[:100]}")
 
     def test_readme_test_counts_match_the_published_results(self):
-        data = json.loads((ROOT / PUBLISHED).read_text(encoding="utf-8"))
+        data = json.loads((ROOT / NEWEST).read_text(encoding="utf-8"))
         want = [(len(su["tests"]), len(su["tests"])) for su in data["suites"]]
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         got = [(int(a), int(b)) for a, b in re.findall(r"\*\*(\d+) of (\d+) pass\*\*", readme)]
@@ -384,12 +386,38 @@ class ResultsCase(unittest.TestCase):
     def check(self, *flags):
         return run(sys.executable, "-I", "tools/record_results.py", "--check", *flags, cwd=self.copy)
 
+    def record(self, more="", code=0, args=()):
+        """Runs the tool's real main() with ARGS. Its suites are stubbed, because running them here would run this test
+        again; MORE is what the stub does besides, with PATH as the suite's file and RESULTS as its answer."""
+        stub = ("import importlib.util, subprocess, sys\n"
+                "spec = importlib.util.spec_from_file_location('rr', 'tools/record_results.py')\n"
+                "rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)\n"
+                "def run_suite(path, cwd):\n"
+                "    results = [(n, 'pass') for n in rr.inventory(path)]\n"
+                f"    {more or 'pass'}\n"
+                "    return results, int(any(r != 'pass' for _, r in results))\n"
+                "rr.run_suite = run_suite\n"
+                f"sys.argv = ['record_results.py', *{args!r}]\n"
+                "rr.main()\n")
+        p = run(sys.executable, "-I", "-c", stub, cwd=self.copy)
+        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
+        return p.stdout + p.stderr
+
+    def both_checks(self, code, says=""):
+        for flags in ((), ("--inventory-only",)):
+            p = self.check(*flags)
+            self.assertEqual((p.returncode, p.stderr), (code, ""), p.stdout)
+            self.assertIn(says, p.stdout)
+
 
 class TestPublishedResultsAreFrozen(ResultsCase):
     """REG-056: recording results for unreleased code rewrote the published 1.0.3 record."""
 
     def test_reg056_the_published_record_is_the_released_one(self):
-        self.assertEqual(hashlib.sha256((ROOT / PUBLISHED).read_bytes()).hexdigest(), PUBLISHED_SHA256)
+        for path, digest in PUBLISHED.items():
+            self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), digest, path)
+        there = {p.relative_to(ROOT).as_posix() for p in (ROOT / "docs/examples").glob("test-results-*.json")}
+        self.assertEqual(there, {CANDIDATE, *PUBLISHED})
 
     def test_reg056_recording_writes_the_candidate_and_never_the_published_record(self):
         # Runs the tool's real main() with the suites stubbed: running them here would run this test again.
@@ -402,25 +430,72 @@ class TestPublishedResultsAreFrozen(ResultsCase):
         (self.copy / CANDIDATE).unlink(missing_ok=True)
         p = run(sys.executable, "-I", "-c", stub, cwd=self.copy)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(hashlib.sha256((self.copy / PUBLISHED).read_bytes()).hexdigest(), PUBLISHED_SHA256)
+        for path, digest in PUBLISHED.items():
+            self.assertEqual(hashlib.sha256((self.copy / path).read_bytes()).hexdigest(), digest, path)
         data = json.loads((self.copy / CANDIDATE).read_text(encoding="utf-8"))
         self.assertIs(data["published"], False)
         p = self.check()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_reg056_check_fails_when_the_published_record_changes_or_is_missing(self):
-        path = self.copy / PUBLISHED
-        original = path.read_bytes()
-        for flags in ((), ("--inventory-only",)):
-            path.write_bytes(original + b"\n")
-            p = self.check(*flags)
-            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-            self.assertIn("published", p.stdout)
-            path.unlink()
-            p = self.check(*flags)
-            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-            self.assertIn("published", p.stdout)
-            path.write_bytes(original)
+        for rel in PUBLISHED:
+            path = self.copy / rel
+            original = path.read_bytes()
+            for flags in ((), ("--inventory-only",)):
+                path.write_bytes(original + b"\n")
+                p = self.check(*flags)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("published", p.stdout)
+                path.unlink()
+                p = self.check(*flags)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn("published", p.stdout)
+                path.write_bytes(original)
+
+    def test_reg056_each_release_gets_a_record_of_its_own(self):
+        """The results of 1.0.3 had the only place, so those of the next release would have taken it."""
+        manifest, tool = self.copy / "plugins/rk-guard/.claude-plugin/plugin.json", self.copy / "tools/record_results.py"
+        new = self.copy / "docs/examples/test-results-9.9.9.json"
+
+        def publish(code, says):
+            said = self.record(code=code, args=("--publish",))
+            self.assertIn(says, said)
+            return said
+
+        self.record()
+        publish(1, f"{NEWEST} exists")
+        manifest.write_text(manifest.read_text(encoding="utf-8").replace(f'"{VERSION}"', '"9.9.9"'), encoding="utf-8")
+        publish(1, "the candidate record is about ")
+        self.record("results[0] = (results[0][0], 'fail')", code=1)
+        publish(1, "not passing")
+        self.assertFalse(new.exists())
+        self.record()
+        said = publish(0, "test-results-9.9.9.json")
+        text = new.read_text(encoding="utf-8")
+        got, candidate = json.loads(text), json.loads((self.copy / CANDIDATE).read_text(encoding="utf-8"))
+        self.assertIs(got["published"], True)
+        self.assertEqual([got[k] for k in ("version", "build", "suites")], [candidate[k] for k in ("version", "build", "suites")])
+        # The tool has to know its digest, or a change of it would not be seen
+        self.both_checks(1, "test-results-9.9.9.json")
+        line = f'    "9.9.9": "{hashlib.sha256(new.read_bytes()).hexdigest()}",\n'
+        self.assertIn(line, said)
+        source = tool.read_text(encoding="utf-8")
+        tool.write_text(re.sub(r"^(RELEASES = \{.*?)^\}", lambda m: m[1] + line + "}", source, flags=re.S | re.M), encoding="utf-8")
+        self.both_checks(0)
+        publish(1, "test-results-9.9.9.json exists")
+        self.assertEqual(new.read_text(encoding="utf-8"), text)
+        # The picture and the page show the results of the newest release
+        for name in ("readme_art.py", "build_site.py"):
+            p = run(sys.executable, "-I", f"tools/{name}", cwd=self.copy)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        picture = (self.copy / "docs/images/readme/results.svg").read_text(encoding="utf-8")
+        self.assertIn("9.9.9", picture)
+        self.assertNotIn(VERSION, picture)
+        tests = sum(len(suite["tests"]) for suite in got["suites"])
+        self.assertEqual(picture.count("<circle class="), tests)
+        # The dots appear one after the other, over and over. With many tests the last ones came after the end of a round
+        self.assertLess(max(float(x) for x in re.findall(r"\{0%,([\d.]+)%\{opacity:0", picture)), 50)
+        self.assertIn("in rk-guard 9.9.9: ", (self.copy / "docs/index.html").read_text(encoding="utf-8"))
 
     def test_reg056_check_fails_when_the_candidate_is_not_marked_unpublished(self):
         path = self.copy / CANDIDATE
@@ -472,29 +547,6 @@ class TestPublishedResultsAreFrozen(ResultsCase):
 class TestReg069ResultsNameTheirBuild(ResultsCase):
     """REG-069: the record of the test results did not say which code was tested. A change of the hook after the last
     recording left a record that still said that everything passes."""
-
-    def record(self, more="", code=0):
-        """Runs the tool's real main(). Its suites are stubbed, because running them here would run this test again;
-        MORE is what the stub does besides, with PATH as the suite's file and RESULTS as its answer."""
-        stub = ("import importlib.util, subprocess, sys\n"
-                "spec = importlib.util.spec_from_file_location('rr', 'tools/record_results.py')\n"
-                "rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)\n"
-                "def run_suite(path, cwd):\n"
-                "    results = [(n, 'pass') for n in rr.inventory(path)]\n"
-                f"    {more or 'pass'}\n"
-                "    return results, int(any(r != 'pass' for _, r in results))\n"
-                "rr.run_suite = run_suite\n"
-                "sys.argv = ['record_results.py']\n"
-                "rr.main()\n")
-        p = run(sys.executable, "-I", "-c", stub, cwd=self.copy)
-        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
-        return p.stdout + p.stderr
-
-    def both_checks(self, code, says=""):
-        for flags in ((), ("--inventory-only",)):
-            p = self.check(*flags)
-            self.assertEqual((p.returncode, p.stderr), (code, ""), p.stdout)
-            self.assertIn(says, p.stdout)
 
     def test_reg069_the_record_names_the_version_and_the_build(self):
         self.record()
