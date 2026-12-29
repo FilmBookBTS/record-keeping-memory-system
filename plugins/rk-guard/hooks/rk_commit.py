@@ -44,6 +44,7 @@ BUDGET_S, LEAST_S = 20.0, 0.05
 MAX_LOOK = 2000        # files and folders looked at to see whether records are near
 MAX_LIST = 1 << 20     # bytes of a file with names
 MAX_EXPORT = 64 << 20  # bytes of the files that one commit brings in
+LINE_MAX = 500         # characters of what a check said. The end of its line says what to do
 
 ALONE = "Run the commit in a call of its own."
 ADD_ALONE = "Run git add in a call of its own, then the commit."
@@ -980,7 +981,8 @@ class Commits:
                 for name in sorted(renamed, key=len, reverse=True):
                     line = line.replace(name, renamed[name])
                 number = f" (exit {p.returncode})" if code == FAILED else ""
-                raise Blocked(code, f" because {label} failed{number}: {line[:200]}")
+                line = line if len(line) <= LINE_MAX else line[:LINE_MAX] + " ..."
+                raise Blocked(code, f" because {label} failed{number}: {line}")
 
     def export(self, commit, home):
         """Writes the files that COMMIT brings into HOME to a folder: (the folder or None, {new name: name}). Files

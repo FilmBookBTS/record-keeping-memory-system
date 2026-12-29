@@ -43,7 +43,8 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   the hook, `rk_commit.py`, now finds every commit of a call, has git build the files that it will hold, and runs the
   checks on them. What the text leaves open is refused, and the message says how to write it. So a commit no longer runs
   behind a command that may change files, such as a test run or `refresh_sums.sh`: it needs a call of its own
-  ([what it checks](docs/LIMITATIONS.md#commits-reg-058)).
+  ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that failed.
+  It was cut after 200 characters, often in the middle of what to do.
 - **The privacy check reads every file** (`REG-058`): the starter's `privacy_check.py` skipped the search for secrets in
   any file named like one of its tools (`rk_validate.py`, `check_records.sh`, ...), in any folder.
 - **One rule for question ids in every tool** (`REG-066`): four places said what a question id is, and they disagreed.
