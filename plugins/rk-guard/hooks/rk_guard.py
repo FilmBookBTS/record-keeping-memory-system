@@ -5002,8 +5002,11 @@ def reply_findings(text: str, cwd: str, st: dict, ev_meta: dict, shell: str) -> 
 
 
 # What "not checked yet" excuses in Gate 2B (REG-068): the statement it stands in or right behind, and no other one.
-_END_RE = LazyRe(  # of a sentence, but not "e.g." or the number of an item, as in "Next steps: 1. the logo"
-    r"(?<=[.!?])(?<!\b[ei]\.[ge]\.)(?<![:;,)]\s\d\.)[)\]\"'\u201d\u2019*`]*\s+", re.I)
+_END_RE = LazyRe(  # of a sentence, but not "e.g." or the number of an item, as in "Next steps: 1. the logo". A quoted
+    # question goes on with the sentence, 'I sent "Which logo?" to Kim', and so does a bracket, "Which logo? (Q1)"
+    r"(?<=[.!?])(?<!\b[ei]\.[ge]\.)(?<![:;,)]\s\d\.)(?![*`)\]]*[\"'\u201d\u2019][*`]*\s(?-i:[a-z]))"
+    r"[)\]\"'\u201d\u2019*`]*\s+(?!\((?:(?!not\s+checked\s+yet)[^()])*\)"
+    r"(?!\s+(?!not\s+checked\s+yet)(?-i:[A-Z])))", re.I)
 _PART_RE = LazyRe(  # what stands between two parts of a sentence, or between two sentences: a line break
     r"(\n|,\s+|;\s*|(?<!source):[*`]*\s+|\s*[()|]\s*|\s*[\u2013\u2014]\s*|\s+-+\s+|"
     r"\s+(?:and|or|then|so|but|while|because|since|although|though)\s+)", re.I)
@@ -5026,6 +5029,7 @@ _WHETHER_RE = LazyRe(r"(?:whether|if|what|which|who|when|where|how|why)\b", re.I
 _SMALL_WORD_RE = LazyRe(r"\W|\b(?:the|our|your|my|is|are|and|here)\b", re.I)
 _LEAD_RE = LazyRe(r"(?:(?:[-*+\u2022]|\d+[.)]|#+) )*")
 _HEADING_RE = LazyRe(r".*:[ *`]*|\*\*[^*]+\*\*")  # "Next steps:", "**Next steps**"
+_WHERE_RE = LazyRe(r"\s+(?:against|by|from|in|on|since|with)\b", re.I)  # "not checked yet against any live system"
 _CODE_RE = LazyRe(r"```.*?(?:```|\Z)|`[^`\n]*`", re.S)
 _QUESTION_MARK_RE = LazyRe(r"\?(?![\w=&/%#+])")  # not the "?" in an address
 
@@ -5038,8 +5042,12 @@ def _as_asterisks(m) -> str:
 
 def _only_an_aside(part: str) -> bool:
     """No statement: no word, only "not checked yet" itself, or words such as "which I have" or "from memory"."""
-    return not (STATUS_CLAIM_RE.search(part) or "?" in part and re.search(r"\w", part)) and bool(
-        _ASIDE_RE.fullmatch(_QUALIFIER_RE.sub(" ", part)))
+    if STATUS_CLAIM_RE.search(part) or "?" in part and re.search(r"\w", part):
+        return False
+    note = _QUALIFIER_RE.search(part)
+    if note and _WHERE_RE.match(part, note.end()) and not _OWN_VERB_RE.search(part, note.end()):
+        part = part[:note.start()]
+    return bool(_ASIDE_RE.fullmatch(_QUALIFIER_RE.sub(" ", part)))
 
 
 def _only_a_phrase(part: str) -> bool:
