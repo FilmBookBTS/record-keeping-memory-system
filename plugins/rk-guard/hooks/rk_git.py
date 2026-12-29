@@ -800,7 +800,7 @@ class Call:
     def request(self, command, method, address, body):
         """The doors of a request to a whole address, scheme and host included."""
         host, _, path = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", address).partition("/")
-        host = host.rpartition("@")[2].partition(":")[0].lower()
+        host = host.rpartition("@")[2].partition(":")[0].lower().rstrip(".")
         query = Body(dict(parse_qsl(address.partition("?")[2].partition("#")[0])))
         path = _path(path)
         if "branch" in query.fields and "branch" not in body.fields:
@@ -813,7 +813,7 @@ class Call:
             host, path = "api.github.com", known.group(1)
         if host == "api.github.com":
             return self.rest(command, method, path, body)
-        merge = re.search(r"(?:^|/)(pulls/[^/]+/merge)$", path)
+        merge = re.search(r"(?:^|/)(pulls/[^/]+/merge(?:-async)?)$", path)
         return self.rest(command, method, "repos/o/r/" + merge.group(1), body) if merge else []
 
     def rest(self, command, method, path, body):
