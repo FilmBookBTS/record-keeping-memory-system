@@ -2,18 +2,34 @@
  "published": false,
  "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. The published 1.0.3 results are in test-results-1.0.3.json.",
  "version": "1.0.3",
- "build": "cafebf0c214eff345543b892a1cfb26a97f89d6a22a058d88efc497603e3eaf3",
+ "build": "c957dedfbfd264519c1b47d1e831ba7392dc2c59426f3bb4129014979e72aefd",
  "suites": [
   {
    "suite": "rk-guard plugin",
    "path": "plugins/rk-guard/tests/test_rk_guard.py",
    "tests": [
     [
+     "test_a_call_that_ran_is_not_refused_afterwards",
+     "pass"
+    ],
+    [
+     "test_a_call_without_its_input_does_no_harm",
+     "pass"
+    ],
+    [
      "test_a_coordinator_without_a_repository_reads_the_records_thread_again",
      "pass"
     ],
     [
      "test_a_decision_card_needs_a_look_at_the_records",
+     "pass"
+    ],
+    [
+     "test_an_answer_that_the_hook_cannot_read_is_written_down",
+     "pass"
+    ],
+    [
+     "test_an_event_that_breaks_off_saves_nothing",
      "pass"
     ],
     [
@@ -694,6 +710,10 @@
     ],
     [
      "test_reg059_a_record_read_again_counts_as_a_check",
+     "pass"
+    ],
+    [
+     "test_reg059_a_recovery_that_began_under_1_0_3_goes_on",
      "pass"
     ],
     [
@@ -1666,6 +1686,10 @@
     ],
     [
      "test_the_names_of_tools_are_written_down_only_on_request",
+     "pass"
+    ],
+    [
+     "test_the_rules_about_records_are_told_only_where_there_are_records",
      "pass"
     ],
     [
