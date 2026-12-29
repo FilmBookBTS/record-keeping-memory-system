@@ -192,8 +192,9 @@ def publish():
         record = json.load(f)
     record.update(published=True, note=f"The results published with release {version}, written by tools/record_results.py.")
     write(record, path)
-    print(f"wrote {rel}\nAdd this line to RELEASES in tools/record_results.py, and the same digest to PUBLISHED in "
-          f"tests/test_repository.py:\n    \"{version}\": \"{sha256(path)}\",")
+    print(f"wrote {rel}\nThree files have to name it now.\nRELEASES in tools/record_results.py, and with the same digest "
+          f"PUBLISHED in tests/test_repository.py:\n    \"{version}\": \"{sha256(path)}\",\n"
+          f"tools/release/ALLOWLIST:\n    + {rel}")
 
 
 def main():

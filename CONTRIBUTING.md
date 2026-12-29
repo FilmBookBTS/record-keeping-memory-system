@@ -59,7 +59,7 @@ One pull request holds all of it, in this order:
 3. Renew `plugins/rk-guard/FILES.sha256` as described above, and set `RELEASED_BUILD` in `tests/test_repository.py` to the
    build that `tools/build_release.py` prints.
 4. Record the demo and the test results. Then make the results the record of this release with
-   `python3 -I tools/record_results.py --publish`, and add the line that it prints.
+   `python3 -I tools/record_results.py --publish`, and add the lines that it prints.
 5. Draw the pictures and the page again, and write the new numbers into `README.md`.
 
 After the merge, tag that commit `vX.Y.Z`, build the files from the tag with `tools/build_release.py`, check them with
