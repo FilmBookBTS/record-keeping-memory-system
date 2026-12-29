@@ -1198,6 +1198,11 @@ def _tool_text(resp) -> str | None:
     return None
 
 
+def about_github(tool: str, ti: dict) -> bool:
+    """Whether a connector's tool works on a repository. Some hosts call a connector by an id, not by its name."""
+    return "github" in tool.lower() or "owner" in ti and "repo" in ti
+
+
 def live_tool_target(tool: str, ti: dict) -> tuple | None:
     """(owner/repo, kind, id) of a connector read whose inputs name the owner, repository and number (or tag)."""
     owner, repo = ti.get("owner"), ti.get("repo")
@@ -1249,7 +1254,7 @@ def live_reads_from_event(tool: str, ti: dict, resp, ok, st: dict) -> None:
     elif tool.startswith("mcp__"):
         target = live_tool_target(tool, ti)
         if not target:
-            if "github" in tool.lower() and not LIVE_TOOL_READ_NAME_RE.search(tool.rsplit("__", 1)[-1]):
+            if about_github(tool, ti) and not LIVE_TOOL_READ_NAME_RE.search(tool.rsplit("__", 1)[-1]):
                 facts.clear()
             return
         path, jq = tool, None
@@ -5345,7 +5350,7 @@ def check_connector_doors(tool: str, ti: dict, mode: str, ev_meta: dict, read) -
         rc = check_one_way_doors(given, None, mode, ev_meta, read)[0] if isinstance(given, str) else 0
         if rc:
             return rc
-    if not ("github" in tool.lower() or "merge" in tool.lower() or "owner" in ti and "repo" in ti):
+    if not ("merge" in tool.lower() or about_github(tool, ti)):
         return 0
     try:
         doors = git_reader().tool_doors(tool, ti)

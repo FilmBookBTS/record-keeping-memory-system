@@ -147,8 +147,9 @@ the owner, repository and number. A very long answer that the host cuts off is n
   "CI is green on PR 1 (`failed: 0`)". Fields on lines of their own are not read.
 - A short repository name means the folder's own repository when the names match. Without a checkout, any repository
   with that name that was read counts, so name the owner when a fork exists.
-- Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com` and connector tools. A
-  script that writes to GitHub in another way does not make earlier reads stale.
+- Writes to GitHub are recognised for `git push`, `gh`, `curl` and `wget` to `api.github.com`, and connector tools that
+  have GitHub in their name or get an owner and a repository as input. A script that writes to GitHub in another way does
+  not make earlier reads stale.
 - "CI is green" means that every check run listed for the head commit succeeded. A skipped run counts as not
   proven, `commits/NAME/check-runs` counts for an unnamed "CI" only when NAME is `main`, `master` or a branch that was
   read, and not when a read of that branch shows another commit (or came later and the check runs were read without
