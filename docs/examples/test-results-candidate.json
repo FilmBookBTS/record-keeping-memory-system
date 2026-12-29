@@ -2,7 +2,7 @@
  "published": false,
  "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. The published 1.0.3 results are in test-results-1.0.3.json.",
  "version": "1.0.3",
- "build": "c957dedfbfd264519c1b47d1e831ba7392dc2c59426f3bb4129014979e72aefd",
+ "build": "d2af163bba51758d5e641d3e0220b40d9b69a8a5c58c74d76290b36fd7b332b9",
  "suites": [
   {
    "suite": "rk-guard plugin",
@@ -234,6 +234,10 @@
     ],
     [
      "test_reg055_a_condition_or_contraction_does_not_hide_a_claim",
+     "pass"
+    ],
+    [
+     "test_reg055_a_connector_that_has_an_id_for_a_name_writes_too",
      "pass"
     ],
     [
@@ -589,6 +593,10 @@
      "pass"
     ],
     [
+     "test_reg058_a_drive_that_is_not_there_ends_the_search",
+     "pass"
+    ],
+    [
      "test_reg058_a_git_add_that_may_not_have_run_is_blocked",
      "pass"
     ],
@@ -929,11 +937,19 @@
      "pass"
     ],
     [
+     "test_reg065_an_event_is_read_as_utf_8_on_every_computer",
+     "pass"
+    ],
+    [
      "test_reg065_every_code_of_the_hook_is_in_its_list",
      "pass"
     ],
     [
      "test_reg065_every_event_starts_the_launcher_with_its_name",
+     "pass"
+    ],
+    [
+     "test_reg065_half_an_emoji_does_not_stop_the_hook",
      "pass"
     ],
     [
@@ -993,7 +1009,23 @@
      "pass"
     ],
     [
+     "test_reg067_a_command_on_windows_is_followed_into_its_folder",
+     "pass"
+    ],
+    [
      "test_reg067_a_command_without_git_starts_nothing_more",
+     "pass"
+    ],
+    [
+     "test_reg067_a_connector_can_spell_its_github_tools_in_other_ways",
+     "pass"
+    ],
+    [
+     "test_reg067_a_folder_of_windows_is_one_in_every_spelling",
+     "pass"
+    ],
+    [
+     "test_reg067_a_home_folder_with_backslashes",
      "pass"
     ],
     [
@@ -1077,11 +1109,19 @@
      "pass"
     ],
     [
+     "test_reg067_the_newer_way_to_merge_through_the_api",
+     "pass"
+    ],
+    [
      "test_reg067_the_push_settings_count",
      "pass"
     ],
     [
      "test_reg067_the_search_for_a_folder_that_is_there_ends",
+     "pass"
+    ],
+    [
+     "test_reg067_the_search_for_the_repository_around_ends",
      "pass"
     ],
     [
@@ -2286,6 +2326,10 @@
     ],
     [
      "test_reg064_a_release_that_cannot_be_trusted_is_not_compared_with",
+     "pass"
+    ],
+    [
+     "test_reg064_a_synced_copy_is_known_by_its_name_not_by_its_folder",
      "pass"
     ],
     [
