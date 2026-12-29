@@ -4361,6 +4361,13 @@ def recovery_obligations(st: dict, announce: bool = False, cwd: str = "") -> lis
     return out
 
 
+def last_step(st: dict) -> str:
+    """What is left when everything is loaded and read again, with a space in front of it. Where the owner reads the
+    final reply, that one needs the answer too: in live sessions it stood above the first call and nowhere else."""
+    more = "" if owner_messages_are_tool_calls() else ", and repeat there what you have already answered"
+    return "".join(f" One thing is left: {step}{more}." for step in recovery_obligations(st, announce=True))
+
+
 def because(st: dict) -> str:
     """Why a recovery asks for everything, with a space behind it, or nothing."""
     return f"{st['recovery_why']} ".lstrip()
@@ -4439,20 +4446,24 @@ def says_what_is_lost(text: str, st: dict) -> bool:
     return any(named) and set(named[0]) <= set(due[0]) and set(named[1]) <= {RECORDS_SPOKEN.get(r, r) for r in due[1]}
 
 
+def way_out(st: dict, agent_id: str) -> str:
+    """What an agent can do when its recovery cannot be finished, with a space in front of it."""
+    if st.get("lost_sent"):
+        return " You have already told the owner what you cannot restore. Wait for their answer."
+    if agent_id != "main":
+        return " If one of these cannot be loaded or read, stop here and say so in your final report."
+    ready = lost_message(st)
+    return (" If one of these cannot be loaded or read, send the owner this message as it is, with only the names that "
+            f"are missing: {ready}") * bool(ready)
+
+
 def hold_back(code: str, msg: str, st: dict, mode: str, ev_meta: dict, message: bool = False) -> int:
     """Refuses a call of an agent whose recovery is open. When it was refused before, or tries to write to the owner
     (MESSAGE), it also gets to know what it can do when the recovery cannot be finished."""
-    way_out = ""
-    if st.get("lost_sent"):
-        way_out = " You have already told the owner what you cannot restore. Wait for their answer."
-    elif ev_meta["agent_id"] != "main":
-        way_out = " If one of these cannot be loaded or read, stop here and say so in your final report." * bool(
-            st.get("refused"))
-    elif message or st.get("refused"):
-        ready = lost_message(st)
-        way_out = (" If one of these cannot be loaded or read, send the owner this message as it is, with only the "
-                   f"names that are missing: {ready}") * bool(ready)
-    rc = block_or_observe(mode, code, msg + way_out, ev_meta, st=st)
+    agent_id = ev_meta["agent_id"]
+    if st.get("lost_sent") or st.get("refused") or message and agent_id == "main":
+        msg += way_out(st, agent_id)
+    rc = block_or_observe(mode, code, msg, ev_meta, st=st)
     if rc:
         st["refused"] = True
     return rc
@@ -4520,7 +4531,7 @@ def report_recovery(event: str, due: tuple, st: dict, kept: bool, ev_meta: dict)
         if not any(left):
             log_audit({"action": "RECOVERY_COMPLETE", **ev_meta})
             tell("Everything is loaded and read again. The recovery is over, and nothing waits any more."
-                 + "".join(f" Only {step}." for step in recovery_obligations(st, announce=True)))
+                 + last_step(st))
 
 
 # ---------------------------------------------------------------------------------------------- gate primitives
@@ -4603,11 +4614,10 @@ def handle_session_start(ev: dict, st: dict, session_id: str, agent_id: str, cwd
         todo = (f"{because(st)}Outstanding: {'; '.join(due)}. Until the skills are reloaded and the records "
                 "re-read, only calls that read may run, in every agent of this session, and the only message to the "
                 f"owner is the notice \"{NOTICE_EXAMPLE}\" When one of them cannot be loaded or read, ")
-        todo += ("tell the owner with the message that rk-guard then gives you; their answer \"release recovery\" ends "
-                 "the recovery." if agent_id == "main" else "stop and say so in your final report.")
+        todo += ("rk-guard gives you a message for the owner as soon as you write to them; their answer \"release "
+                 "recovery\" ends the recovery." if agent_id == "main" else "stop and say so in your final report.")
     else:
-        todo = "What you loaded and read since it began is still there, so nothing is outstanding."
-        todo += "".join(f" Only {step}." for step in due)
+        todo = f"What you loaded and read since it began is still there, so nothing is outstanding.{last_step(st)}"
     if source == "compact" or any(outstanding(st)):
         msg = f"Compaction occurred (agent={agent_id}, scope={scope or 'unbound'}). {todo} {reply_gate_status(home)}"
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg[:2800]}}))
@@ -4720,9 +4730,14 @@ def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str
         log_audit({"action": "UNVERIFIED_OBSERVATION", "tool": tool, "session_id": session_id,
                    "agent_id": agent_id})
 
-    # The owner got the message about what cannot be restored: it goes out once (REG-059)
+    # The owner got the message about what cannot be restored: it goes out once (REG-059). Behind the notice Claude gets
+    # to know that message: a skill that is gone reaches no hook, so this may be the last chance before the turn ends.
     if tool in POST_MSG_TOOLS and ok is not False:
-        note_message(str(ti.get(MESSAGE_FIELDS[tool]) or ""), st)
+        text = str(ti.get(MESSAGE_FIELDS[tool]) or "")
+        note_message(text, st)
+        if any(due) and mode == "enforce" and is_compaction_notice(text, st):
+            tell(f"The notice is out. Still open: {'; '.join(recovery_obligations(st, cwd=cwd))}."
+                 + way_out(st, agent_id))
 
     # Track Skill loads
     if tool == "Skill" and ok:

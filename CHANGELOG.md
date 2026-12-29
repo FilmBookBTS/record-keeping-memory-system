@@ -64,9 +64,9 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   things. Now every call that may change something waits, in every agent, until the skills are loaded and the records read
   again, and calls that only read go on. A new part of the hook, `rk_reads.py`, says which shell commands only read. A
   record counts as read again when its text was shown, not when a command only names it. When a skill or a record is gone
-  for good, Claude tells the owner in a fixed sentence, and the owner's own words "release recovery" end the recovery;
-  before, such a session stayed locked. Outside a project Claude is asked to say in its final reply that the context
-  was compacted, because the hook sees no other text there
+  for good, Claude tells the owner in a fixed sentence, which it gets as soon as it writes to them, and the owner's own
+  words "release recovery" end the recovery; before, such a session stayed locked. Outside a project Claude is asked to
+  say in its final reply that the context was compacted, because the hook sees no other text there
   ([how it works](docs/LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
 - **One compaction asks for one recovery** (`REG-071`): the host reports the beginning of a compaction and later its
   end. When Claude had already loaded its skills in between, the hook took the end for a new compaction, threw the

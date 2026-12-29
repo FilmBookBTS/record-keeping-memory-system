@@ -427,8 +427,9 @@ names connector tools that only read, separated by commas. They run then too.
 call in the background and an answer that only says "unchanged" do not count, and the hook says so.
 
 **When something cannot be restored**, such as a skill that was removed, the hook gives Claude a fixed sentence that
-names it. The owner answers "release recovery" and nothing else, and the session goes on without it. In a project the hook
-looks at who wrote the message, so the words count only when they are the owner's own. The audit log keeps every release.
+names it, as soon as Claude writes to the owner. The owner answers "release recovery" and nothing else, and the session
+goes on without it. In a project the hook looks at who wrote the message, so the words count only when they are the
+owner's own. The audit log keeps every release.
 
 **The notice.** Until the skills and the records are back, the only message that may go to the owner is one line of at
 most 160 characters that announces the compaction and the reload and nothing else, such as "Context was compacted;
@@ -448,7 +449,8 @@ everything and says why. The longest of 115 compactions that were measured took 
 - How much of a record was read: one line of it is enough.
 - Whether a prompt outside a project comes from the owner. A prompt that a schedule or another session sends looks the
   same there, so "release recovery" counts from it too. A prompt that begins with a tag, as the host's own ones do, does not.
-- What a skill runs while it loads, and which skills the owner loaded with a slash command.
+- What a skill runs while it loads, which skills the owner loaded with a slash command, and that a skill is gone: Claude
+  Code starts no hook then. So a turn that ends in a project without any message to the owner says nothing about it.
 - Agents that run as sessions of their own. They do not wait for the main agent.
 - The text of cards and of files that go to the owner.
 - A session that goes back with `/rewind`, and one that is forked: the state stays, or starts empty.
