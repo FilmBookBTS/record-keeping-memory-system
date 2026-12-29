@@ -41,6 +41,7 @@ OUT = os.path.join(EXAMPLES, "test-results-candidate.json")
 # The SHA-256 of the record of each release, as in its tag, oldest first
 RELEASES = {
     "1.0.3": "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b",
+    "1.0.4": "d2747bde27992987756b3394b994da9bd06d38ad8424d848e04038b04fe32909",
 }
 
 

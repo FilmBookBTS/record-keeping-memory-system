@@ -13,7 +13,7 @@
   &nbsp;
   <a href="chat-edition/README.md"><img src="https://img.shields.io/badge/claude.ai-chat_edition-0B1B3F?style=flat" alt="Chat edition for claude.ai" height="20"></a>
   &nbsp;
-  <a href="#does-it-work"><img src="https://img.shields.io/badge/offline_tests-134_of_134-16A34A?style=flat" alt="Offline tests: 134 of 134 pass" height="20"></a>
+  <a href="#does-it-work"><img src="https://img.shields.io/badge/offline_tests-626_of_626-16A34A?style=flat" alt="Offline tests: 626 of 626 pass" height="20"></a>
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@
 </p>
 
 > [!NOTE]
-> **Status:** release 1.0.4 (`rk-guard` 1.0.4, records starter 1.0.4, chat edition 1.0.4; 2026-12-30). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 134 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
+> **Status:** release 1.0.4 (`rk-guard` 1.0.4, records starter 1.0.4, chat edition 1.0.4; 2026-12-30). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 626 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
 
 **New in 1.0.4:** it closes ways around the checks that outside reviews, live trials and a user's report have found. rk-guard reads shell commands the way a shell does, so other spellings of a push or a merge are refused too. In a repository with records it checks the exact files that a commit will hold. After a compaction, changes wait until the skills and the records are loaded again, and one compaction asks for that once. Every number in a status sentence is checked. On GitHub, the tools of `main` judge a pull request, not its own copies. Every copy says which build it is. What the hooks still do not see: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
@@ -123,13 +123,13 @@ https://github.com/user-attachments/assets/4c7a66b4-e7c3-4192-9260-2c93ee73cfed
 
 ## Does it work?
 
-All suites run offline with no external dependencies and build their fixtures in throwaway temporary folders. Counts are the published 1.0.3 results, frozen in [docs/examples/test-results-1.0.3.json](docs/examples/test-results-1.0.3.json). Code changed since that release may have more tests: [tools/record_results.py](tools/record_results.py) records them in [docs/examples/test-results-candidate.json](docs/examples/test-results-candidate.json), marked unpublished.
+All suites run offline with no external dependencies and build their fixtures in throwaway temporary folders. Counts are the published 1.0.4 results, frozen in [docs/examples/test-results-1.0.4.json](docs/examples/test-results-1.0.4.json). Code changed since that release may have more tests: [tools/record_results.py](tools/record_results.py) records them in [docs/examples/test-results-candidate.json](docs/examples/test-results-candidate.json), marked unpublished.
 
 | Suite | What it checks | Result |
 |---|---|---|
-| [`plugins/rk-guard/tests/test_rk_guard.py`](plugins/rk-guard/tests/test_rk_guard.py) | Which commands a shell text really runs, and what they push, merge, change or commit (compared with a real bash and a real git); one recovery for each compaction, and that changes wait until it is done; claims about GitHub and the records in whole sentences, lists and tables; every finding of a reply in one refusal; questions and folders of one workstream only in each message to a worker; receipts; finished items; the start without Python; the fingerprint of the build; state and privacy. Needs only the plugin folder | **43 of 43 pass** |
-| [`starter-template/records/tools/tests/test_starter_tools.py`](starter-template/records/tools/tests/test_starter_tools.py) | Starter works on any date; the validator and its versions; identity of evidence; strict proof of finished items; the scheduled check and its log; settings and files that are missing; the pre-ask check; receipts; the index of owner messages; the form of all records; the privacy check; D-185 rules 1, 2 and 4. Needs only the starter | **80 of 80 pass** |
-| [`tests/test_repository.py`](tests/test_repository.py) | Identical skills and validator copies; every regression row names a real test; one version everywhere; the guides name real commands and settings; the records check on GitHub with the tools of `main`; the release build and its list of files; docs and pictures; these counts | **11 of 11 pass** |
+| [`plugins/rk-guard/tests/test_rk_guard.py`](plugins/rk-guard/tests/test_rk_guard.py) | Which commands a shell text really runs, and what they push, merge, change or commit (compared with a real bash and a real git); one recovery for each compaction, and that changes wait until it is done; claims about GitHub and the records in whole sentences, lists and tables; every finding of a reply in one refusal; questions and folders of one workstream only in each message to a worker; receipts; finished items; the start without Python; the fingerprint of the build; state and privacy. Needs only the plugin folder | **445 of 445 pass** |
+| [`starter-template/records/tools/tests/test_starter_tools.py`](starter-template/records/tools/tests/test_starter_tools.py) | Starter works on any date; the validator and its versions; identity of evidence; strict proof of finished items; the scheduled check and its log; settings and files that are missing; the pre-ask check; receipts; the index of owner messages; the form of all records; the privacy check; D-185 rules 1, 2 and 4. Needs only the starter | **123 of 123 pass** |
+| [`tests/test_repository.py`](tests/test_repository.py) | Identical skills and validator copies; every regression row names a real test; one version everywhere; the guides name real commands and settings; the records check on GitHub with the tools of `main`; the release build and its list of files; docs and pictures; these counts | **58 of 58 pass** |
 | `check_records.sh` and `privacy_check.py` on the starter template | The starter's own records pass the checks it ships, on Dec 12, 14, 15 and a year later | `PASS` (uninitialized: no deadlines until `rk_validate.py init`) |
 | Seventeen live trials in Claude Code 2.1.358 (Linux, 2026-12-29) | Commits, merges, status reports, compactions, a second agent and a lost skill in real sessions | All went to the end as intended but one, which showed a flaw in how "not checked yet" was read. It is corrected, and the three trials with status reports ran again without it. In these trials `gh` and the message tools of a project were stand-ins. Not tried live: Windows, ordinary Claude chats, Codex |
 | Live multi-workstream `"go"` test (Claude Code Projects Beta, 2026-12-10) | Two workstream threads answered through one Rapid Fire turn and a one-word `"go"` | Reported by the project, not reproducible offline: no foreign text in either dispatch and no foreign writes in either pull request; both workers did read the earlier combined turn afterwards, so worker context isolation is not established |
@@ -146,7 +146,7 @@ python3 -I records/tools/tests/test_starter_tools.py
 ```
 
 <p align="center">
-  <img src="docs/images/readme/results.svg" alt="One dot per automated test in rk-guard 1.0.3: rk-guard plugin 43 of 43 pass; records starter 80 of 80 pass; repository 11 of 11 pass." width="100%">
+  <img src="docs/images/readme/results.svg" alt="One dot per automated test in rk-guard 1.0.4: rk-guard plugin 445 of 445 pass; records starter 123 of 123 pass; repository 58 of 58 pass." width="100%">
 </p>
 
 Hook speed: every hook call starts a new Python process. Measured on 2026-12-29 on a cloud machine with 4 processors, the median was 59–73 ms and p95 64–78 ms per call. A check before a commit takes longer, about half a second in a small repository ([details](docs/LIMITATIONS.md#measured-hook-performance-codex-rk-068)).
@@ -270,10 +270,10 @@ The full enforcement matrices, with every rule and how strict it is: [docs/LIMIT
 
 ```
 .claude-plugin/marketplace.json   marketplace entry for Claude Code
-plugins/rk-guard/                 the Claude Code plugin: hooks, validator, 3 skills, REGRESSIONS.md, 43 tests
+plugins/rk-guard/                 the Claude Code plugin: hooks, validator, 3 skills, REGRESSIONS.md, 445 tests
 chat-edition/                     standalone SKILL.md files for Claude chats
-starter-template/                 private-records repository starter: CI, tools, 80 tests
-tests/test_repository.py          checks across components (11 in release 1.0.3)
+starter-template/                 private-records repository starter: CI, tools, 123 tests
+tests/test_repository.py          checks across components (58 in release 1.0.4)
 docs/
   INSTALL.md                      setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration
   COMPATIBILITY.md                host compatibility matrix (matrix version 1.0.4)

@@ -5993,10 +5993,10 @@ class TestReg067OneWayDoors(unittest.TestCase):
         self.assertEqual(p.stdout.strip(), "['push']", p.stderr)
 
     def test_reg067_a_home_folder_with_backslashes(self):
-        """The home folder of Windows is C:\\Users\\me. In the place of "~" the reader took it for a pattern, in which a
-        backslash means something, and failed: every command with "~" and git in it was refused."""
-        sh, windows = _load_shell_reader(), "C:\\Users\\me"
-        for paths, folder, home, want in ((ntpath, "C:/w", windows, "C:/Users/me"),
+        """A home folder on Windows is C:\\Users\\you, for example. In place of "~" the reader took it for a pattern,
+        in which a backslash means something, and failed: every command with "~" and git in it was refused."""
+        sh, windows = _load_shell_reader(), "C:\\Users\\you"
+        for paths, folder, home, want in ((ntpath, "C:/w", windows, "C:/Users/you"),
                                           (posixpath, "/w", "/h/\\1\\g<0>\\n", "/h/\\1\\g<0>\\n")):
             sh.PATHS = paths
             for text, there in (("cd ~ && git x", want), ("cd ~/a && git x", want + "/a"), ("cd && git x", want),

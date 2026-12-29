@@ -1,8 +1,8 @@
 {
  "published": false,
- "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. The published 1.0.3 results are in test-results-1.0.3.json.",
- "version": "1.0.3",
- "build": "d2af163bba51758d5e641d3e0220b40d9b69a8a5c58c74d76290b36fd7b332b9",
+ "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. The published results are in test-results-1.0.3.json.",
+ "version": "1.0.4",
+ "build": "9ed510629a88bc0689d764ab1c62849e243ace6004c4ded2101a28099f6d1a36",
  "suites": [
   {
    "suite": "rk-guard plugin",
@@ -605,6 +605,10 @@
      "pass"
     ],
     [
+     "test_reg058_a_setting_that_starts_a_program_is_not_harmless",
+     "pass"
+    ],
+    [
      "test_reg058_an_older_kit_keeps_its_own_check",
      "pass"
     ],
@@ -666,6 +670,10 @@
     ],
     [
      "test_reg058_the_hook_blocks_commits_when_the_gate_is_missing_or_broken",
+     "pass"
+    ],
+    [
+     "test_reg058_the_hook_finds_a_commit_that_the_shell_puts_together",
      "pass"
     ],
     [
@@ -965,6 +973,10 @@
      "pass"
     ],
     [
+     "test_reg065_the_launcher_also_starts_from_its_own_folder",
+     "pass"
+    ],
+    [
      "test_reg065_the_next_python_answers_when_one_does_not_work",
      "pass"
     ],
@@ -1033,6 +1045,10 @@
      "pass"
     ],
     [
+     "test_reg067_a_long_row_of_signs_is_read_in_time",
+     "pass"
+    ],
+    [
      "test_reg067_a_push_in_an_index_or_in_a_value",
      "pass"
     ],
@@ -1069,6 +1085,10 @@
      "pass"
     ],
     [
+     "test_reg067_curl_writes_addresses_in_its_own_way",
+     "pass"
+    ],
+    [
      "test_reg067_every_change_of_the_repository_settings",
      "pass"
     ],
@@ -1081,7 +1101,15 @@
      "pass"
     ],
     [
+     "test_reg067_git_takes_options_behind_the_names_too",
+     "pass"
+    ],
+    [
      "test_reg067_git_that_does_not_answer_opens_nothing",
+     "pass"
+    ],
+    [
+     "test_reg067_nothing_deletes_the_whole_computer",
      "pass"
     ],
     [
@@ -1125,11 +1153,19 @@
      "pass"
     ],
     [
+     "test_reg067_the_variables_of_a_graphql_request_count",
+     "pass"
+    ],
+    [
      "test_reg067_what_stays_allowed",
      "pass"
     ],
     [
      "test_reg067_what_zsh_reads_differently_counts_too",
+     "pass"
+    ],
+    [
+     "test_reg067_words_that_only_the_shell_puts_together",
      "pass"
     ],
     [
@@ -1285,6 +1321,10 @@
      "pass"
     ],
     [
+     "test_reg072_a_count_of_zero_is_a_claim_too",
+     "pass"
+    ],
+    [
      "test_reg072_a_denied_heading_says_the_opposite",
      "pass"
     ],
@@ -1318,6 +1358,10 @@
     ],
     [
      "test_reg072_a_list_is_read_to_its_end",
+     "pass"
+    ],
+    [
+     "test_reg072_a_list_of_bare_numbers_is_read_in_time",
      "pass"
     ],
     [
@@ -2019,6 +2063,10 @@
      "pass"
     ],
     [
+     "test_reg058_only_the_tools_themselves_are_left_out",
+     "pass"
+    ],
+    [
      "test_reg058_privacy_check_reads_the_tools_too",
      "pass"
     ],
@@ -2083,6 +2131,10 @@
      "pass"
     ],
     [
+     "test_reg062_only_a_report_that_can_be_merged_waits",
+     "pass"
+    ],
+    [
      "test_reg062_records_that_move_to_another_repository_bring_their_log",
      "pass"
     ],
@@ -2100,6 +2152,14 @@
     ],
     [
      "test_reg062_the_log_is_append_only",
+     "pass"
+    ],
+    [
+     "test_reg063_a_path_out_of_the_repository_proves_nothing",
+     "pass"
+    ],
+    [
+     "test_reg063_an_id_of_three_parts_is_read_as_a_whole",
      "pass"
     ],
     [
@@ -2277,6 +2337,10 @@
      "pass"
     ],
     [
+     "test_reg056_each_release_gets_a_record_of_its_own",
+     "pass"
+    ],
+    [
      "test_reg056_recording_writes_the_candidate_and_never_the_published_record",
      "pass"
     ],
@@ -2342,6 +2406,10 @@
     ],
     [
      "test_reg064_an_old_release_is_checked_against_its_tag",
+     "pass"
+    ],
+    [
+     "test_reg064_every_file_has_the_date_of_the_release",
      "pass"
     ],
     [
@@ -2414,6 +2482,30 @@
     ],
     [
      "test_reg076_a_clone_on_windows_passes_the_same_checks",
+     "pass"
+    ],
+    [
+     "test_reg080_skill_frontmatter_is_accepted_by_claude_ai",
+     "pass"
+    ],
+    [
+     "test_reg080_the_skill_works_without_a_records_repository",
+     "pass"
+    ],
+    [
+     "test_reg081_chat_edition_readme_links_work_from_its_own_zip",
+     "pass"
+    ],
+    [
+     "test_reg081_each_skill_has_a_zip_that_is_ready_to_upload",
+     "pass"
+    ],
+    [
+     "test_reg081_skills_use_only_the_fields_of_the_agent_skills_format",
+     "pass"
+    ],
+    [
+     "test_reg082_download_links_name_files_the_release_build_writes",
      "pass"
     ],
     [

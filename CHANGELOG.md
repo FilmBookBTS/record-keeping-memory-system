@@ -29,7 +29,8 @@ Windows to start the hooks.
 - **Published test results stay as published** (`REG-056`): `tools/record_results.py` wrote the results of unreleased
   code over `docs/examples/test-results-1.0.3.json`, the record published with 1.0.3. It now writes
   `docs/examples/test-results-candidate.json`, marked `"published": false`, and `--check` fails if the published record
-  is missing or its SHA-256 changes, or if the candidate is not marked unpublished. README, graphic and walkthrough counts stay those of release 1.0.3.
+  is missing or its SHA-256 changes, or if the candidate is not marked unpublished. Each release has a
+  record of its own, and the README, its picture and the walkthrough page show the numbers of the newest one.
 - **The recorded results must cover every suite** (`REG-057`): `tools/record_results.py --check` passed a record with no
   suites, a suite left out or an extra failing suite. It now needs exactly the three suites, in order, with the test
   methods that exist, and names the problem when the record is missing or malformed.
