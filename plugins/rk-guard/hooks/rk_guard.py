@@ -1651,6 +1651,20 @@ def _none_words(m) -> str:
     return f"0 {m.group(1) or m.group(2)}"
 
 
+_NOTES_RE = LazyRe(  # "PR 1[ (backend (the second one))]", "PR 1[ (docs) (small)]"
+    r"(?<=\d)([*_`]*)((?:[ \t]*\((?:[^()\n]|\([^()\n]*\)){1,200}\))+)")
+
+
+def _one_note(m) -> str:
+    """All that stands in brackets behind a number as one note: " (backend, the second one)", " (docs, small)". It
+    stays as it is with "not checked yet" in it, or with another number."""
+    marks, notes = m.groups()
+    if notes.count("(") == 1 or re.search(r"\d", notes) or _QUALIFIER_RE.search(notes):
+        return marks + notes
+    parts = (part.strip(" ,;") for part in re.split(r"[()]", notes))
+    return f"{marks} ({', '.join(part for part in parts if part)})"
+
+
 def _clean_reply(text: str, known=frozenset()) -> str:
     """The reply without code blocks, quoted lines and Markdown marks, with GitHub links spelled out. KNOWN: the names
     of the repositories that can stand in front of a list's items."""
@@ -1663,6 +1677,7 @@ def _clean_reply(text: str, known=frozenset()) -> str:
     text = re.sub(r"\b(?:squash|auto|rebase)-(?=merged\b)", "", text, flags=re.I)
     text = re.sub(r"\[[ xX]?\]\s*", "", text).replace("[", "(").replace("]", ")")
     text = re.sub(r"\(((?:not\s+)?(?:yet|currently|still|finally|now|already|again))\)", r"\1", text, flags=re.I)
+    text = _NOTES_RE.sub(_one_note, text)
     text = re.sub(r"\b(is|are|was|were|been|has|have|now)\s*[\u2013\u2014]\s*([^\u2013\u2014.;:!?\n]{1,60})[\u2013\u2014]\s*",
                   r"\1, \2, ", text, flags=re.I)  # "PR 1 is \u2014 finally \u2014 merged"
     text = re.sub(r"\bnon-public\b", "private", text, flags=re.I)
@@ -1819,7 +1834,7 @@ def _items_name(item: str, head: str, known) -> str:
     if behind:  # "the hook (PR 1)[ today]", "the hook (PR 1)[ in backend]", "the hook (PR 1)[ (small)]"
         after = end + (item[end:end + 1] == ")")
         place = _place_behind(item, after, known) if after > end else None
-        note = None if place else re.compile(r"\s*\([^()]{1,80}\)").match(item, after)
+        note = None if place else re.compile(r"\s*\([^()]{1,200}\)").match(item, after)
         place = place or note and _place_behind(item, note.end(), known) or note
         behind = _SHORT_TAIL_RE.fullmatch(item, place.end() if place else after) or after > end and (
             _TAIL_RE.fullmatch(item, after) and not _VERB_RE.search(item, after))
@@ -1840,7 +1855,7 @@ def _alone(name: str, item: str) -> bool:
 
 def _note_of(name: str, item: str) -> str:
     """The note behind the name of an item: "backend" for "PR 2 (backend): the docs"."""
-    note = name[-1:].isdigit() and re.match(r"\)?\s*\(([^()]{1,80})\)", item[item.find(name) + len(name):])
+    note = name[-1:].isdigit() and re.match(r"\)?\s*\(([^()]{1,200})\)", item[item.find(name) + len(name):])
     return note.group(1) if note else ""
 
 
@@ -1934,7 +1949,7 @@ def _list_end(items, names) -> tuple:
         verb, behind = _verb_behind(item), _rest_of(name, item).strip(" :.!?") if name else ""
         label = (item[:item.find(name)] if name else item).rpartition(":")[0]
         if not (verb or label or _NOT_NOW_RE.search(item) or _tells_state(behind) or name and (
-                not _alone(name, item) or re.search(r"\([^()]{81,}\)", item))):
+                not _alone(name, item) or re.search(r"\([^()]{201,}\)", item))):
             continue  # "Merged: PR 1, next: PR 2", "Merged: PR 1, PR 2: open"
         if verb and not any(x["ids"] for x in _mentions_in(item)):
             i = max((at for at in range(i) if names[at]), default=0)
@@ -3399,7 +3414,7 @@ _NUMBER_RE = LazyRe(  # "PR 1", "#1" and the "2" of "PRs 1 and 2", each with the
     r"((?:\b(?:PRs?|pull\s+requests?|issues?)\s*#?|#|(?<=[\d)])\s*(?:,\s*(?:and\b|or\b|&)?|&|\band\b|\bor\b)\s*#?))"
     r"(\d+)\b((?:\s+(?:in|of)\s+[\w-]+/[\w.-]*\w)?)(?:\s*\((?!out\s+of\b|of\s+(?:(?:the|"
     r"these|those|all|our|my|your)\s+)*(?:\d|them\b|it\b|PRs?\b|pull\b|issues?\b|" + "|".join(
-        rf"{x}\b" for x in _NUMBER_WORDS) + r"))([^()\n]{1,80})\))?", re.I)
+        rf"{x}\b" for x in _NUMBER_WORDS) + r"))([^()\n]{1,200})\))?", re.I)
 _BETWEEN_RE = LazyRe(r"(?:\s|[,&+/]|\b(?:and|or|the|both|also|then|plus|as\s+well\s+as)\b)*", re.I)
 _STAND_IN = 900_000_000_000  # no pull request has such a number
 _UNCHECKED = "not checked yet"  # stands before the name of a stand-in's repository, or in its place
@@ -3918,7 +3933,9 @@ def check_live_claims(text: str, st: dict, cwd: str) -> list:
                         one["short"] = True
                     whys = [_claim_problem(one, state, want, clause, near, x, facts) for x in (
                         read if repo == _SOMEWHERE else [repo])]
-                    why = whys[0] if all(whys) else None
+                    why = whys[0] if all(whys) else any(whys) and (
+                        "its note does not say plainly which repository is meant, and the claim does not hold in "
+                        "each one that was read; write its name, as in \"PR 2 in backend\"")
                     if why and why not in before and (shown, why) not in bad:
                         bad.append((shown, why))
     return bad

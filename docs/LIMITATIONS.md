@@ -114,10 +114,11 @@ the owner, repository and number. A very long answer that the host cuts off is n
   that was not read counts when the note says it in so many words ("(in other-kit)", "(example-org/other)"). A word with
   a hyphen or a path ("(other-kit)", "(docs/site)") counts too, except in a list on lines of its own; the number of a
   ticket ("(ABC-12)") does not. A note that names a repository in other words ("PR 1 (the backend one)"), or two of
-  them, does not say where to look: the claim passes when it holds in the folder's own repository, and in some lists
-  also when it holds in another one that was read. A reply with notes or remarks is checked twice, with them and without
-  them, and has to pass both times, so a true sentence in an unusual form can be blocked. Write one sentence for each
-  number.
+  them, does not say plainly where to look: the claim then has to hold in every repository that was read. A word that
+  only begins like the name ("(backends)") is a topic. All brackets behind one number count as one note ("PR 1 (docs)
+  (backend)", "PR 1 (docs (small))"), unless another number or "not checked yet" stands in them. A note over 200
+  characters is not read as one. A reply with notes or remarks is checked twice, with them and without them, and has to
+  pass both times, so a true sentence in an unusual form can be blocked. Write one sentence for each number.
 - A state in a note never takes a number out of its statement: "Merged: PR 1, PR 2 (open)" and "Merged: PR 1 (was open
   since Friday)" are blocked. Write "Merged: PR 1. Open: PR 2."
 - A version after the name of a widely used tool ("Python 3.12.16 is available") is not taken for a release of this
