@@ -6134,6 +6134,18 @@ class TestReg058CommitGate(unittest.TestCase):
         self.blocked(["git commit --allow-empty -m x", "cd records && git commit --allow-empty -m x"], *setup,
                      "touch bad", code="RECORDS_CHECK_FAILED", words="check_records.sh")
 
+    def test_reg058_a_refusal_ends_with_what_to_do(self):
+        """The line of a check was cut after 200 characters, in the middle of the words that would settle it."""
+        self.blocked(["git commit -m x"], "printf 'RK-02,0,Bake bread,Finished,Owner,,\\n' >> records/WORK_LEDGER.csv",
+                     self.sums + "; git add -A", code="RECORDS_CHECK_FAILED",
+                     words="optionally followed by due:YYYY-MM-DDTHH:MMZ, LIVE or PASS")
+        place = self.place("git rm -q records/rk-config.json records/tools/privacy_check.py", "mkdir -p records/tools; "
+                           "echo 'printf \"ERROR %0900d\" 7; exit 1' > records/tools/check_records.sh; git add -A; "
+                           "git commit -qm x")
+        got = self.check("git commit --allow-empty -m x", place / "kit")
+        self.assertIn("failed (exit 1): ERROR 000", got)
+        self.assertTrue(got.endswith("000 ...") and len(got) < 700, got)  # a line without an end is still cut
+
     # ---- the gate itself
 
     def test_reg058_the_gate_changes_nothing(self):
