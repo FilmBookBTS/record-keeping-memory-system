@@ -62,8 +62,30 @@ enforcement matrices, and release ZIPs built from an explicit public-file list a
 change is a row in [`plugins/rk-guard/REGRESSIONS.md`](../plugins/rk-guard/REGRESSIONS.md) with its tests, and
 in [CHANGELOG.md](../CHANGELOG.md).
 
+## 1.0.4: Real Use, Live Trials and Outside Reviews
+
+1.0.3 met real projects, trials in live Claude Code sessions, and outside reviews that tried to get around its gates.
+Most of 1.0.4 answers what they found:
+
+- **Statements from memory.** A fresh Coordinator named "make the repository public" as the next step, from a chat post
+  that was three days old. The repository was public already. A statement about a live system now needs a read of that
+  same system in the session.
+- **Other spellings.** The hook looked for `git push ... main` and `git commit` in the text of a command. Other ways of
+  writing them passed, and a text that only mentioned a push was blocked. Now it finds the commands that a call really
+  runs, and checks the files that a commit will hold.
+- **Compactions.** Only editing tools and messages to the owner waited for the records to be read again. Now every call
+  that may change something waits, and one compaction asks for one recovery.
+- **Checks that said more than they had seen.** "TBD" passed as a scheduled task, and an item passed as `Done` although
+  two of its pages could not be reached. A scheduled check now counts only when it passed, and a strict check names what
+  has no proof.
+- **Copies that nobody could tell apart.** An installed copy said 1.0.3 but was not the published 1.0.3. Every copy now
+  names its build, and the marketplace installs the release instead of `main`.
+
+Every change is again a row in the regression log with its tests. What the gates still cannot see stands in
+[LIMITATIONS.md](LIMITATIONS.md).
+
 ## Where the Earlier Versions Live
 
 The v1.0 to v1.6.1 kits, releases, comparison cases and research are kept in the project's private archive. They
 are not part of the public release because they hold private project history. The current tools replace them:
-the demo, graphics and walkthrough page are built from invented 1.0.3 fixtures.
+the demo, graphics and walkthrough page are built from invented 1.0.4 fixtures.

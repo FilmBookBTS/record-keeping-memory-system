@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Receipt lifecycle for owner questions (rk-guard 1.0.3, Codex RK-024 / RK-039 / RK-040, REG-035).
+"""Receipt lifecycle for owner questions (rk-guard 1.0.4, Codex RK-024 / RK-039 / RK-040, REG-035).
 
 One owner question moves through these stages, in its OWNING workstream only:
 
@@ -32,6 +32,8 @@ Rules this tool enforces (and rk_validate.py re-checks):
   - a corrected answer is a new version; the old one is marked SUPERSEDED, never edited in place;
   - a question id is matched by its number, as rk_validate.py does (REG-049, REG-054): ST-Q01 finds ST-Q1, 'ask'
     refuses a second spelling of an existing question, and every write uses the spelling already stored;
+  - REG-066: no command takes a question id that rk_validate.py would refuse here: one with another form, a reserved
+    prefix, or another prefix than records/REGISTRY.md gives this workstream;
   - every change updates the owning workstream's STATE.md 'Open Questions' count and nothing else.
 
 Usage (from the repository root):
@@ -66,7 +68,6 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rk_validate as rv  # noqa: E402  (same directory; the one shared validator)
 
-QID_RE = re.compile(r"^[A-Z][A-Z0-9]*-Q\d+$")
 STATE_COUNT_RE = re.compile(r"(Open Questions:\*{0,2}\s*`?)(\d+)(`?)")
 
 
@@ -136,6 +137,26 @@ class Lock:
         except OSError:
             pass
         return False
+
+
+def check_qid(root, slug, qid):
+    """Refuses a question id that rk_validate.py would refuse in this workstream (REG-066)."""
+    ws_dir(root, slug)
+    try:
+        with open(os.path.join(root, "records", "REGISTRY.md"), encoding="utf-8") as fh:
+            prefixes = rv.registered_prefixes(fh.read())
+    except (OSError, UnicodeDecodeError):
+        prefixes = None
+    prefix = rv.question_prefix(qid)
+    if prefixes is None:  # a registry from before 1.0.3 names no prefixes, so any valid one may be right
+        if prefix is None:
+            raise Refused(f"'{qid}' is not a question id: it is written <PREFIX>-Qnn, for example ST-Q1, and the "
+                          f"prefixes {', '.join(sorted(rv.RESERVED_PREFIXES))} are reserved")
+    elif not prefixes.get(slug):
+        raise Refused(f"records/REGISTRY.md gives the workstream '{slug}' no valid prefix; add one there first")
+    elif prefix != prefixes[slug]:
+        raise Refused(f"'{qid}' is not a question id of '{slug}': records/REGISTRY.md says {prefixes[slug]}, so it is "
+                      f"written {prefixes[slug]}-Qnn, for example {prefixes[slug]}-Q1")
 
 
 def same_qid(a, b):
@@ -309,8 +330,6 @@ def transition(a, status, kind, ref, note=""):
 
 
 def cmd_ask(a):
-    if not QID_RE.match(a.qid):
-        raise Refused(f"'{a.qid}' is not a <PREFIX>-Qnn question id")
     when = now_utc(a)
     with Lock(ws_dir(a.root, a.workstream)):
         ws = Workstream(a.root, a.workstream)
@@ -491,14 +510,13 @@ def main(argv=None):
     if not getattr(a, "fn", None):
         ap.print_help()
         return 2
-    if hasattr(a, "qid") and not QID_RE.match(a.qid):
-        print(f"REFUSED: '{a.qid}' is not a <PREFIX>-Qnn question id", file=sys.stderr)
-        return 2
     try:
+        if hasattr(a, "qid"):
+            check_qid(a.root, a.workstream, a.qid)
         return a.fn(a)
     except Refused as e:
         print(f"REFUSED: {e} (nothing was changed)", file=sys.stderr)
-        return 3
+        return 2 if hasattr(a, "qid") and not rv.question_prefix(a.qid) else 3
 
 
 if __name__ == "__main__":

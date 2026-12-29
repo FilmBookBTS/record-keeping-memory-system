@@ -5,10 +5,10 @@ Usage: python3 -I tools/build_site.py          write docs/index.html
        python3 -I tools/build_site.py --check  exit 1 if the committed page differs from what this script builds
 
 Every terminal on the page is a block of docs/examples/demo-session.txt (written by tools/record_demo.py from the
-1.0.3 tools' real output on invented data), copied whole; the script fails if a block it needs is missing. The
+1.0.4 tools' real output on invented data), copied whole; the script fails if a block it needs is missing. The
 owner's answer and the decision-log row in station 1 are the invented data of tools/demo_fixture.py, imported from
-that file. The proof section counts docs/examples/test-results-1.0.3.json. Nothing is read from the private v1.x
-archive (Codex RK-060, RK-061).
+that file. The proof section counts the results published with the newest release (NEWEST in tools/record_results.py).
+Nothing is read from the private v1.x archive (Codex RK-060, RK-061).
 
 The page is one self-contained file: no web fonts, no scripts or images from other sites, no tracking. It is meant
 for GitHub Pages ("Deploy from a branch", folder /docs) once the repository is public; nothing here publishes it.
@@ -24,9 +24,9 @@ sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 from demo_fixture import QUESTIONS  # noqa: E402
+from record_results import NEWEST as RESULTS  # noqa: E402
 
 DEMO = os.path.join(REPO, "docs", "examples", "demo-session.txt")
-RESULTS = os.path.join(REPO, "docs", "examples", "test-results-1.0.3.json")
 OUT = os.path.join(REPO, "docs", "index.html")
 GITHUB = "https://github.com/FilmBookBTS/record-keeping-memory-system"
 
@@ -98,6 +98,7 @@ def page():
                .replace("{{QTEXT}}", html.escape(qtext)).replace("{{QID}}", qid).replace("{{REF}}", ref)
                .replace("{{TOTAL}}", str(total)).replace("{{PASSED}}", str(passed))
                .replace("{{COUNTS}}", html.escape(counts)).replace("{{VERSION}}", results["version"])
+               .replace("{{RESULTS}}", "examples/" + os.path.basename(RESULTS))
                .replace("{{GITHUB}}", GITHUB))
 
 
@@ -110,7 +111,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta name="description" content="A record-keeping system for AI coding agents: decisions and the owner's own words kept in plain files, checked before a chat asks again, with Claude Code hooks that refuse the mistakes a prompt alone does not stop. Walk through one recorded session.">
 <meta name="theme-color" content="#0B1B3F">
 <meta property="og:title" content="Record-Keeping Memory System · walk the record">
-<meta property="og:description" content="Ask once. Recover from the record. Walk through one recorded session of rk-guard 1.0.3, station by station.">
+<meta property="og:description" content="Ask once. Recover from the record. Walk through one recorded session of rk-guard 1.0.4, station by station.">
 <link rel="icon" href="images/readme/mark.svg" type="image/svg+xml">
 <style>
 :root{--navy:#0B1B3F;--ink:#0F172A;--ink2:#16213A;--inkline:#26324D;--blue:#1D4ED8;--blue2:#3B82F6;--sky:#93C5FD;--ice:#DBEAFE;
@@ -200,7 +201,7 @@ footer{background:var(--navy);color:var(--ice);padding:40px 24px;font-size:14px}
 footer .wrap{max-width:1120px;margin:0 auto;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:center}
 footer a{color:#fff}
 .reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s ease}.reveal.in{opacity:1;transform:none}
-@media (max-width:960px){.hero .wrap,.station,.station.flip{grid-template-columns:minmax(0,1fr)}.station.flip .copy{order:0}
+@media (max-width:960px){table{display:block;overflow-x:auto;font-size:13px}.hero .wrap,.station,.station.flip{grid-template-columns:minmax(0,1fr)}.station.flip .copy{order:0}
 .main{grid-template-columns:minmax(0,1fr)}.rail{display:none}.cards{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal,.ln{opacity:1!important;transform:none!important;transition:none!important}}
 </style>
@@ -214,7 +215,7 @@ footer a{color:#fff}
    <h1>Ask once.<br><em>Recover from the record.</em></h1>
    <p class="lede">A record-keeping system for AI coding agents. Decisions, status and the owner's own words go into plain files in a private repository. A new chat checks the record before it asks again, and Claude Code hooks refuse the mistakes a prompt alone does not stop.</p>
    <div class="cta"><a class="btn primary" href="#s1">Walk the record &darr;</a><a class="btn ghost" href="{{GITHUB}}">View on GitHub</a></div>
-   <p class="note">Every terminal below is real output of the 1.0.3 tools, recorded on a throwaway repository with invented data.</p>
+   <p class="note">Every terminal below is real output of the 1.0.4 tools, recorded on a throwaway repository with invented data.</p>
   </div>
   <div class="loop" aria-label="The loop in five steps">
    <ol>
@@ -297,21 +298,26 @@ footer a{color:#fff}
  <h2>{{PASSED}} of {{TOTAL}} automated tests pass in rk-guard {{VERSION}}.</h2>
  <p>{{COUNTS}}. They run offline on invented data, with Python 3.8 and 3.13, on every pull request.</p>
  <img src="images/readme/results.svg" alt="One dot per automated test in rk-guard {{VERSION}}: {{COUNTS}}.">
- <p class="note" style="color:var(--muted)">The tests were written by the same project that wrote the code, so they are only as good as the cases they cover. The list is in <a href="examples/test-results-1.0.3.json">examples/test-results-1.0.3.json</a>.</p>
+ <p class="note" style="color:var(--muted)">The tests were written by the same project that wrote the code, so they are only as good as the cases they cover. The list is in <a href="{{RESULTS}}">{{RESULTS}}</a>.</p>
 </section>
 
 <section id="get" class="reveal">
  <div class="kicker">Get it</div>
  <h2>Plain files, bash and Python. No services to run.</h2>
- <div class="cards">
-  <div class="card"><span class="tag">Tested offline</span><h3>Claude Code</h3><p>Install the <code>rk-guard</code> plugin, make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
+ <p>Three ways to use it with Claude share the same records and rules. Each card says how far that version has been tested.</p>
+ <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))">
+  <div class="card"><span class="tag sim">1.0.3 live</span><h3>Claude Code Projects</h3><p>Cloud threads with a Coordinator. The <code>rk-guard</code> hooks enforce the rules, and CI checks your private records repository. 1.0.3 runs in live project threads; 1.0.4 has not run in a Project yet.</p>
+   <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/docs/INSTALL.md">Setup guide</a></div>
+  <div class="card"><span class="tag">Tested offline and in 17 live trials</span><h3>Claude Code</h3><p>1. Install the <code>rk-guard</code> plugin. This command was run on 28 December 2026 with Claude Code 2.1.358 and 2.1.330.</p>
+   <div class="copybox"><pre class="nw">claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system</pre><button type="button" data-copy>Copy</button></div>
+   <p>2. Make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
    <div class="copybox"><pre class="nw">python3 -I records/tools/rk_validate.py init
 bash records/tools/refresh_sums.sh
 bash records/tools/check_records.sh</pre><button type="button" data-copy>Copy</button></div></div>
-  <div class="card"><span class="tag sim">Prompt-only</span><h3>claude.ai chat</h3><p>Hooks do not run in regular chat. The chat edition is the three skills' instructions alone: nothing is blocked, so the model has to follow them.</p>
+  <div class="card"><span class="tag sim">Simulation only</span><h3>Claude chats</h3><p>The chat edition is the skills' instructions alone. Your records are one file, <code>RECORDS.md</code>. Nothing is blocked. Tested in simulation, not yet in the live Claude app.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/chat-edition/README.md">Read the chat edition notes</a></div>
-  <div class="card"><span class="tag">Experimental</span><h3>Codex CLI</h3><p>The hooks are not verified on Codex: no end-to-end test exists yet. Set <code>RK_HOST=codex-cli</code> and every session says so.</p>
-   <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/docs/COMPATIBILITY.md">Compatibility matrix</a></div>
+ </div>
+ <p class="note" style="color:var(--muted)">Codex CLI is experimental: the hooks are not verified there. See the <a href="{{GITHUB}}/blob/main/docs/COMPATIBILITY.md">compatibility matrix</a>.</p>
  </div>
 </section>
 

@@ -1,4 +1,4 @@
-# Public file allowlist for release 1.0.3, reviewed 2026-12-12.
+# Public file allowlist for release 1.0.4, reviewed 2026-12-30.
 #
 # tools/build_release.py puts exactly the files listed with "+" into public-release.zip, and builds the three
 # component ZIPs from their parts of this list. Lines with "-" name paths (a trailing "/" means a whole folder)
@@ -11,6 +11,7 @@
 #
 # Published
 + .claude-plugin/marketplace.json
++ .gitattributes
 + .github/ISSUE_TEMPLATE/bug_report.md
 + .github/ISSUE_TEMPLATE/config.yml
 + .github/pull_request_template.md
@@ -34,6 +35,7 @@
 + docs/PROMPT_TEMPLATES.md
 + docs/examples/demo-session.txt
 + docs/examples/test-results-1.0.3.json
++ docs/examples/test-results-1.0.4.json
 + docs/examples/test-results-candidate.json
 + docs/images/readme/demo.svg
 + docs/images/readme/hero.svg
@@ -42,16 +44,27 @@
 + docs/images/readme/results.svg
 + docs/index.html
 + plugins/rk-guard/.claude-plugin/plugin.json
++ plugins/rk-guard/FILES.sha256
 + plugins/rk-guard/README.md
 + plugins/rk-guard/REGRESSIONS.md
 + plugins/rk-guard/hooks/hooks.json
++ plugins/rk-guard/hooks/rk_build.py
++ plugins/rk-guard/hooks/rk_commit.py
++ plugins/rk-guard/hooks/rk_git.py
 + plugins/rk-guard/hooks/rk_guard.py
++ plugins/rk-guard/hooks/rk_reads.py
++ plugins/rk-guard/hooks/rk_recovery.py
++ plugins/rk-guard/hooks/rk_shell.py
++ plugins/rk-guard/hooks/rk_start.py
++ plugins/rk-guard/hooks/rk_start.sh
 + plugins/rk-guard/skills/record-keeping/SKILL.md
 + plugins/rk-guard/skills/roast/SKILL.md
 + plugins/rk-guard/skills/verify-facts/SKILL.md
 + plugins/rk-guard/tests/bench_hooks.py
 + plugins/rk-guard/tests/test_rk_guard.py
 + plugins/rk-guard/validator/rk_validate.py
++ starter-template/.gitattributes
++ starter-template/.github/CODEOWNERS
 + starter-template/.github/PULL_REQUEST_TEMPLATE.md
 + starter-template/.github/workflows/records-ci.yml
 + starter-template/.gitignore
@@ -100,6 +113,7 @@
 + tests/test_repository.py
 + tools/build_release.py
 + tools/build_site.py
++ tools/check_installed.py
 + tools/check_regression_refs.py
 + tools/demo_fixture.py
 + tools/privacy_check.py

@@ -7,7 +7,9 @@ The same file ships in two places and must stay byte-identical (CI compares them
 check_records.sh, refresh_sums.sh, build_index.sh and mark_superseded.sh are thin wrappers around it.
 
 Run from the records repository root (the folder that holds records/):
-  rk_validate.py check [--snapshot worktree|index|tree:REV] [--compare-base REV] [--now UTC] [--json]
+  rk_validate.py check [--snapshot worktree|index|tree:REV] [--compare-base REV] [--now UTC] [--json] [--strict]
+                                                        --strict also fails for finished items without evidence that
+                                                        this run can look up itself
   rk_validate.py init [--now UTC]                       start deadlines; records/rk-config.json initialized_utc
   rk_validate.py refresh-sums                           rebuild records/SHA256SUMS from the shared inventory
   rk_validate.py review --ledger ID --ref REF [--kind K] [--result R] [--note TEXT] [--now UTC]
@@ -15,6 +17,7 @@ Run from the records repository root (the folder that holds records/):
                                                         (--result retired --note WHY ends an association)
   rk_validate.py supersede FILE DECISION_ID "what it settled" [--date YYYY-MM-DD]
   rk_validate.py build-index [extra-dir ...]            rebuild records/ARTIFACT_INDEX.tsv
+  rk_validate.py due [--now UTC]                        say whether the scheduled check has to run now
   rk_validate.py version
 
 Snapshots: worktree (the files on disk), index (exactly what `git commit` would record) or tree:REV (a commit,
@@ -41,12 +44,13 @@ import subprocess
 import sys
 import tempfile
 
-VALIDATOR_VERSION = "1.0.3"
+VALIDATOR_VERSION = "1.0.4"
 SCHEMA_VERSION = 1
 
 R = "records"
 CONFIG = R + "/rk-config.json"
 SUMS = R + "/SHA256SUMS"
+CHECK_LOG = R + "/ops/CHECK_LOG.md"
 
 LEDGER_HEADER = ["id", "phase", "item", "status", "owner", "evidence", "verified_utc"]
 EVIDENCE_HEADER = ["ledger_id", "workstream", "evidence_ref", "kind", "verified_digest", "verified_utc",
@@ -174,6 +178,20 @@ def names_replacement(note, ref):
     return any(m.strip("`'\"").rstrip(".,;:)`'\"") == ref for m in REPLACES_RE.findall(note or ""))
 
 
+def covered_parts(note, parts):
+    """The PARTS of an item that a review_note names as 'covers: A1,A2', at its start or behind a semicolon (REG-063),
+    and the piece of the note that does not count: another form, a part twice, or one that the item does not have."""
+    named = set()
+    for piece in (p.strip() for p in note.split(";")):
+        if piece.startswith("covers:"):
+            m = COVERS_RE.fullmatch(piece)
+            more = [int(n) for n in PART_CITE_RE.findall(m.group(1))] if m else []
+            if not more or len(set(more)) < len(more) or named & set(more) or not set(more) <= parts:
+                return set(), piece
+            named |= set(more)
+    return named, ""
+
+
 def check_event_chain(events):
     """events: [(status, kind, ref)] in file order for one (QID, Version). Returns a list of problems.
 
@@ -211,7 +229,6 @@ REGISTRY_STATUSES = ("Template", "Active", "Paused", "Closed")
 VARIANCE_STATUSES = ("Open", "Mitigated", "Closed")
 VARIANCE_ORDER = {"Open": 0, "Mitigated": 1, "Closed": 2}
 APPROVAL_TYPES = ("quote", "card-option")
-RESERVED_PREFIXES = {"D", "Q", "BF", "V", "REG"}
 WS_REQUIRED = ("STATE.md", "WORK_LEDGER.csv", "DECISION_LOG.md", "QUESTION_ROUTING.csv", "REGRESSIONS.md",
                "EXTERNAL_HASHES.tsv")
 WS_REQUIRED_V1 = WS_REQUIRED + ("EVIDENCE.csv",)
@@ -219,15 +236,44 @@ STATE_WARN_BYTES = 2048   # RK-026: over this is a WARN (keep STATE.md a short s
 STATE_MAX_BYTES = 4096    # over this is an ERROR
 # A legacy (schema 0, no rk-config.json) repository is validated as advice only: findings that 1.0.2's own
 # check_records.sh did not block on are reported as WARN, so upgrading the plugin never blocks an existing repo.
-# These codes stay ERROR because 1.0.2 already blocked on them.
-LEGACY_BLOCKING = {"SECRET", "SUMS_MISMATCH", "SUMS_UNLISTED", "SUMS_SCHEMA"}
+# These codes stay ERROR because 1.0.2 already blocked on them; CONFIG_REMOVED, because the repository is not legacy;
+# DONE_NOT_PROVEN, because only a check with --strict looks for it.
+LEGACY_BLOCKING = {"SECRET", "SUMS_MISMATCH", "SUMS_UNLISTED", "SUMS_SCHEMA", "CONFIG_REMOVED", "DONE_NOT_PROVEN"}
 TEXT_SUFFIXES = (".md", ".csv", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", ".yaml", ".conf")
 
+# The scheduled check of the records (REG-062), see records/ops/THREE_DAY_CHECK.md.
+CADENCE_DAYS = 3  # from a check to the date of the next one
+WAIT_DAYS = 14    # from the last accepted check to the last day on which a report that waits for its merge helps
+SKIP_HOURS = 66   # a complete check is not repeated earlier; not 72, because a report is written after its check began
+LINT_RE = re.compile(r"rk_validate \d+\.\d+\.\d+ PASS at ([0-9a-f]{7,64})(?![0-9a-f])")
+# What stands on the "Scheduled task:" line and names no task: one of these words alone (or only marks, or <...>), a
+# text that begins with one of these, a text that calls the task switched off.
+NO_TASK_ALONE = "on|off|ok|done|set|set up|daily|scheduled|active|enabled|later|soon|true|false"
+NO_TASK_FIRST = ("none|tbd|tba|to-?do|to be|unknown|unverifiable|n/a|na|null|nil|pending|missing|placeholder|yes|no|not"
+                 "|asked|waiting|planned")
+NO_TASK_OFF = "paused|disabled|stopped|cancell?ed|deleted|on hold|(?:switched|turned) off"
+NO_TASK_RE = re.compile(rf"[\W_]*(?:(?:{NO_TASK_ALONE})[\W_]*|<.*|(?:{NO_TASK_FIRST})(?![\w-]).*)?"
+                        rf"|.*(?<![\w-])(?:{NO_TASK_OFF})(?![\w-]).*", re.I)
+
+# The one rule for the ids of questions and decisions (REG-066). REGISTRY.md, the logs and the routing tables are read
+# by it, route_answer.py writes by it, and the plugin's hook reads messages and receipts by it. `rk_validate.py grammar`
+# prints it.
+QID_GRAMMAR = "qid/1"
+PREFIX = r"[A-Z][A-Z0-9]{0,7}"
+RESERVED_PREFIXES = {"D", "Q", "BF", "V", "REG"}
 ROOT_DECISION_RE = re.compile(r"^(D|BF|Q)-(\d+)$")
-WS_DECISION_RE = re.compile(r"^([A-Z][A-Z0-9]*)-(D|Q)(\d+)$")
+WS_DECISION_RE = re.compile(rf"^({PREFIX})-(D|Q)(\d+)$")
+# What a reader of free text takes for a question id: any case, a second hyphen, and the hyphens that a text program
+# puts in (see questions_in).
+QID_TEXT_RE = re.compile(r"(?<![A-Za-z0-9])(?:([A-Za-z][A-Za-z0-9]{0,7})-[Qq]-?|[Qq]-)(\d+)(?![A-Za-z0-9])")
+HYPHENS = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2212\ufe63\uff0d"), "-")
+QUARTER_YEAR_RE = re.compile(r"(?:FY|CY|YE|YR|YEAR|Y|H)\d{1,4}|Q[1-4]")
+QUARTER_WORDS = frozenset("PRE POST MID EARLY LATE START END BY FROM TO UNTIL TILL SINCE THRU THROUGH NON THIS LAST "
+                          "NEXT".split())
 MULTI_FINDING_RE = re.compile(r"\b([A-Z]{1,5}-\d+[a-z]?)\s*(?:,|;|\band\b)\s*([A-Z]{1,5}-\d+[a-z]?)\b", re.I)
 PART_TAG_RE = re.compile(r"\[A(\d+)\]")
 PART_CITE_RE = re.compile(r"\bA(\d+)\b")
+COVERS_RE = re.compile(r"covers:\s*(A\d+(?:\s*,\s*A\d+)*)")
 STATUS_RE = re.compile(r"^(" + "|".join(re.escape(w) for w in STATUS_WORDS) + r")((?: \S+)*)$")
 DUE_TOKEN_RE = re.compile(r"^due:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)$")
 PARTIAL_WORD_RE = re.compile(r"\b(partial|partially|remaining|not yet|half|todo)\b", re.I)
@@ -238,7 +284,9 @@ SECRET_RE = re.compile(
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abprs]-[A-Za-z0-9-]{10,}"
     r"|(?i:(?:password|passwd|api[_-]?key|secret|token)\s*[:=]\s*['\"]?[A-Za-z0-9/+_-]{12,}))"
 )
-SECRET_SCAN_SKIP = ("check_records.sh", "privacy_check.py", "test_starter_tools.py", "rk_validate.py")
+SECRET_SCAN_SKIP = tuple(  # these hold the patterns and made-up secrets for their tests
+    R + "/tools/" + name for name in ("check_records.sh", "privacy_check.py", "rk_validate.py",
+                                      "tests/test_starter_tools.py"))
 
 
 # ----------------------------------------------------------------------------------------------------- utilities
@@ -374,6 +422,49 @@ def canonical_qid(qid: str) -> str:
     return f"Q-{pid[2]}" if pid[0] == "root" else f"{pid[0]}-{pid[1]}{pid[2]}"
 
 
+def valid_prefix(prefix: str) -> bool:
+    return re.fullmatch(PREFIX, prefix) is not None and prefix not in RESERVED_PREFIXES
+
+
+def question_prefix(qid: str):
+    """The prefix of a workstream's question id written as the records write it (ST for ST-Q1), or None."""
+    m = re.fullmatch(rf"({PREFIX})-Q\d+", qid)
+    return m.group(1) if m and valid_prefix(m.group(1)) else None
+
+
+def registered_prefixes(registry: str):
+    """{workstream: its prefix} from the text of records/REGISTRY.md, with "" where the prefix is not a valid one. None
+    when no table there has a Prefix column, as before 1.0.3."""
+    found = None
+    for tb in md_tables(registry or ""):
+        hdr = [h.lower() for h in tb["header"]]
+        if hdr and hdr[0] == "slug" and "prefix" in hdr:
+            found = found or {}
+            for _, cells in tb["rows"]:
+                if len(cells) == len(hdr):
+                    prefix = cells[hdr.index("prefix")].strip("` ")
+                    found[cells[0].strip("` ")] = prefix if valid_prefix(prefix) else ""
+    return found
+
+
+def questions_in(text: str) -> list:
+    """What looks like a question id in free text: [(namespace, the text of it, how sure)], in order. The namespace is
+    the prefix in capitals, or "root". It is "sure" when written as the records write it, a reserved prefix included;
+    "alike" in small letters or with a second hyphen; "doubtful" when it is rather a quarter of a year (mid-Q2,
+    FY26-Q1, Q1-Q2) or a part of a link, a path or a longer name (docs/plan-q3.pdf, R&D-Q2)."""
+    text, found = re.sub(r"\\[nrt]", "  ", text).translate(HYPHENS), []
+    for m in QID_TEXT_RE.finditer(text):
+        prefix, before, after = m.group(1) or "", text[max(0, m.start() - 200):m.start()], text[m.end():m.end() + 2]
+        name, sure = prefix.upper(), "sure" if re.fullmatch(r"[A-Z0-9]+-Q\d+|Q-\d+", m.group(0)) else "alike"
+        quarter = m.group(2) in ("1", "2", "3", "4") and (
+            QUARTER_YEAR_RE.fullmatch(name) or sure != "sure" and name in QUARTER_WORDS)
+        inside = before.endswith("&") if sure == "sure" and len(prefix) == 1 else sure != "sure" and (
+            before[-1:] in tuple("/\\.@#&%+~$_-") or "://" in re.split(r"\s", before)[-1]
+            or re.match(r"[/\\@#&%+~$_-]|\.[A-Za-z0-9]", after))
+        found.append((name or "root", m.group(0), "doubtful" if quarter or inside else sure))
+    return found
+
+
 def is_quoted(s: str) -> bool:
     s = s.strip()
     return len(s) >= 3 and ((s[0] == '"' and s[-1] == '"') or (s[0] == "“" and s[-1] == "”")) \
@@ -443,7 +534,10 @@ class WorktreeSnapshot(Snapshot):
         return sorted(out)
 
     def _read(self, path):
-        fp = os.path.join(self.root, *path.split("/"))
+        parts = path.split("/")
+        if not {"", ".", ".."}.isdisjoint(parts):  # git has no such names, and ".." leads out of the repository
+            return None
+        fp = os.path.join(self.root, *parts)
         try:
             with open(fp, "rb") as f:
                 return f.read()
@@ -547,7 +641,7 @@ def records_inventory(snap: Snapshot):
 # ----------------------------------------------------------------------------------------------------- findings
 
 class Findings:
-    ORDER = ("ERROR", "WARN", "UNKNOWN", "MIGRATE", "INFO")
+    ORDER = ("ERROR", "WARN", "UNKNOWN", "MIGRATE", "INFO", "COVERAGE")  # COVERAGE names a check that did not run
 
     def __init__(self):
         self.items = []
@@ -569,19 +663,21 @@ class Findings:
 
 class Checker:
     def __init__(self, root, snap: Snapshot, now: dt.datetime, base: Snapshot | None = None,
-                 check_branches: bool = True):
+                 check_branches: bool = True, strict: bool = False):
         self.root, self.snap, self.now, self.base = root, snap, now, base
         self.today = now.date()
         self.f = Findings()
-        self.check_branches = check_branches
+        self.check_branches, self.strict = check_branches, strict
         self.in_git = git(["rev-parse", "--git-dir"], root).returncode == 0
+        self.shallow = git(["rev-parse", "--is-shallow-repository"], root).stdout.strip() == b"true"
         self.config = None
         self.schema = 0
         self.legacy = False
         self.initialized = None
         self.registry = []          # [{'slug','prefix','status'}]
-        self.ledger_rows = {}       # id -> {'loc','status','evidence','line','label'}
+        self.ledger_rows = {}       # id -> {'loc','status','evidence','line','label','parts'}
         self.ledger_by_loc = {}     # loc -> set(ids)
+        self.evidence = {}          # id -> [{'ref','kind','result','note','seen'}], 'seen': this run looked it up
         self.prefix_by_slug = {}
         self.question_ids = set()
 
@@ -617,19 +713,39 @@ class Checker:
         return sorted(out)
 
     # -- 0. configuration and version
+    @staticmethod
+    def started(config):
+        """The date that initialized_utc has in the text of a config, or None."""
+        try:
+            date = parse_utc(str(json.loads(config)["initialized_utc"]))
+        except (ValueError, KeyError, TypeError):
+            return None
+        return date and date[0]
+
     def check_config(self):
         t = self.snap.text(CONFIG)
+        before = self.base.text(CONFIG) if self.base is not None else None
+        if t is None and before is not None:
+            self.legacy = True
+            self.E("CONFIG_REMOVED", f"{CONFIG} is in the base and missing here. Put it back: without it most errors "
+                                     "are only advice")
+            return
         if t is None:
             self.legacy = True
             self.f.add("MIGRATE", "LEGACY_REPOSITORY",
                        f"{CONFIG} missing: validating as a legacy (pre-1.0.3, schema 0) repository. Copy "
-                       "records/rk-config.json from the 1.0.3 starter, add the Prefix column to REGISTRY.md, the "
-                       "structured decision columns and EVIDENCE.csv files, then run `rk_validate.py init`.")
+                       "records/rk-config.json from the 1.0.4 starter, add the Prefix column to REGISTRY.md, the "
+                       "structured decision columns and EVIDENCE.csv files, then run `rk_validate.py init`. Until then "
+                       "only checksums and secrets can fail this check, and no report in ops/CHECK_LOG.md counts as an "
+                       "accepted check.")
             return
         try:
             cfg = json.loads(t)
         except ValueError as e:
             self.E("BAD_CONFIG", f"{CONFIG}: not valid JSON ({e})")
+            return
+        if not isinstance(cfg, dict):
+            self.E("BAD_CONFIG", f"{CONFIG}: not a JSON object with settings")
             return
         self.config = cfg
         sv = cfg.get("schema_version")
@@ -646,6 +762,10 @@ class Checker:
         elif version_tuple(mv) > version_tuple(VALIDATOR_VERSION):
             self.E("VALIDATOR_TOO_OLD", f"{CONFIG} requires validator >= {mv}; this is {VALIDATOR_VERSION}")
         init = cfg.get("initialized_utc")
+        was, now = self.started(before), self.started(t)
+        if was and was <= self.now and (init in (None, "") or now and now > was):
+            self.E("CLOCK_RESET", f"{CONFIG}: initialized_utc is {fmt_utc(was)} in the base. Put it back: an empty or "
+                                  "later date would start every deadline again")
         if init in (None, ""):
             self.f.add("INFO", "UNINITIALIZED", "records not initialized yet: schedule and check-log deadlines "
                        "start when you run `python3 -I records/tools/rk_validate.py init`")
@@ -698,7 +818,7 @@ class Checker:
             prefix = None
             if has_prefix:
                 prefix = cells[idx["prefix"]].strip("` ")
-                if not re.fullmatch(r"[A-Z][A-Z0-9]{0,7}", prefix) or prefix in RESERVED_PREFIXES:
+                if not valid_prefix(prefix):
                     self.E("REGISTRY_SCHEMA", f"{path} {slug}: bad or reserved prefix '{prefix}'")
                     prefix = None
                 elif prefix in seen_prefix:
@@ -776,7 +896,9 @@ class Checker:
                     self.E("LEDGER_STATUS", f"{label} {i}: status '{status[:40]}' must be exactly one of "
                            f"{', '.join(STATUS_WORDS)}, optionally followed by due:YYYY-MM-DDTHH:MMZ, LIVE or PASS")
                 word = word if m else None
-            self.ledger_rows[i] = {"loc": loc, "status": word or "", "evidence": ev, "label": label, "line": n}
+            parts = {int(x) for x in PART_TAG_RE.findall(item)}
+            self.ledger_rows[i] = {"loc": loc, "status": word or "", "evidence": ev, "label": label, "line": n,
+                                   "parts": parts}
             closed = word in CLOSED_WORDS
             if not closed:
                 mf = MULTI_FINDING_RE.search(item)
@@ -786,9 +908,8 @@ class Checker:
             if word == "Done":
                 if not ev or not ver:
                     self.E("D185_RULE2", f"{label} {i}: Done needs evidence and verified_utc")
-                required = {int(x) for x in PART_TAG_RE.findall(item)}
                 cited = {int(x) for x in PART_CITE_RE.findall(ev)}
-                missing = sorted(required - cited)
+                missing = sorted(parts - cited)
                 if missing:
                     self.E("D185_RULE2", f"{label} {i}: Done missing evidence for acceptance part(s): "
                            f"{', '.join('A%d' % x for x in missing)} (D-185 rule 2)")
@@ -920,6 +1041,8 @@ class Checker:
                         self.E("EVIDENCE_REVIEW_NOTE", f"{label}: 'retired' needs a review_note saying why this "
                                                        "evidence no longer supports the item")
                     continue
+                proof = {"ref": ref, "kind": kind, "result": result, "note": note, "seen": False}
+                self.evidence.setdefault(lid, []).append(proof)
                 if row_status == "Dropped":
                     continue  # historical evidence of dropped work is kept, not re-verified
                 if result == "pending":
@@ -942,6 +1065,8 @@ class Checker:
                     elif not self.in_git or git(["cat-file", "-e", ref + "^{commit}"], self.root).returncode:
                         self.f.add("UNKNOWN", "COMMIT_NOT_AVAILABLE", f"{label}: commit not in this clone "
                                    "(shallow or not fetched); immutable once fetched")
+                    else:
+                        proof["seen"] = True
                     continue
                 if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                     self.E("EVIDENCE_SCHEMA", f"{label}: verified_digest must be sha256:<64 hex> "
@@ -956,6 +1081,7 @@ class Checker:
                     self.E("STALE_EVIDENCE", f"{lid}: {ref} changed since it was verified at {ver} "
                            f"(recorded {digest[:19]}..., now {cur[:19]}...); review it and record the result with "
                            f"`rk_validate.py review --ledger {lid} --ref {ref} --note ...`")
+                proof["seen"] = cur == digest
                 b = base_rows.get((lid, ref), (None, None))[1]
                 if b is not None and b[4] != digest:
                     bv = parse_utc(b[5])
@@ -991,6 +1117,34 @@ class Checker:
             self.E("EVIDENCE_SCHEMA", f"{R}/EVIDENCE.csv missing (schema 1)")
         elif not present and self.schema == 0:
             pass
+
+    def check_proof(self):
+        """--strict: this run has looked up all the evidence of a finished item, and that names each part of the item
+        (REG-063). What only its source or a person can confirm stays unknown, whatever its note says."""
+        done = [(lid, row) for lid, row in sorted(self.ledger_rows.items()) if row["status"] == "Done"]
+        proven = 0
+        for lid, row in done:
+            unseen, wrong, left = [], [], set(row["parts"])
+            for one in self.evidence.get(lid, []):
+                named, other = covered_parts(one["note"], row["parts"])
+                if other:
+                    wrong.append(f"'{other}' in the review_note of {one['ref']} does not count")
+                if one["seen"]:
+                    left -= named
+                else:
+                    hint = "; first run git fetch --unshallow" if one["kind"] == "commit" and self.shallow else ""
+                    unseen.append(f"{one['ref']} ({one['kind']}, {one['result']}{hint})")
+            lacks = [] if lid in self.evidence else ["it has no row in EVIDENCE.csv that counts"]
+            lacks += ["this check cannot look up " + ", ".join(unseen)] * bool(unseen) + wrong
+            if left:
+                lacks.append("nothing that this check has looked up covers " + ", ".join(f"A{n}" for n in sorted(left)))
+            if lacks:
+                self.E("DONE_NOT_PROVEN", f"{row['label']} {lid}: " + "; ".join(lacks) + (
+                    ". A review_note says which parts of the item its evidence shows, each one once, in the form "
+                    "'covers: A1,A2'") * bool(wrong or left))
+            proven += not lacks
+        self.f.add("INFO", "STRICT", f"{proven} of {len(done)} finished items rest on evidence that this check has "
+                                     "looked up")
 
     # -- 4. decisions (RK-017, RK-018, Family B)
     def lint_decisions(self, path, label, ns_prefix, required):
@@ -1328,7 +1482,7 @@ class Checker:
         t = self.snap.text(path)
         if t is None:
             self.W("VARIANCE_MISSING", "ops/VARIANCE_LOG.md missing")
-            return
+            t = ""   # the rows of the base are missed below
         rows = {}
         for ln, line in enumerate(t.splitlines(), 1):
             if not re.match(r"^\|\s*V-\d+", line):
@@ -1359,13 +1513,13 @@ class Checker:
                             and VARIANCE_ORDER[new[7]] < VARIANCE_ORDER[old[7]]:
                         self.E("VARIANCE_TRANSITION", f"VARIANCE_LOG {old[0]}: {old[7]} -> {new[7]} goes backwards")
 
-    # -- 8. scheduled check log (RK-007, RK-008, RK-005) and schedule line (v1.5.1)
+    # -- 8. scheduled check log (RK-007, RK-008, RK-005) and schedule line (v1.5.1); what counts as a check: REG-062
     @staticmethod
     def parse_check_runs(text):
         runs, cur = [], None
         for ln, line in enumerate((text or "").splitlines(), 1):
             if line.startswith("CHECK "):
-                cur = {"line": ln, "header": line, "fields": {}}
+                cur = {"line": ln, "header": line, "fields": {}, "text": ""}
                 runs.append(cur)
             elif cur is not None:
                 if line.startswith("```"):
@@ -1375,14 +1529,17 @@ class Checker:
                     m = re.match(r"^([A-Z][A-Z /]+):\s*(.*)$", seg.strip())
                     if m:
                         cur["fields"].setdefault(m.group(1).strip(), m.group(2).strip())
+            if cur is not None:
+                cur["text"] += line.rstrip() + "\n"
         return runs
 
     def validate_run(self, run, label, report=True):
-        """Returns {'n','date','next','complete'} or None when malformed."""
+        """Returns {'n','date','next','result','done','lacks','fields'} or None when malformed. Only a check that is
+        'done' counts; 'lacks' says what a COMPLETE one is missing for that: [(severity, code, text)]."""
         bad = []
         m = re.match(r"^CHECK (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC \| run #(\d+) \| prev: (.+)$", run["header"])
         when = parse_utc(m.group(1)) if m else None
-        if not m or not when:
+        if not when:
             bad.append("header must be 'CHECK YYYY-MM-DD HH:MM UTC | run #N | prev: ...'")
         nxt_s = run["fields"].get("NEXT", "")
         nxt = parse_utc(nxt_s) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", nxt_s) else None
@@ -1401,94 +1558,206 @@ class Checker:
             if report:
                 self.E("CHECK_LOG_SCHEMA", f"{label} line {run['line']}: " + "; ".join(bad))
             return None
-        return {"n": int(m.group(2)), "date": when[0], "next": nxt[0].date(),
-                "complete": result in ("COMPLETE", "") if self.schema == 0 else result == "COMPLETE",
+        lacks, due = [], when[0].date() + dt.timedelta(days=CADENCE_DAYS)
+        if result == "COMPLETE" and nxt[0].date() != due:
+            lacks.append(("ERROR", "CHECK_LOG_SCHEMA", f"NEXT must be {due}, {CADENCE_DAYS} days after the check"))
+        if result == "COMPLETE" and not LINT_RE.match(run["fields"].get("LINT", "")):
+            lacks.append(("WARN", "CHECK_NOT_ACCEPTED", "LINT must begin 'rk_validate <version> PASS at <commit>'"))
+        return {"n": int(m.group(2)), "date": when[0], "next": nxt[0].date(), "result": result or "no RESULT",
+                "text": run["text"].rstrip(),
+                "done": self.schema >= 1 and result == "COMPLETE" and not lacks, "lacks": lacks,
                 "fields": run["fields"]}
 
+    @staticmethod
+    def name_run(v):
+        return f"run #{v['n']}, {v['date']:%Y-%m-%d %H:%M} UTC"
+
+    def unknown_commit(self, v):
+        """What is wrong with the commit that the report of a check names, or nothing. A shallow clone cannot tell."""
+        commit = LINT_RE.match(v["fields"]["LINT"]).group(1) if v["done"] and not self.shallow else ""
+        if commit and git(["cat-file", "-e", commit + "^{commit}"], self.root).returncode:
+            return f"LINT names the commit {commit}, which this repository does not have"
+        return ""
+
+    def reports_elsewhere(self, here, n):
+        """The reports with a number above N that only other branches have (HERE are the ones of this tree), the oldest
+        first, each with its 'ref'. One counts where a pull request with its log could be merged: it names a commit that
+        exists, and its log keeps the reports of this tree up to the last accepted one."""
+        if not (self.in_git and self.check_branches):
+            return []
+        rem = os.environ.get("REMOTE", "origin")
+        refs = git(["for-each-ref", "--format=%(refname:short)", f"refs/remotes/{rem}/"], self.root)
+        prefix = git(["rev-parse", "--show-prefix"], self.root).stdout.decode().strip()
+        known, found = {(v["n"], v["date"]) for v in here}, {}
+        kept = {v["text"] for v in here[:1 + max((i for i, v in enumerate(here) if v["done"]), default=-1)]}
+        for ref in refs.stdout.decode().split():
+            if ref.endswith("/HEAD") or ref == rem:
+                continue
+            o = git(["show", f"{ref}:{prefix}{CHECK_LOG}"], self.root)
+            raws = self.parse_check_runs(o.stdout.decode("utf-8", "replace"))
+            whole = kept <= {raw["text"].rstrip() for raw in raws}
+            for raw in raws:
+                v = self.validate_run(raw, ref, report=False)
+                one = v and (v["n"], v["date"])
+                if not v or v["n"] <= n or one in known or one in found and (found[one]["done"] or not v["done"]):
+                    continue
+                wrong = "" if not v["done"] else self.unknown_commit(v) if whole else \
+                    "the log of its branch changes or leaves out a report that is accepted here"
+                if wrong:
+                    v = {**v, "done": False, "lacks": [("WARN", "CHECK_NOT_ACCEPTED", wrong)]}
+                found[one] = {**v, "ref": ref}
+        return sorted(found.values(), key=lambda v: v["date"])
+
+    def new_reports(self, runs):
+        """The log is append-only: the reports of the base stay as they are, in their order. Returns the reports after
+        them, and those that stand in the place of another one."""
+        old, changed = self.parse_check_runs(self.base.text(CHECK_LOG)), []
+        for i, was in enumerate(old):
+            if i < len(runs) and runs[i]["text"].rstrip() == was["text"].rstrip():
+                continue
+            # a report that these rules do not let in may be put right, and the log of a legacy repository as well
+            if self.base.text(CONFIG) is not None and self.validate_run(was, "", report=False):
+                self.E("CHECK_LOG_REWRITTEN", f"CHECK_LOG: '{was['header'][:60]}' of the base is changed, moved or "
+                                              "gone. Put it back as it was; a new check gets a new report below it")
+                break
+            changed += runs[i:i + 1]
+        return runs[len(old):], changed
+
+    def check_new_report(self, run, v):
+        """A report that the base does not have was written on the day of its check."""
+        tree = self.snap.kind.startswith("tree:")
+        commits = f"{self.base.kind[5:]}..{self.snap.kind[5:] if tree else 'HEAD'}"
+        head = " | ".join(run["header"].split(" | ")[:2])
+        o = git(["log", "-m", "--format=%at", "-S" + head, commits, "--", CHECK_LOG], self.root)
+        times = [int(t) for t in re.findall(rb"(?m)^\d+$", o.stdout)]
+        written = min(times) if times else None if tree else self.now.timestamp()  # not committed yet: now
+        late = (written - v["date"].timestamp()) / 86400 if written else 0
+        if late > 1:
+            self.E("CHECK_LOG_BACKDATED", f"CHECK_LOG: {self.name_run(v)}, was written {late:.1f} days later. A report "
+                                          "has the time of its check and is written within a day; a check that was "
+                                          "missed stays missed")
+
     def check_log(self):
-        path = R + "/ops/CHECK_LOG.md"
-        t = self.snap.text(path)
+        t = self.snap.text(CHECK_LOG)
         if t is None:
-            self.W("CHECK_LOG_MISSING", "ops/CHECK_LOG.md missing")
-            return
-        runs = []
-        for raw in self.parse_check_runs(t):
+            (self.W if self.uninitialized else self.E)("CHECK_LOG_MISSING", "ops/CHECK_LOG.md missing")
+        raws, runs = self.parse_check_runs(t), []
+        # records that the base does not have at all came with their log from elsewhere: nothing here can tell how it
+        # was written, so the newest report is looked at as it is without a base
+        known = self.base is not None and any(self.base.text(name) is not None for name in (CONFIG, CHECK_LOG))
+        new, changed = self.new_reports(raws) if known else (raws[-1:], [])
+        for raw in raws:
             v = self.validate_run(raw, "CHECK_LOG")
-            if v:
-                runs.append(v)
+            if not v:
+                continue
+            runs.append(v)
+            is_new = any(raw is one for one in new)
+            for sev, code, what in v["lacks"] * is_new:
+                self.f.add(sev, code, f"CHECK_LOG line {raw['line']}: run #{v['n']} says COMPLETE and does not count: "
+                                      f"{what}" + ("" if known else
+                                                   ". If it is already merged, leave it and log a new check"))
+            if is_new and known and not self.shallow:
+                self.check_new_report(raw, v)
+            if known and (is_new or any(raw is one for one in changed)) and self.unknown_commit(v):
+                self.E("CHECK_LOG_SCHEMA", f"CHECK_LOG line {raw['line']}: {self.unknown_commit(v)}")
         for a, b in zip(runs, runs[1:]):
             if b["n"] != a["n"] + 1:
                 self.E("CHECK_LOG_SCHEMA", f"CHECK_LOG: run #{b['n']} follows run #{a['n']} (numbers must "
                                            "increase by one)")
             if b["date"] < a["date"]:
                 self.E("CHECK_LOG_SCHEMA", f"CHECK_LOG: run #{b['n']} is dated before run #{a['n']}")
-        complete = [r for r in runs if r["complete"]]
         if runs:
             self.check_refs(runs[-1])
         if self.uninitialized:
             return
-        best = complete[-1] if complete else None
-        pending = None
-        if self.in_git and self.check_branches:
-            rem = os.environ.get("REMOTE", "origin")
-            refs = git(["for-each-ref", "--format=%(refname:short)", f"refs/remotes/{rem}/"], self.root)
-            prefix = git(["rev-parse", "--show-prefix"], self.root).stdout.decode().strip()
-            for ref in refs.stdout.decode().split():
-                if ref.endswith("/HEAD") or ref == rem:
-                    continue
-                o = git(["show", f"{ref}:{prefix}{path}"], self.root)
-                if o.returncode:
-                    continue
-                for raw in self.parse_check_runs(o.stdout.decode("utf-8", "replace")):
-                    v = self.validate_run(raw, ref, report=False)
-                    if v and v["complete"] and (best is None or v["n"] > best["n"]) and \
-                            (pending is None or v["next"] > pending[0]["next"]):
-                        pending = (v, ref)
+        # the last check that counts, and what was tried after it
+        done, start = [v for v in runs if v["done"]], self.initialized
+        best = done[-1] if done else None
+        waiting = self.reports_elsewhere(runs, best["n"] if best else 0)
+        if best:
+            gap = f", {(best['date'].date() - done[-2]['date'].date()).days} days after run #{done[-2]['n']}" \
+                if len(done) > 1 else ""
+            self.f.add("INFO", "LAST_CHECK", f"last accepted check: {self.name_run(best)}{gap}. The next one is due "
+                                             f"{best['next']} and overdue from {best['next'] + dt.timedelta(days=2)}")
+        else:
+            limit = f"; the first one is overdue from {fmt_utc(start + dt.timedelta(days=4))}" if start else ""
+            self.f.add("INFO", "LAST_CHECK", "no accepted check yet" + limit)
+        later = sorted((runs[runs.index(best) + 1:] if best else runs) + waiting, key=lambda v: v["date"])
+        if later:
+            which = (" since then" if best else "") + (f" (the last 5 of {len(later)})" if len(later) > 5 else "")
+            self.f.add("INFO", "LATER_REPORTS", f"not accepted{which}: " + "; ".join(
+                f"{self.name_run(v)}, {v['result']}" + "".join(f", but {what}" for _, _, what in v["lacks"])
+                + (f", waiting on {v['ref']}" if "ref" in v else "") for v in later[-5:]))
+        # a complete report that waits for its merge puts the error off for the days that a check is good for. The ones
+        # that wait behind it add nothing, and WAIT_DAYS after the last accepted check none of them helps any more
+        ready, waits = [v for v in waiting if v["done"]], ""
+        if ready:
+            last_day = (best["date"] if best else start or self.now).date() + dt.timedelta(days=WAIT_DAYS)
+            until = min(ready[0]["next"], last_day)
+            if self.today <= until:
+                waits = f"run #{ready[-1]['n']} (NEXT {ready[-1]['next']}) is on {ready[-1]['ref']}, waiting for " \
+                        f"merge. That counts until {until}"
+        refused = "".join(f"Run #{v['n']} does not count: {'; '.join(what for _, _, what in v['lacks'])}. "
+                          for v in [v for v in later if v["lacks"]][-1:])
+        do_it = refused + (f"Merge run #{ready[-1]['n']}, which waits on {ready[-1]['ref']}"
+                           if ready and (self.today - ready[-1]["next"]).days <= 1 else
+                           "Do the check now, or have it done: records/ops/THREE_DAY_CHECK.md says how")
         if best is None:
-            start = self.initialized
-            if start is not None and (self.now - start).days > 3:
-                if pending:
-                    self.W("CHECK_LOG_PENDING", f"CHECK_LOG: no completed check accepted here yet; run "
-                           f"#{pending[0]['n']} (NEXT {pending[0]['next']}) is on {pending[1]}, waiting for merge")
+            if start is None:
+                self.W("CHECK_LOG_NONE", "CHECK_LOG: no scheduled check has run yet" if not runs else
+                       "CHECK_LOG: the reports of a legacy repository are not accepted as checks")
+            elif (self.now - start).days > 3:
+                if waits:
+                    self.W("CHECK_LOG_PENDING", f"CHECK_LOG: no completed check accepted here yet; {waits}")
                 else:
-                    self.E("CHECK_LOG_NONE", f"CHECK_LOG: no completed scheduled check since initialization "
-                                             f"({fmt_utc(start)})")
-            elif start is None and self.schema == 0 and not runs:
-                self.W("CHECK_LOG_NONE", "CHECK_LOG: no scheduled check has run yet")
+                    self.E("CHECK_LOG_NONE", f"CHECK_LOG: no scheduled check was accepted since initialization "
+                                             f"({fmt_utc(start)}). {do_it}")
             return
         late = (self.today - best["next"]).days
         if late > 1:
-            if pending and (self.today - pending[0]["next"]).days <= 1:
+            if waits:
                 self.W("CHECK_LOG_PENDING", f"CHECK_LOG: this tree's last report (run #{best['n']}) is stale, but "
-                       f"run #{pending[0]['n']} (NEXT {pending[0]['next']}) is on {pending[1]}, waiting for merge")
+                                            f"{waits}")
             else:
                 self.E("CHECK_LOG_OVERDUE", f"CHECK_LOG: newest completed report (run #{best['n']}, this tree) said "
-                                            f"NEXT {best['next']}; {late} days overdue")
+                                            f"NEXT {best['next']}; {late} days overdue. {do_it}")
 
     def check_refs(self, run):
-        """Referential integrity of the newest report's OPEN and PENDING DECISIONS lines (RK-005)."""
+        """Referential integrity of the newest report's OPEN, UNPROVEN and PENDING DECISIONS lines (RK-005)."""
         for field, known, what in (("OPEN", set(self.ledger_rows), "ledger"),
+                                   ("UNPROVEN", set(self.ledger_rows), "ledger"),
                                    ("PENDING DECISIONS", self.question_ids, "question")):
             val = run["fields"].get(field, "")
-            for tok in re.findall(r"\b[A-Z][A-Z0-9]*-[A-Z]?\d+\b", val):
-                if tok not in known:
+            for tok, start in re.findall(r"\b(([A-Z][A-Z0-9]*-[A-Z]?\d+)(?:-[A-Za-z0-9]+)*)\b", val):
+                if tok not in known and start not in known:  # "RK-99-1", and also "RK-01-as before"
                     self.E("ORPHAN_REFERENCE", f"CHECK_LOG run #{run['n']}: {field} names {tok}, which is not in "
                                                f"any {what} record")
 
     def check_schedule(self):
-        path = R + "/ops/THREE_DAY_CHECK.md"
-        t = self.snap.text(path)
+        t = self.snap.text(R + "/ops/THREE_DAY_CHECK.md")
         if t is None:
+            if not self.uninitialized:
+                self.E("SCHEDULE_LINE", "ops/THREE_DAY_CHECK.md missing: it says how the scheduled check is done and "
+                                        "which task runs it")
             return
-        m = re.search(r"^Scheduled task:\s*(.+)$", t, re.M)
+        m = re.search(r"^Scheduled task:(.*)$", t, re.M)
         if not m:
             self.E("SCHEDULE_LINE", "THREE_DAY_CHECK.md: missing 'Scheduled task:' line")
             return
         val = m.group(1).strip()
-        if not val.upper().startswith("NONE"):
-            return
+        shown = " ".join(val.split())[:60]
         if self.uninitialized:
             return
+        if re.match(r"[\W_]*by hand\b", val, re.I):
+            self.f.add("INFO", "SCHEDULE", "the records check is done by hand, no task is written down that starts it")
+            return
+        none = val.upper().startswith("NONE")
+        if not none and not NO_TASK_RE.fullmatch(val):
+            self.f.add("INFO", "SCHEDULE", f"'{shown}' is written down as the scheduled task: declared, not verified. "
+                       "Only the platform that runs it can tell whether it exists and is switched on")
+            return
+        what = ("" if none else f"'{shown}' names no task. ") + (
+            "Write the id of the task, BY HAND if nothing starts the check for you, or NONE (asked YYYY-MM-DD)")
         d = re.search(r"asked (\S+?)\)?$", val)
         if d:
             asked = parse_utc(d.group(1).rstrip(")"))
@@ -1501,7 +1770,7 @@ class Checker:
             age = (self.today - asked[0].date()).days
             if age > 3:
                 self.E("SCHEDULE_MISSING", "THREE_DAY_CHECK.md: no scheduled check exists and owner was not "
-                                           "asked in the last 3 days")
+                                           f"asked in the last 3 days. {what}")
             else:
                 self.W("SCHEDULE_MISSING", f"THREE_DAY_CHECK.md: no scheduled check exists yet; owner asked "
                                            f"{asked[0].date()}")
@@ -1509,15 +1778,15 @@ class Checker:
         start = self.initialized
         if start is not None and (self.now - start).days <= 3:
             self.W("SCHEDULE_MISSING", "THREE_DAY_CHECK.md: no scheduled check exists yet; ask the owner within 3 "
-                                       f"days of initialization ({fmt_utc(start)})")
+                                       f"days of initialization ({fmt_utc(start)}). {what}")
         else:
             self.E("SCHEDULE_MISSING", "THREE_DAY_CHECK.md: no scheduled check exists and owner was not asked in "
-                                       "the last 3 days")
+                                       f"the last 3 days. {what}")
 
     # -- 9. secrets, checksums, history, cross-branch IDs
     def check_secrets(self):
         for p in self.snap.files():
-            if not p.startswith(R + "/") or p.rsplit("/", 1)[-1] in SECRET_SCAN_SKIP:
+            if not p.startswith(R + "/") or p in SECRET_SCAN_SKIP:
                 continue
             t = self.snap.text(p)
             if t is None:
@@ -1554,9 +1823,10 @@ class Checker:
             self.E("SUMS_UNLISTED", "SHA256SUMS: not listed: " + " ".join(sorted(unlisted)[:10]))
 
     def check_history(self):
-        if self.in_git and git(["rev-parse", "--is-shallow-repository"], self.root).stdout.decode().strip() == "true":
-            self.W("SHALLOW_CLONE", "shallow clone (T10b): cross-branch checks may miss history; run `git fetch "
-                   "--unshallow` (evidence freshness uses content digests and is not affected)")
+        if self.shallow:
+            self.W("SHALLOW_CLONE", "shallow clone (T10b): cross-branch checks may miss history, and when a new check "
+                   "report was written is not looked up; run `git fetch --unshallow` (evidence freshness uses content "
+                   "digests and is not affected)")
 
     def id_sources(self):
         srcs = {R + "/DECISION_LOG.md": "decisions", R + "/ops/VARIANCE_LOG.md": "variance",
@@ -1618,6 +1888,17 @@ class Checker:
                         self.E("ID_CLASH", f"ID clash: {k} ({path}) is added here and on {b} with different text; "
                                            "renumber the later one")
 
+    def name_skipped(self):
+        """A pass says nothing about a check that did not run, so the result names it (REG-061)."""
+        if not (self.in_git and self.check_branches):
+            why = "switched off (--no-branches or CHECK_BRANCHES=0)" if self.in_git else "no Git repository here"
+            self.f.add("COVERAGE", "OTHER_BRANCHES", f"{why}: an id that another open branch also gives, or a check "
+                                                     "report that waits there, is not noticed")
+        if self.base is None:
+            self.f.add("COVERAGE", "NO_BASE", "not compared with an earlier state (--compare-base REV): settings, "
+                                              "check reports, and rows of evidence, question routing or variances, may "
+                                              "be gone or changed unnoticed")
+
     # -- run everything
     def run(self):
         if self.snap.text(R + "/README.md") is None and not any(p.startswith(R + "/") for p in self.snap.files()):
@@ -1646,6 +1927,8 @@ class Checker:
             self.lint_tier2(ws["slug"], ws.get("prefix"))
         self.lint_tier1()
         self.check_evidence()
+        if self.strict:
+            self.check_proof()
         self.lint_variance()
         self.check_log()
         self.check_schedule()
@@ -1653,6 +1936,7 @@ class Checker:
         self.check_history()
         self.check_clashes()
         self.check_sums()
+        self.name_skipped()
         if self.legacy:
             n = 0
             for i in self.f.items:
@@ -1674,7 +1958,7 @@ def cmd_check(a):
     base_spec = a.compare_base or os.environ.get("RK_COMPARE_BASE", "")
     base = open_snapshot(a.root, "tree:" + base_spec) if base_spec else None
     check_branches = os.environ.get("CHECK_BRANCHES", "1") != "0" and not a.no_branches
-    c = Checker(a.root, snap, now, base, check_branches)
+    c = Checker(a.root, snap, now, base, check_branches, a.strict)
     f = c.run()
     status = "FAIL" if f.failed() else "PASS"
     result = {
@@ -1682,11 +1966,13 @@ def cmd_check(a):
         "certificate": snap.certificate(), "now": fmt_utc(now), "compare_base": base_spec or None,
         "status": status, "findings": f.items,
     }
+    if a.strict:
+        result["strict"] = True
     if a.json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
         print(f"rk_validate {VALIDATOR_VERSION} | schema {c.schema} | snapshot {snap.kind} | "
-              f"certificate {result['certificate']} | now {result['now']}")
+              f"certificate {result['certificate']} | now {result['now']}" + " | strict" * a.strict)
         for sev in Findings.ORDER:
             for i in f.items:
                 if i["severity"] == sev:
@@ -1851,15 +2137,8 @@ def cmd_supersede(a):
     if pid[0] == "root":
         log = R + "/DECISION_LOG.md"
     else:
-        snap = WorktreeSnapshot(a.root)
-        reg = snap.text(R + "/REGISTRY.md") or ""
-        slug = None
-        for tb in md_tables(reg):
-            hdr = [h.lower() for h in tb["header"]]
-            if hdr and hdr[0] == "slug" and "prefix" in hdr:
-                for _, cells in tb["rows"]:
-                    if len(cells) == len(hdr) and cells[hdr.index("prefix")].strip("` ") == pid[0]:
-                        slug = cells[0].strip("` ")
+        known = registered_prefixes(WorktreeSnapshot(a.root).text(R + "/REGISTRY.md")) or {}
+        slug = next((s for s, prefix in known.items() if prefix == pid[0]), None)
         if not slug:
             print(f"refused: prefix {pid[0]} is not registered in records/REGISTRY.md", file=sys.stderr)
             return 3
@@ -1976,6 +2255,38 @@ def cmd_build_index(a):
     return 0
 
 
+def cmd_due(a):
+    """Whether the scheduled check has to run now (records/ops/THREE_DAY_CHECK.md, REG-062)."""
+    now = parse_now(a.now)
+    c = Checker(a.root, WorktreeSnapshot(a.root), now, check_branches=os.environ.get("CHECK_BRANCHES", "1") != "0")
+    c.check_config()
+    here = [v for v in (c.validate_run(raw, "", False) for raw in c.parse_check_runs(c.snap.text(CHECK_LOG))) if v]
+    done = [v for v in here + c.reports_elsewhere(here, 0) if v["done"]]
+    if not done:
+        print("DUE: there is no accepted check yet")
+        return 0
+    last = max(done, key=lambda v: v["date"])
+    start = last["date"] + dt.timedelta(hours=SKIP_HOURS)
+    print(f"{'DUE' if now >= start else 'SKIP'}: the last complete check is {c.name_run(last)}"
+          + (f", waiting on {last['ref']}" if "ref" in last else "")
+          + f". The next one starts {SKIP_HOURS} hours after it, from {start:%Y-%m-%d %H:%M} UTC on")
+    return 0
+
+
+def cmd_grammar(a):
+    """The rule for question ids, so that another tool can use the same one and check that it still does (REG-066)."""
+    rule = {
+        "grammar": QID_GRAMMAR, "validator_version": VALIDATOR_VERSION, "prefix": PREFIX,
+        "reserved_prefixes": sorted(RESERVED_PREFIXES), "workstream_question": rf"{PREFIX}-Q\d+",
+        "root_question": r"Q-\d+", "same_question": "the same prefix and the same number: ST-Q01 is ST-Q1",
+    }
+    if a.json:
+        print(json.dumps(rule, indent=2, sort_keys=True))
+    else:
+        print("\n".join(f"{key}: {', '.join(v) if isinstance(v, list) else v}" for key, v in rule.items()))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="rk_validate.py", description="Canonical record-keeping validator")
     ap.add_argument("--root", default=".", help="records repository root (default: current directory)")
@@ -1986,6 +2297,8 @@ def main(argv=None):
     c.add_argument("--now", default=None)
     c.add_argument("--json", action="store_true")
     c.add_argument("--no-branches", action="store_true", help="same as CHECK_BRANCHES=0")
+    c.add_argument("--strict", action="store_true",
+                   help="also fail for each Done item whose evidence this run cannot look up itself")
     i = sub.add_parser("init")
     i.add_argument("--now", default=None)
     sub.add_parser("refresh-sums")
@@ -2003,6 +2316,10 @@ def main(argv=None):
     sp.add_argument("--date", default="")
     bi = sub.add_parser("build-index")
     bi.add_argument("extra", nargs="*")
+    du = sub.add_parser("due", help="say whether the scheduled check of the records has to run now")
+    du.add_argument("--now", default=None)
+    gr = sub.add_parser("grammar", help="print the rule for question ids")
+    gr.add_argument("--json", action="store_true")
     sub.add_parser("version")
     a = ap.parse_args(argv)
     a.root = os.path.abspath(a.root)
@@ -2012,8 +2329,12 @@ def main(argv=None):
     if a.cmd == "version":
         print(f"rk_validate {VALIDATOR_VERSION} (schema {SCHEMA_VERSION})")
         return 0
+    if a.cmd not in ("check", "grammar") and not os.path.isdir(os.path.join(a.root, R)):
+        print("no records/ folder here; run this from the root of the records repository", file=sys.stderr)
+        return 3
     return {"check": cmd_check, "init": cmd_init, "refresh-sums": cmd_refresh_sums, "review": cmd_review,
-            "supersede": cmd_supersede, "build-index": cmd_build_index}[a.cmd](a)
+            "supersede": cmd_supersede, "build-index": cmd_build_index, "due": cmd_due,
+            "grammar": cmd_grammar}[a.cmd](a)
 
 
 if __name__ == "__main__":

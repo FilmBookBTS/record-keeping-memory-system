@@ -1,0 +1,3 @@
+# Every clone has the same bytes. Without this, Git for Windows writes CR LF into text files: the shell scripts in
+# records/tools/ stop working and no file has the checksum in records/SHA256SUMS any more.
+* -text

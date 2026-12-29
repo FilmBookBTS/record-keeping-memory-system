@@ -1,7 +1,6 @@
 ---
 name: verify-facts
 description: Opt-in primary-source fact and claim verification before publishing outward-facing copy, pricing calculations, legal/FTC disclosures, statistics, or platform/tool capability claims. Load only when verifying concrete factual claims—do not load for routine internal turns or Rapid Fire.
-background: false
 ---
 
 # Fact & Claim Verification Skill (`/verify-facts`)

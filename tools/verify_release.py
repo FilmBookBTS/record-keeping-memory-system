@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Verify the four release ZIPs, each on its own, before they are published.
+"""Verify the release ZIPs, each on its own, before they are published.
 
 Usage:
   python3 -I tools/verify_release.py --dist DIR [--python PATH ...] [--deny-file FILE] [--allow TEXT ...]
                                      [--positive-control DIR] [--report FILE]
+  python3 -I tools/verify_release.py --historical VERSION --dist DIR [--github-json FILE] [--report FILE]
 
-DIR holds what tools/build_release.py wrote: public-release.zip, rk-guard-<v>.zip, records-starter-<v>.zip,
-chat-edition-<v>.zip and SHA256SUMS. The checks:
+DIR holds what tools/build_release.py wrote: public-release.zip, rk-guard.zip, records-starter.zip,
+chat-edition.zip, one skill-<name>.zip per chat-edition skill, and SHA256SUMS. The checks:
 
- 1. SHA256SUMS names exactly the four ZIPs and every digest matches.
+ 1. SHA256SUMS names exactly those seven ZIPs and every digest matches.
  2. Strict privacy scan of every ZIP: each file's full text, each file name and the ZIP metadata (archive and entry
     comments, extra fields, timestamps, file types and modes). A finding is a real-looking platform id or
     claude.ai link, an e-mail address outside the example domains, a named home folder, a Google Drive link, a
@@ -19,20 +20,28 @@ chat-edition-<v>.zip and SHA256SUMS. The checks:
     repository's address) before deny words are matched. Findings print as kind and location only.
  3. Each ZIP is unpacked into its own new, empty temporary folder outside the repository and tested there with
     every --python interpreter (default: the one running this script):
-      rk-guard        its own test suite, with nothing else present
+      rk-guard        FILES.sha256 is the list of its files, and its hook names the same build; its own test suite,
+                      with nothing else present
       records-starter made into a fresh Git repository, then check_records.sh, privacy_check.py and its test
                       suite with the clock set to 2026-12-12, 2026-12-14, 2026-12-15 and 2027-12-15
       chat-edition    the three skills are present, well formed and identical to the plugin's
-      public-release  no archive folder; build_release.py rebuilds all four ZIPs byte for byte from the unpacked
+      skill-<name>    one top-level folder, named like the skill, holding only SKILL.md and LICENSE
+      public-release  no archive folder; build_release.py rebuilds all the ZIPs byte for byte from the unpacked
                       files; the plugin, starter and repository suites, check_regression_refs.py, record_demo.py,
                       record_results.py, readme_art.py and build_site.py (each regenerated, then --check) pass
  4. --positive-control DIR runs the same text scan over a folder known to hold private data (for example the
     private archive) and fails unless it finds something, so a scanner that has gone blind cannot pass.
 
+--historical checks files that were published earlier: the tag v<VERSION> of this clone, unpacked into a temporary
+folder, must build every one of them again, byte for byte, with the build tool of that tag. --github-json compares them
+also with what GitHub says about the release: gh api repos/OWNER/REPO/releases/tags/v<VERSION> > FILE. Nothing is
+downloaded.
+
 Exit 0 when everything passes, 1 otherwise. Standard library only; changes nothing in DIR or the repository.
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -45,10 +54,12 @@ from collections import Counter
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import privacy_check  # noqa: E402  (tools/privacy_check.py: the same base checks CI runs on the repository)
+from check_installed import list_fault, read_release, rk_build  # noqa: E402
 
-RELEASE_DATE = (2026, 12, 12, 0, 0, 0)
+SKILLS = ("record-keeping", "verify-facts", "roast")
 DATES = ["2026-12-12", "2026-12-14", "2026-12-15", "2027-12-15"]
 EXTRA_CHECKS = [
     ("platform id", re.compile(r"\b(?:cmsg|chan|session|user|trig|msg|file|toolu)_[A-Za-z0-9]{20,}\b")),
@@ -98,6 +109,8 @@ def scan_text(text, deny, allow):
 
 
 def scan_zip(path, deny, allow):
+    from build_release import release_date  # here, because --historical works without today's build tool
+    date = release_date()
     findings = Counter()
     where = {}
 
@@ -123,7 +136,7 @@ def scan_zip(path, deny, allow):
                 add("entry comment", name)
             if info.extra:
                 add("extra field", name)
-            if tuple(info.date_time) != RELEASE_DATE:
+            if tuple(info.date_time) != date:
                 add("timestamp", name)
             mode = info.external_attr >> 16
             if stat.S_ISLNK(mode):
@@ -188,6 +201,8 @@ def unpack(zip_path, parent):
         raise SystemExit(f"temporary folder {dest} is not empty")
     with zipfile.ZipFile(zip_path) as z:
         for info in z.infolist():
+            if info.filename.endswith("/"):
+                continue
             out = os.path.join(dest, *info.filename.split("/"))
             os.makedirs(os.path.dirname(out), exist_ok=True)
             with open(out, "wb") as f:
@@ -228,9 +243,17 @@ def unittest_ok(rc, out):
 def check_rk_guard(zpath, pythons, scratch):
     d = unpack(zpath, scratch)
     say(sorted(os.listdir(d)) == sorted([".claude-plugin", "LICENSE", "README.md", "REGRESSIONS.md", "hooks", "skills",
-                                         "tests", "validator"]), "rk-guard: top level is the plugin folder plus LICENSE")
+                                         "tests", "validator", rk_build.LIST]),
+        f"rk-guard: top level is the plugin folder plus LICENSE and {rk_build.LIST}")
+    fault = list_fault(zpath)
+    want = {"digest": rk_build.digest(read_release(zpath)[0]), "release_list": True, "differs": []}
+    say(not fault, f"rk-guard: {fault or rk_build.LIST + ' is the list of its files, build ' + want['digest']}")
     for py in pythons:
         env = base_env(py, scratch)
+        rc, out = run([py, "-I", "hooks/rk_guard.py", "--compat"], d, env)
+        told = json.loads(out)["build"] if rc == 0 else {}
+        say({k: told.get(k) for k in want} == want, f"rk-guard: the hook names the same build (Python {pyver(py)})") \
+            or print(tail(out))
         rc, out = run([py, "-I", "tests/test_rk_guard.py"], d, env)
         ok, n = unittest_ok(rc, out)
         say(ok, f"rk-guard: {n} tests, all pass on Python {pyver(py)} with no sibling folders") or print(tail(out))
@@ -239,7 +262,7 @@ def check_rk_guard(zpath, pythons, scratch):
 def check_starter(zpath, pythons, scratch):
     d = unpack(zpath, scratch)
     env0 = base_env(pythons[0], scratch)
-    for cmd in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "records starter 1.0.3"]):
+    for cmd in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "records starter 1.0.4"]):
         subprocess.run(cmd, cwd=d, env=env0, check=True)
     for py in pythons:
         env = base_env(py, scratch)
@@ -269,7 +292,7 @@ def check_chat(zpath, rk_zip, scratch):
     d = unpack(zpath, scratch)
     with zipfile.ZipFile(rk_zip) as z:
         plugin_skills = {n: z.read(n) for n in z.namelist() if n.startswith("skills/") and n.endswith("SKILL.md")}
-    for skill in ("record-keeping", "verify-facts", "roast"):
+    for skill in SKILLS:
         p = os.path.join(d, skill, "SKILL.md")
         if not say(os.path.isfile(p), f"chat-edition: {skill}/SKILL.md present"):
             continue
@@ -280,6 +303,15 @@ def check_chat(zpath, rk_zip, scratch):
             f"chat-edition: {skill} has a name and a description")
         say(plugin_skills.get(f"skills/{skill}/SKILL.md") == data, f"chat-edition: {skill} is identical to the plugin's")
     say(os.path.isfile(os.path.join(d, "LICENSE")), "chat-edition: LICENSE present")
+
+
+def check_skill_zip(zpath, skill, chat_zip):
+    """The file a chat user uploads: the skill's folder at the top, as in the chat edition, and nothing else."""
+    with zipfile.ZipFile(zpath) as z, zipfile.ZipFile(chat_zip) as chat:
+        names = sorted(z.namelist())
+        say(names == [f"{skill}/LICENSE", f"{skill}/SKILL.md"] and
+            z.read(f"{skill}/SKILL.md") == chat.read(f"{skill}/SKILL.md"),
+            f"skill-{skill}: holds only {skill}/SKILL.md, as in the chat edition, and LICENSE")
 
 
 def check_public(zpath, dist, pythons, scratch):
@@ -299,7 +331,7 @@ def check_public(zpath, dist, pythons, scratch):
     rc, out = run([pythons[0], "-I", "tools/build_release.py", "--out", rebuild], root, env)
     if say(rc == 0, "public-release: build_release.py runs from the unpacked files") or print(tail(out)):
         with open(os.path.join(dist, "SHA256SUMS")) as a, open(os.path.join(rebuild, "SHA256SUMS")) as b:
-            say(a.read() == b.read(), "public-release: rebuilds all four ZIPs byte for byte (same SHA256SUMS)")
+            say(a.read() == b.read(), "public-release: rebuilds all the ZIPs byte for byte (same SHA256SUMS)")
 
     for i, py in enumerate(pythons):
         env = base_env(py, scratch)
@@ -326,7 +358,50 @@ def check_public(zpath, dist, pythons, scratch):
                 or print(tail(out + out2))
 
 
+# ---------------------------------------------------------------- an old release
+
+def check_historical(version, dist, github, scratch):
+    """The published files of an old release are what its tag builds, and what GitHub says they are."""
+    tag = "v" + version
+    packed = os.path.join(scratch, "tag.zip")
+    p = subprocess.run(["git", "archive", "--format=zip", "-o", packed, tag], cwd=REPO, capture_output=True, text=True)
+    if not (say(p.returncode == 0, f"tag {tag} is in this clone") or print(tail(p.stderr))):
+        return
+    out = os.path.join(scratch, "built")
+    rc, text = run([sys.executable, "-I", "tools/build_release.py", "--out", out], unpack(packed, scratch),
+                   base_env(sys.executable, scratch))
+    if not (say(rc == 0, f"the build tool of tag {tag} runs") or print(tail(text))):
+        return
+    built = {}
+    for name in sorted(os.listdir(out)):
+        with open(os.path.join(out, name), "rb") as f:
+            built[name] = f.read()
+        published = os.path.join(dist, name)
+        data = b""
+        if os.path.isfile(published):
+            with open(published, "rb") as f:
+                data = f.read()
+        say(data == built[name], f"{name}: published as tag {tag} builds it, sha256 {hashlib.sha256(data).hexdigest()}")
+    say(sorted(n for n in os.listdir(dist) if n.endswith(".zip")) == sorted(n for n in built if n.endswith(".zip")),
+        "no other ZIP in the folder")
+    if github:
+        with open(github, encoding="utf-8") as f:
+            listed = {a["name"]: a.get("digest") for a in json.load(f)["assets"]}
+        say(listed == {n: "sha256:" + hashlib.sha256(data).hexdigest() for n, data in built.items()},
+            f"GitHub names exactly these {len(built)} files, with the same SHA-256 ({', '.join(sorted(listed))})")
+
+
 # ---------------------------------------------------------------- main
+
+def finish(report):
+    failed = [w for ok, w in RESULTS if not ok]
+    summary = f"{len(RESULTS) - len(failed)} of {len(RESULTS)} checks pass"
+    print(summary)
+    if report:
+        with open(report, "w", encoding="utf-8") as f:
+            f.write("\n".join(f"{'PASS' if ok else 'FAIL'}  {w}" for ok, w in RESULTS) + "\n" + summary + "\n")
+    sys.exit(1 if failed else 0)
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -336,9 +411,18 @@ def main(argv=None):
     ap.add_argument("--allow", action="append", default=[], help="approved public text, removed before deny words match")
     ap.add_argument("--positive-control", help="folder known to hold private data; the scan must find something")
     ap.add_argument("--report", help="also write the PASS/FAIL lines to this file")
+    ap.add_argument("--historical", metavar="VERSION", help="check published files of this release against its tag")
+    ap.add_argument("--github-json", metavar="FILE", help="with --historical: the release as GitHub's API describes it")
     a = ap.parse_args(argv)
 
     dist = os.path.abspath(a.dist)
+    if a.historical:
+        scratch = tempfile.mkdtemp(prefix="rk_release_history_")
+        try:
+            check_historical(a.historical, dist, a.github_json, scratch)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        finish(a.report)
     pythons = [os.path.abspath(shutil.which(p) or p) for p in (a.python or [sys.executable])]
     deny = load_deny(a.deny_file)
     print(f"deny list: {len(deny)} words; approved public texts: {len(a.allow)}")
@@ -353,9 +437,11 @@ def main(argv=None):
         say(actual == digest, f"SHA256SUMS: {name}")
         zips[name] = os.path.join(dist, name)
     names = sorted(zips)
-    say(len(names) == 4 and "public-release.zip" in names and
-        all(any(n.startswith(p) for n in names) for p in ("rk-guard-", "records-starter-", "chat-edition-")),
-        f"SHA256SUMS: names exactly the four ZIPs ({', '.join(names)})")
+    expected = sorted(["public-release.zip", "rk-guard.zip", "records-starter.zip", "chat-edition.zip"] +
+                      [f"skill-{s}.zip" for s in SKILLS])   # no version in a name: pages link to the latest download
+    if not say(names == expected and len(sums) == len(expected),
+               f"SHA256SUMS: names exactly the {len(expected)} ZIPs ({', '.join(names)})"):
+        sys.exit(1)   # the checks below open these files by name
     on_disk = sorted(n for n in os.listdir(dist) if n.endswith(".zip"))
     say(on_disk == names, "SHA256SUMS: no other ZIP in the folder")
 
@@ -378,21 +464,17 @@ def main(argv=None):
     # 3. isolated tests
     scratch = tempfile.mkdtemp(prefix="rk_release_verify_")
     try:
-        rk = next(zips[n] for n in names if n.startswith("rk-guard-"))
+        rk, chat = zips["rk-guard.zip"], zips["chat-edition.zip"]
         check_rk_guard(rk, pythons, scratch)
-        check_starter(next(zips[n] for n in names if n.startswith("records-starter-")), pythons, scratch)
-        check_chat(next(zips[n] for n in names if n.startswith("chat-edition-")), rk, scratch)
+        check_starter(zips["records-starter.zip"], pythons, scratch)
+        check_chat(chat, rk, scratch)
+        for skill in SKILLS:
+            check_skill_zip(zips[f"skill-{skill}.zip"], skill, chat)
         check_public(zips["public-release.zip"], dist, pythons, scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
-    failed = [w for ok, w in RESULTS if not ok]
-    summary = f"{len(RESULTS) - len(failed)} of {len(RESULTS)} checks pass"
-    print(summary)
-    if a.report:
-        with open(a.report, "w", encoding="utf-8") as f:
-            f.write("\n".join(f"{'PASS' if ok else 'FAIL'}  {w}" for ok, w in RESULTS) + "\n" + summary + "\n")
-    sys.exit(1 if failed else 0)
+    finish(a.report)
 
 
 if __name__ == "__main__":

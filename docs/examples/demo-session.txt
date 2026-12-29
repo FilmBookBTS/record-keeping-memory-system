@@ -1,10 +1,10 @@
 # Demo session, recorded by tools/record_demo.py on the synthetic fixture of tools/demo_fixture.py.
-# Invented data only. Each block is a real command and what the 1.0.3 tools printed.
+# Invented data only. Each block is a real command and what the 1.0.4 tools printed.
 # Temporary paths are shown as <tmp> and commit ids as <sha>.
 
 ## A new chat in the example-store thread is about to ask the owner which payment provider to use. First it runs the pre-ask check.
 $ bash records/tools/ask_once_check.sh --workstream example-store 'payment provider'
-PRE-ASK CHECK RUN 2026-12-12T15:00Z | by demo | terms(all): 'payment provider' | scope: example-store | rk 1.0.3
+PRE-ASK CHECK RUN 2026-12-12T15:00Z | by demo | terms(all): 'payment provider' | scope: example-store | rk 1.0.4
 SOURCES
   records  main@<sha> [authoritative] (9 file(s))
   pf       <tmp>/project-files (eligible 1, searched 1, skipped 0, failed 0, unsupported 0, media 0)
@@ -32,12 +32,16 @@ example-store: outstanding 2 | ASKED 1, CAPTURED 1, RECONCILED 1
 
 ## The chat drafts a reply that asks the owner to redo ST-01, which STATE.md lists as DONE. rk-guard refuses it before it is sent.
 $ echo '{"hook_event_name": "PreToolUse", "session_id": "demo", "cwd": "<repo>", "tool_name": "mcp__hearthbot__post_message", "tool_input": {"text": "Next step: please finish ST-01 and send me the handoff packet."}}' | RK_WORKSTREAM_SCOPE=example-store python3 plugins/rk-guard/hooks/rk_guard.py
-RK_GUARD[DONE_ITEM_REASK]: Reply instructs owner to act on DONE item ST-01 (example-store), which is marked DONE in STATE.md. Check STATE.md and remove or clarify.
+RK_GUARD[DONE_ITEM_REASK]: Reply instructs owner to act on what STATE.md marks as DONE: ST-01 (example-store). Check STATE.md and remove or clarify.
+RK_GUARD[UNCHECKED_STATUS_OR_QUESTION]: Unchecked: (1) "Next step: please finish ST-01 and send me the handoff packet". Run ask_once_check.sh / read records/ first and cite 'SOURCE: records@<branch>:<sha>', or say 'not checked yet' in each statement that you did not check, or right behind it.
 (exit 2)
 
 ## Before any commit, the records checker validates the exact snapshot.
 $ bash records/tools/check_records.sh
-rk_validate 1.0.3 | schema 1 | snapshot worktree | certificate sha256:<digest> | now 2026-12-12T15:00Z
-WARN  SCHEDULE_MISSING: THREE_DAY_CHECK.md: no scheduled check exists yet; ask the owner within 3 days of initialization (2026-12-12T15:00Z)
+rk_validate 1.0.4 | schema 1 | snapshot worktree | certificate sha256:<digest> | now 2026-12-12T15:00Z
+WARN  SCHEDULE_MISSING: THREE_DAY_CHECK.md: no scheduled check exists yet; ask the owner within 3 days of initialization (2026-12-12T15:00Z). Write the id of the task, BY HAND if nothing starts the check for you, or NONE (asked YYYY-MM-DD)
+INFO  LAST_CHECK: no accepted check yet; the first one is overdue from 2026-12-16T15:00Z
+COVERAGE OTHER_BRANCHES: switched off (--no-branches or CHECK_BRANCHES=0): an id that another open branch also gives, or a check report that waits there, is not noticed
+COVERAGE NO_BASE: not compared with an earlier state (--compare-base REV): settings, check reports, and rows of evidence, question routing or variances, may be gone or changed unnoticed
 PASS
 (exit 0)

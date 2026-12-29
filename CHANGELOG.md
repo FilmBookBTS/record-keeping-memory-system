@@ -2,7 +2,15 @@
 
 All notable changes to the Record-Keeping Memory System and `rk-guard` plugin are documented here.
 
-## Unreleased
+## 1.0.4 — 2026-12-30
+
+`rk-guard`, the records starter and the chat edition are released together. Most of it answers what real projects, trials in
+live Claude Code sessions and outside reviews found in 1.0.3. The rows named in brackets are in
+`plugins/rk-guard/REGRESSIONS.md`, each with its tests.
+
+**After the update,** a records repository that was made from the 1.0.3 starter needs the new tools and one new check of its
+records before its next commit ([steps](docs/INSTALL.md#update-a-records-repository)). On Windows, Claude Code needs Git for
+Windows to start the hooks.
 
 ### Fixed
 - **Live state needs a live read** (`REG-055`): a fresh Coordinator named "make the repository public" as the next
@@ -21,7 +29,8 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
 - **Published test results stay as published** (`REG-056`): `tools/record_results.py` wrote the results of unreleased
   code over `docs/examples/test-results-1.0.3.json`, the record published with 1.0.3. It now writes
   `docs/examples/test-results-candidate.json`, marked `"published": false`, and `--check` fails if the published record
-  is missing or its SHA-256 changes, or if the candidate is not marked unpublished. README, graphic and walkthrough counts stay those of release 1.0.3.
+  is missing or its SHA-256 changes, or if the candidate is not marked unpublished. Each release has a
+  record of its own, and the README, its picture and the walkthrough page show the numbers of the newest one.
 - **The recorded results must cover every suite** (`REG-057`): `tools/record_results.py --check` passed a record with no
   suites, a suite left out or an extra failing suite. It now needs exactly the three suites, in order, with the test
   methods that exist, and names the problem when the record is missing or malformed.
@@ -29,7 +38,178 @@ All notable changes to the Record-Keeping Memory System and `rk-guard` plugin ar
   repository they were in, so `verify-records` failed as soon as the clocks were started or an example workstream was
   replaced, as its setup steps say to do. They now run on example records of their own (`EXAMPLE_RECORDS`, identical
   to the starter's), with the tools of the repository they are in. A repository made from the 1.0.3 starter gets the fix
-  by replacing `records/tools/tests/test_starter_tools.py` and running `bash records/tools/refresh_sums.sh`.
+  with the new tools ([how to update](docs/INSTALL.md#update-a-records-repository)).
+- **Other spellings no longer get around the push and merge blocks** (`REG-067`): the hook looked for
+  `git push ... main` and `gh pr merge` in the text, so `sh -c "..."`, a full path, `git push` with `main` checked out,
+  `git push -uf`, a push setting or alias, `gh api .../merge` and `curl` passed, and an `echo` or a commit message that
+  only mentioned a push was blocked. Two new parts of the hook, `rk_shell.py` and `rk_git.py`, find the commands that a
+  call really runs and what they push, merge or change. GitHub's newer request that merges in the background
+  (`.../merge-async`) counts too. A push whose branch the text leaves open is blocked, and the message says how to write
+  it. Without the two files, or when one is damaged, such a call is refused. `rm -rf /` is blocked in other spellings
+  too, such as `rm -r -f /` and `cd / && rm -rf *`
+  ([what it does not see](docs/LIMITATIONS.md#one-way-doors-reg-067)).
+- **Commits in other spellings get the records checks too** (`REG-058`): the hook looked for `git commit` at the start
+  of a command in the root folder and checked the staged files. A commit with `git -C`, by a full path or from a
+  subfolder ran unchecked; `git commit FILE`, `--only` and `-i` were checked on the wrong files; a secret that was
+  staged and then deleted from the folder passed; and without `privacy_check.py` that check was left out without a word.
+  A new part of the hook, `rk_commit.py`, now finds the commits of a call, has git build the files that it will hold,
+  and runs the checks on them. What the text leaves open is refused, and the message says how to write it. So a commit
+  no longer runs behind a command that may change files, such as a test run or `refresh_sums.sh`, or behind a git
+  setting that starts a program it does not know: it needs a call of its own
+  ([what it checks](docs/LIMITATIONS.md#commits-reg-058)). And a refusal shows the whole line of the check that
+  failed. It was cut after 200 characters, often in the middle of what to do.
+- **The search for secrets reads every file** (`REG-058`): the starter's `privacy_check.py` and its validator skipped any
+  file named like one of the tools (`rk_validate.py`, `check_records.sh`, ...), in any folder. Now only the validator
+  leaves some out: the tools themselves.
+- **One rule for question ids in every tool** (`REG-066`): four places said what a question id is, and they disagreed.
+  The gate on messages to worker threads did not see `UI2-Q1`, `A-Q1` or `Q-01`, and it saw no id at the start of a line,
+  so a list of answers to two workstreams, one per line, reached one worker. `route_answer.py` wrote ids that
+  `rk_validate.py` then refused (`POD-Q9` for the store, `REG-Q1`), and a receipt counted for an id that no records can
+  hold. `rk_validate.py` now holds the one rule, and the registry check, `route_answer.py`, the receipts and the gate use
+  it. A message with questions of a workstream and of the root records is blocked too. `rk_validate.py grammar` prints the
+  rule ([what counts](docs/LIMITATIONS.md#question-ids-reg-066)). `route_answer.py` needs the `rk_validate.py` of the same
+  version beside it.
+- **A workstream's folder counts without a slash behind it** (`REG-073`): the gate on messages to worker threads and
+  the lock of a thread that is bound to one workstream looked for `records/workstreams/<slug>/` in the JSON text of the
+  call. A message that named two folders without the slash passed, and so did a search in the folder of another
+  workstream and a path with backslashes or `..`.
+- **After a compaction, changes wait until the records are read again** (`REG-059`): only the editing tools and messages
+  to the owner waited. A shell command, a connector, a new agent and the other agents of the session could go on changing
+  things. Now every call that may change something waits, in every agent, until the skills are loaded and the records read
+  again, and calls that only read go on. A new part of the hook, `rk_reads.py`, says which shell commands only read. A
+  record counts as read again when its text was shown, not when a command only names it. When a skill or a record is gone
+  for good, Claude tells the owner in a fixed sentence, which it gets as soon as it writes to them, and the owner's own
+  words "release recovery" end the recovery; before, such a session stayed locked. Outside a project Claude is asked to
+  say in its final reply that the context was compacted, because the hook sees no other text there
+  ([how it works](docs/LIMITATIONS.md#recovery-after-a-compaction-reg-059)).
+- **One compaction asks for one recovery** (`REG-071`): the host reports the beginning of a compaction and later its
+  end. When Claude had already loaded its skills in between, the hook took the end for a new compaction, threw the
+  finished recovery away and asked for everything again. What is loaded or read while a compaction runs now counts. When
+  the hook did not see one begin in the last 15 minutes, it asks for everything and says why. A reload that could not be
+  saved is reported to Claude instead of being lost without a word, and the checks of a commit no longer keep the other
+  events waiting. The text that goes into the summary names what is due in this session and nothing else, and Claude is
+  told when the recovery is over.
+- **A cloud session that is not one of a project gets its replies checked** (`REG-070`): every cloud session counted as a
+  thread of a project, so its final reply was never checked. What Claude sends to the owner by `SendUserMessage`, a push
+  notification, an edited message or a card went around the reply checks too, and so did a message to the coordinator.
+  A refused final reply that quotes "No such file" or "can't open" was let through, because Claude Code takes these words
+  for a hook that did not start. `rk_guard.py --seen` prints which hook events have run on a machine.
+- **The records are found from every folder of the repository** (`REG-074`): the gates looked for `records/` in the folder
+  that the shell was in, so they were off after `cd src`. A folder that is only named `records` no longer asks for a
+  re-read that nothing can finish.
+- **One refusal names everything, and "not checked yet" covers its own statement** (`REG-068`): the check for finished
+  items ended the evaluation of a reply, so the checks behind it were neither made nor logged. One "not checked yet"
+  anywhere in a reply excused every statement in it, and one "completed" switched the check for finished items off.
+  Every reply check now looks at every reply, and one refusal names all findings. As before, a soft finding refuses the
+  same text twice; the third attempt passes when nothing hard is left. "not checked yet" excuses the statement or
+  question that it stands in or right behind, and the refusal quotes the ones that are left
+  ([what it covers](docs/LIMITATIONS.md#several-findings-in-one-reply-reg-068)). The refusal of a final reply asks for
+  the whole reply again, because the owner reads the last one.
+- **Whole sentences and whole lists are checked** (`REG-072`): the live-state check stopped at the first whole statement
+  of a sentence. In "I merged PR 1 and PR 2 today" it checked PR 1 only. "PR 1 is merged, and so is PR 2", a linked
+  number in a table, a list below "Merged today:" and "Merged: PR 1 today, PR 2" were not checked, and
+  "Not merged: PR 1" was read as merged. True sentences were refused, such as "PR 1 needs your review, and PR 2 is
+  merged" or "PR 1 is open (`merged: false`)". Now the numbers of a sentence, a list and a table row are checked one by
+  one, also behind short remarks, each one in the repository that the sentence names for it ("PR 1 here and PR 2 in
+  backend"). "(not checked yet)" behind a number excuses that number and no other one, and a state in a note excuses
+  none ("Merged: PR 1, PR 2 (open)") ([what it reads](docs/LIMITATIONS.md#live-state-claims-reg-055)).
+- **Quoting rk-guard's own line is no claim about CI** (`REG-079`): the records gate asks for the `PRE-ASK CHECK RUN` line
+  as a source, and the live-state gate then took "still pending" in the next sentence for a check run on GitHub.
+- **Every copy names its build** (`REG-064`): an installed copy said 1.0.3 but was not the published 1.0.3, and nothing
+  showed it. The build is the SHA-256 of a list of the files that decide what the plugin does. The hook tells it to
+  Claude at the start of a session, and `rk_guard.py --compat` prints it. A release carries the list as `FILES.sha256`,
+  so a copy names the files that were changed since. `tools/check_installed.py` compares the copies that Claude Code keeps
+  on a computer with the ZIP of a release and runs nothing of them. `tools/verify_release.py` refuses a ZIP without a
+  true list and can check an old release against its tag
+  ([what this proves](docs/LIMITATIONS.md#which-build-is-installed-reg-064)).
+- **The recorded test results name their build** (`REG-069`): after a change of the plugin the old record still passed
+  `--check` as long as the tests kept their names. The record now names the version and the build, and one of another
+  build is refused. One recording is enough; it took two.
+- **The marketplace installs the release** (`REG-075`): the entry led to the plugin's folder on `main`, so the two install
+  commands gave a copy that said 1.0.3 and held unreleased code. It now takes the plugin from the tag of the release.
+- **The tools of `main` check a pull request with records first** (`REG-061`): the starter's check on GitHub ran only the
+  pull request's own copies of the tools, so a pull request that made one of them always say yes passed with records that
+  fail. A new first step runs the validator and the privacy check of `main` on it. A pull request that changes the tools
+  and the records is refused: send two. The starter has a `CODEOWNERS` file for the files that check, and every check that
+  did not run is named on a `COVERAGE` line. A repository made earlier needs the new workflow
+  ([what it does and what it cannot do](docs/LIMITATIONS.md#the-records-check-on-github-reg-061)).
+- **The settings of the records cannot be taken away** (`REG-077`): without `rk-config.json` most errors were only advice,
+  and an empty or later `initialized_utc` started every deadline again. Compared with `main`, both are errors now. A
+  settings file that holds something else than settings is named; it ended the check with a Python error. A tool that is
+  started outside the root of the repository says where to run it.
+- **The privacy check reads every file that Git keeps** (`REG-078`), also in `node_modules`, `.venv` and `__pycache__`.
+- **A scheduled check counts only when it passed** (`REG-062`): any words but `NONE` were taken for a scheduled task, "TBD"
+  and "paused" too, and any report that said COMPLETE for a complete check. A `NEXT:` date a month ahead, a report on a
+  branch that nobody merged or a deleted log kept an overdue check quiet, and reports could be changed, or added later
+  with the dates of missed days. Now a placeholder counts as `NONE`, and `BY HAND` is an answer for people without
+  scheduled tasks. A report counts when its `LINT:` line names the version and the commit that passed and its `NEXT:` is
+  three days after the check. A report that waits in a pull request counts for three days, however many wait behind it,
+  and only when it could be merged: its commit exists, and its log keeps the accepted reports. The log is append-only,
+  and a report is written within a day of its check. The result shows what is scheduled, the last accepted check, later
+  attempts and the delay. `rk_validate.py due` says whether a check has to run, so a daily task does not come a day late, and a
+  check that failed is repeated the next day. The reports of 1.0.3 do not say what passed, so after the update rk-guard
+  refuses the commits of a repository in use until it has one check in the new form
+  ([how to update](docs/INSTALL.md#update-a-records-repository),
+  [what counts](docs/LIMITATIONS.md#the-scheduled-check-of-the-records-reg-062)).
+- **A strict check names finished items without proof** (`REG-063`): an item with three parts passed as `Done` with one
+  reviewed file and two pages that could not be reached, because evidence that cannot be looked up offline is only
+  reported as `UNKNOWN`. `check_records.sh --strict` now fails for each finished item with such evidence. For an item with
+  parts (`[A1]`, `[A2]`), the `review_note` says which of them the evidence shows (`covers: A1,A2`), and every part needs
+  evidence that was looked up. A path that leads out of the repository (`../`) names no file any more. The scheduled check
+  runs it and lists the items on the new line `UNPROVEN:` of its report, where an id of three parts (`RK-99-1`) is read as
+  a whole. Without `--strict` the result stays as it was
+  ([what counts](docs/LIMITATIONS.md#proof-of-finished-items-reg-063)).
+- **The same files on Windows** (`REG-075`, `REG-076`): Git for Windows writes other line ends into text files by default.
+  An installed copy was not the released one there, and a clone of a records repository failed its own checks. This
+  repository and the starter now have a `.gitattributes` that prevents it. A records repository that was made earlier gets
+  it with [the update](docs/INSTALL.md#update-a-records-repository), and is then cloned again on Windows.
+- **Any Python will do, and without one the refusal says so** (`REG-065`): the hooks started a program called `python3`. On
+  a computer that has Python under another name, or none, every tool call was refused with the raw error
+  `Executable not found in $PATH: "python3"`. A small script now looks for Python 3.8 or later under the names `python3`,
+  `python` and `py -3`. When it finds none, the refusal says so and names both ways out: install Python, or switch the
+  plugin off. The hook runs from a compiled copy, so a call takes about half the processor time
+  ([how the hooks start](docs/LIMITATIONS.md#how-the-hooks-start-reg-065)).
+- **Windows: tried in part, and not supported yet** (`REG-065`, `REG-067`): Claude Code usually gives its commands to
+  PowerShell there, and rk-guard reads only commands for Bash. The guides say so now. What goes through Bash was tried on a
+  Windows computer of GitHub. Folders are followed there in every spelling (`C:\w`, `C:/w`, `/c/w`). And a refused message
+  with a curly quotation mark or an emoji ended in an error of Python, because the hook read it in another character set; it
+  now reads UTF-8 on every computer ([what was tried](docs/COMPATIBILITY.md#windows)).
+- **Half an emoji no longer lets a reply out** (`REG-065`): a text that was cut inside of an emoji holds a sign that no file
+  can hold. The hook stopped with an error when it wrote its notes about such a text. So a final reply that it should
+  refuse went out, and another message was held back without a reason. Now both are refused like any other.
+- **The guides say what the plugin does in your other projects, and tests keep them true** (`REG-065`):
+  `docs/INSTALL.md` now says what is refused in every repository, how to switch the plugin off for one project, what it
+  needs, which settings it has and how to update a records repository. One list in the code says how strict each check is.
+  Tests compare that list with `docs/LIMITATIONS.md`, and the settings and commands in the guides with the plugin. The
+  prompt templates have a worker thread bind itself to its workstream first, and `docs/COMPATIBILITY.md` says that no
+  check reads Codex's `apply_patch`.
+- **The chat edition works without a records repository** (`REG-080`): with no `records/` folder, the
+  `record-keeping` skill told a chat user to fill in `records/workstreams/<slug>/STATE.md` and to ask a "Standing
+  Records Thread", and in a connected folder it built a five-file workstream structure. The skill now starts by finding
+  the records. With no repository it keeps one `RECORDS.md`, says plainly when a change is not saved yet, and gives the
+  rows to save. Its description now names the moments to use it in chats. `chat-edition/README.md` has the
+  setup steps for Projects and connected folders.
+- **Each chat skill is ready to upload** (`REG-081`): the release now has one `skill-<name>` ZIP per skill, with the
+  skill's folder at the top, so nobody has to unzip and zip again. The skills no longer set `background`, a field the
+  Agent Skills format does not define and Anthropic's skill checker rejects. Links in the chat-edition README work
+  from inside its ZIP.
+- **In a chat, "Done" needs a check of every part** (`REG-083`): asked to mark an item done when the owner had checked one
+  part and passed on a colleague's word for the others, the skill marked the whole item `Done` in half of the
+  simulated chats. It now splits the row until each part was checked.
+- **Links to the latest download** (`REG-082`): the release ZIPs no longer have a version in their names (`rk-guard.zip`,
+  `records-starter.zip`, `chat-edition.zip`, `skill-<name>.zip`), so `releases/latest/download/<file>` always gives the
+  newest one, and the guides link to the files themselves. The version is in the release tag. Releases up to
+  1.0.3 keep their old names.
+
+### Changed
+- **Changes of a repository's settings or protection are blocked** (`REG-067`), also with `RK_OWNER_GO=1`: rulesets,
+  branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, and the
+  permissions and policies of Actions. The owner makes them on GitHub's own pages. GitHub connector tools and shells
+  behind a connector follow the same rules as Bash, however a connector spells the tool's name: `merge_pull_request`,
+  `mergePullRequest` or `GITHUB_MERGE_A_PULL_REQUEST`.
+- **Every tool call starts the hook** (`REG-059`): tools without a gate started none before. The hook looks whether a
+  recovery is open and ends at once when none is. The owner's prompt is a new event of the hook (`UserPromptSubmit`): it
+  only looks for "release recovery" while a recovery is open, and keeps nothing of the text.
 
 ## 1.0.3 — 2026-12-12
 
