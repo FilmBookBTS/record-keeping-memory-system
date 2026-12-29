@@ -495,7 +495,9 @@ class TestPublishedResultsAreFrozen(ResultsCase):
         self.assertEqual(picture.count("<circle class="), tests)
         # The dots appear one after the other, over and over. With many tests the last ones came after the end of a round
         self.assertLess(max(float(x) for x in re.findall(r"\{0%,([\d.]+)%\{opacity:0", picture)), 50)
-        self.assertIn("in rk-guard 9.9.9: ", (self.copy / "docs/index.html").read_text(encoding="utf-8"))
+        page = (self.copy / "docs/index.html").read_text(encoding="utf-8")
+        self.assertIn("in rk-guard 9.9.9: ", page)
+        self.assertEqual(re.findall(r"test-results-[^\"<]*", page), ["test-results-9.9.9.json"] * 2)
 
     def test_reg056_check_fails_when_the_candidate_is_not_marked_unpublished(self):
         path = self.copy / CANDIDATE
