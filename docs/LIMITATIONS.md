@@ -596,21 +596,22 @@ that looks after all of them and is never bound that way. So tell every worker t
 
 ## Measured hook performance (Codex `RK-068`)
 
-Each hook call starts a new Python process. Measured with `plugins/rk-guard/tests/bench_hooks.py` on 2026-12-28
+Each hook call starts a new Python process. Measured with `plugins/rk-guard/tests/bench_hooks.py` on 2026-12-29
 (Linux, 4 vCPU cloud machine, Python 3.13, 30 runs per event after 3 warm-up runs). The last columns are the published
 1.0.3 on the same machine in the same minute:
 
 | Event | Median | p95 | Median of 1.0.3 | p95 of 1.0.3 |
 |---|---:|---:|---:|---:|
-| `PreToolUse`, ordinary `Read` | 53.8 ms | 55.9 ms | 62.4 ms | 64.8 ms |
-| `PostToolUse`, ordinary `Read` | 53.9 ms | 55.3 ms | 64.1 ms | 67.7 ms |
-| `PostToolUse`, records file `Read` | 58.1 ms | 61.0 ms | 65.6 ms | 67.5 ms |
-| `PreToolUse`, a `Bash` command that only reads | 67.6 ms | 69.8 ms | 67.0 ms | 69.1 ms |
-| `SessionStart` (fresh) | 57.1 ms | 59.5 ms | 64.5 ms | 66.1 ms |
-| `PreToolUse`, a tool without a gate (`WebFetch`) | 55.1 ms | 57.8 ms | no hook | no hook |
+| `PreToolUse`, ordinary `Read` | 59.4 ms | 64.4 ms | 65.9 ms | 69.4 ms |
+| `PostToolUse`, ordinary `Read` | 62.6 ms | 67.6 ms | 68.2 ms | 76.3 ms |
+| `PostToolUse`, records file `Read` | 62.2 ms | 65.4 ms | 71.0 ms | 77.0 ms |
+| `PreToolUse`, a `Bash` command that only reads | 73.1 ms | 78.0 ms | 69.6 ms | 82.4 ms |
+| `SessionStart` (fresh) | 63.5 ms | 67.8 ms | 70.1 ms | 75.4 ms |
+| `PreToolUse`, a tool without a gate (`WebFetch`) | 62.0 ms | 69.1 ms | no hook | no hook |
 
-The checks before a commit took 285 ms in a repository made from the starter (median of 20 runs; 220 ms with 1.0.3).
-With 3,000 more files in the repository they took about 430 ms, and about 880 ms when one commit added all of them.
+The checks before a commit took about 490 ms in a repository made from the starter (median of 20 runs; about 400 ms with
+1.0.3). With 3,000 more files in the repository they took about 660 ms, and about 1.2 seconds when one commit added all
+of them.
 
 These are environment-specific; run the script on your own machine. Since `REG-059` every tool call starts the hook once
 before it runs; one of a tool without a gate or a tracker starts nothing afterwards. The test suite asserts only a CI

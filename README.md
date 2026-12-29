@@ -149,7 +149,7 @@ python3 -I records/tools/tests/test_starter_tools.py
   <img src="docs/images/readme/results.svg" alt="One dot per automated test in rk-guard 1.0.3: rk-guard plugin 43 of 43 pass; records starter 80 of 80 pass; repository 11 of 11 pass." width="100%">
 </p>
 
-Hook speed: every hook call starts a new Python process. Measured on 2026-12-28 on a cloud machine with 4 processors, the median was 54–68 ms and p95 55–70 ms per call. A check before a commit takes longer, about 0.3 seconds in a small repository ([details](docs/LIMITATIONS.md#measured-hook-performance-codex-rk-068)).
+Hook speed: every hook call starts a new Python process. Measured on 2026-12-29 on a cloud machine with 4 processors, the median was 59–73 ms and p95 64–78 ms per call. A check before a commit takes longer, about half a second in a small repository ([details](docs/LIMITATIONS.md#measured-hook-performance-codex-rk-068)).
 
 ## How it works
 
