@@ -2933,7 +2933,7 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
 
     def test_reg055_a_note_in_other_words_does_not_end_the_check(self):
         """"PR 2 (the example-kit one)" does not say in so many words where PR 2 is, and "PR 2 (open)" says nothing
-        about it. What the sentence claims must still hold in one of the repositories that were read."""
+        about it. What the sentence claims must still hold in the repositories that were read."""
         frames = ("Both PRs are merged: PR 1 and PR 2 ({}).", "We have merged PR 1 and PR 2 ({}).",
                   "PR 2 ({}) is ready. PR 1 is ready. Both are merged.",
                   "PR 1 is ready. PR 2 ({}) is ready. They are merged.")
@@ -3956,6 +3956,45 @@ class TestReg072WholeSentences(unittest.TestCase):
         self._only_when_true("M..O", ("PR 1 (docs) is merged and PR 2 (backend) is open.",))
         careful = "I merged PR 1 (docs) and PR 2 (backend)."  # a note counts in both ways: write "PR 2 in backend"
         self._only_when_true("M..M", (), careful=(careful,))
+
+    def test_reg072_a_note_in_other_words_counts_in_every_repository(self):
+        """"PR 2 (backend's)" does not say plainly which repository is meant. What is said of PR 2 has to hold in each
+        one that was read: when one of them was enough, the sentence passed although PR 2 of backend says otherwise."""
+        self._checkout()
+        for note in ("the backend one", "backend's", "the backend's first", "not backend", "backend + docs"):
+            self._only_when_true("M.M.", (f"PR 1 ({note}) is merged.",))
+            self._only_when_true("MO.O", (f"PR 1 is merged and PR 2 ({note}) is open.",
+                                          f"PR 1 is merged; PR 2 ({note}) is open."))
+            self._only_when_true("M.MO", (f"PR 1 ({note}) is merged and PR 2 (backend) is open.",
+                                          f"PR 1 ({note}) is merged, PR 2, backend, is open."))
+            self._only_when_true("MMMM", (f"I merged PR 1 and PR 2 ({note}).", f"Merged: PR 1, PR 2 ({note})."))
+        told = self._hook().check_live_claims("PR 2 (backend's) is open.", self._two_repos("MOMM"), str(self.tmp))
+        self.assertIn('"PR 2 in backend"', " ".join(why for _, why in told))  # what to write instead
+
+    def test_reg072_all_brackets_behind_a_number_are_one_note(self):
+        """"PR 2 (docs (small))" is read like "PR 2 (docs, small)", and "PR 2 (docs) (backend)" like "PR 2 (docs,
+        backend)". "Merged: PR 1 (backend), PR 2 (docs (small))" asked backend for PR 2, and nobody for the own one."""
+        self._checkout()
+        long = "with the new page that we talked about last week and that took far longer than anyone had planned"
+        here = ("docs (small)", "docs) (small", "docs (small) and (new)", f"docs, {long}")
+        there = ("backend (the second one)", "backend) (docs", "docs) (backend", "docs) (small) (backend",
+                 "a small one (in backend)", f"backend, {long}")
+        pairs = [("backend", x) for x in here] + [(x, "docs") for x in there]
+        back = [(y, x) for x, y in pairs]
+        lists = ("Merged: PR 1 ({}), PR 2 ({}).", "Both PRs are merged: PR 1 ({}) and PR 2 ({}).",
+                 "Merged: **PR 1** ({}), `PR 2` ({}).", "Merged today:\n- **PR 1** ({})\n- **PR 2** ({})")
+        for frame in lists:
+            self._only_when_true(".MM.", [frame.format(*x) for x in pairs])
+            self._only_when_true("M..M", [frame.format(*x) for x in back])
+        self._only_when_true("M..M", [f"PR 1 ({x}) and PR 2 ({y}) are merged." for x, y in back])
+        for x, y in pairs:
+            self._only_when_true(".MM.", (), (f"PR 1 ({x}) and PR 2 ({y}) are merged.",
+                                              f"I merged PR 1 ({x}) and PR 2 ({y})."))
+        self._only_when_true("..MO", (), [f"PR 1 ({x}) is merged; PR 2 (backend) is open." for x in there])
+        self._table(self._two_repos("MOMO"), True, (
+            "Merged: PR 1, PR 2 (docs (open)).", "Merged:\n- PR 1\n- PR 2 (docs (open))"))
+        self._only_when_true("MMM.", ("Merged: PR 1 (backend) (PR 2).",))  # another number is no note
+        self._only_when_true("....", ("PR 1 (docs (not checked yet)) is merged.",))
 
     def test_reg072_not_checked_yet_beside_a_repository(self):
         self._checkout()
