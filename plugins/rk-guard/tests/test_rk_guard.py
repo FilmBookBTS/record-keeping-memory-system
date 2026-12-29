@@ -1883,6 +1883,19 @@ class TestReg055LiveStateNeedsALiveCheck(unittest.TestCase):
                 self._coord(f"stale-{i}", tool, ti, "PostToolUse", {"stdout": "ok", "exit_code": 0})
                 self._reply(f"stale-{i}", "PR 1 is open.", True)
 
+    def test_reg055_a_connector_that_has_an_id_for_a_name_writes_too(self):
+        """Some hosts call a connector by an id. Then the input says that the tool works on a repository."""
+        here = {"owner": "example-org", "repo": "example-kit", "pullNumber": 1}
+        for i, (name, ti, stale) in enumerate((
+                ("update_pull_request", {**here, "state": "closed"}, True), ("merge_pull_request", here, True),
+                ("list_pull_request_files", here, False), ("pull_request_read", here, False),
+                ("create_page", {"title": "PR 1"}, False))):
+            with self.subTest(name=name):
+                self._pr(f"id-{i}", 1)
+                self._coord(f"id-{i}", f"mcp__0a1b2c3d-0000-4000-8000-000000000000__{name}", ti, "PostToolUse",
+                            {"stdout": "ok", "exit_code": 0})
+                self._reply(f"id-{i}", "PR 1 is open.", stale)
+
     def test_reg055_a_watch_that_writes_to_github_does_so_too(self):
         """The Monitor tool runs a command like Bash does. Its answer only names the task."""
         for i, (command, writes) in enumerate((("gh pr close 1", True), ("tail -f build.log", False),
