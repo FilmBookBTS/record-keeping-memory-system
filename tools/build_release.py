@@ -18,10 +18,10 @@ The names carry no version, so https://github.com/<owner>/<repo>/releases/latest
 newest release (REG-082). The version is in the release's tag, in plugin.json and in public-release.zip's folder name.
 
 The build stops if a file in the repository is on neither list of ALLOWLIST, if a listed file is missing, or if
-the version is not the same everywhere. The ZIPs are reproducible: entries are sorted, every timestamp is the
-release date, file modes are 0644 or 0755, and there are no comments, extra fields or folder entries. In a Git
-clone the candidate files come from Git (tracked and untracked, not ignored); in an unpacked public-release.zip they
-are the files on disk, so the release can rebuild itself byte for byte. Standard library only.
+the version is not the same everywhere. The ZIPs are reproducible: entries are sorted, every timestamp is the date
+of the newest version in CHANGELOG.md, file modes are 0644 or 0755, and there are no comments, extra fields or folder
+entries. In a Git clone the candidate files come from Git (tracked and untracked, not ignored); in an unpacked
+public-release.zip they are the files on disk, so the release can rebuild itself byte for byte. Standard library only.
 """
 import argparse
 import hashlib
@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import zipfile
 
 sys.dont_write_bytecode = True
@@ -37,7 +38,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_installed import rk_build  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALLOWLIST = os.path.join(REPO, "tools", "release", "ALLOWLIST")
-RELEASE_DATE = (2026, 12, 12, 0, 0, 0)
 COMPONENTS = [
     # (zip name, source prefix in the repository)
     ("rk-guard.zip", "plugins/rk-guard/"),
@@ -51,6 +51,17 @@ SKILL_ZIP = ("skill-{name}.zip", "chat-edition/")   # one per chat-edition/<name
 def fail(msg):
     print(f"build_release: {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def release_date():
+    """When the newest version came out, as CHANGELOG.md says. Python knows a compiled copy by the time and the size of
+    its source, so the files of two releases must not have the same date."""
+    with open(os.path.join(REPO, "CHANGELOG.md"), encoding="utf-8") as f:
+        heading = re.search(r"^## \d+\.\d+\.\d+(.*)$", f.read(), re.M)
+    try:
+        return (*time.strptime(heading.group(1), " — %Y-%m-%d")[:3], 0, 0, 0)
+    except (AttributeError, ValueError):
+        fail("CHANGELOG.md: the newest version needs its date, as in: ## 1.0.3 — 2026-12-12")
 
 
 def read_allowlist(path=ALLOWLIST):
@@ -117,9 +128,10 @@ def write_zip(path, entries):
     names = [n for n, _ in entries]
     if len(set(names)) != len(names):
         fail(f"{os.path.basename(path)}: duplicate entry")
+    date = release_date()
     with zipfile.ZipFile(path, "w") as z:
         for name, rel in sorted(entries):
-            info = zipfile.ZipInfo(name, date_time=RELEASE_DATE)
+            info = zipfile.ZipInfo(name, date_time=date)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
             written = isinstance(rel, bytes)

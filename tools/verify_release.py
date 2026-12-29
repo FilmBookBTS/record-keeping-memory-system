@@ -59,7 +59,6 @@ sys.path.insert(0, HERE)
 import privacy_check  # noqa: E402  (tools/privacy_check.py: the same base checks CI runs on the repository)
 from check_installed import list_fault, read_release, rk_build  # noqa: E402
 
-RELEASE_DATE = (2026, 12, 12, 0, 0, 0)
 SKILLS = ("record-keeping", "verify-facts", "roast")
 DATES = ["2026-12-12", "2026-12-14", "2026-12-15", "2027-12-15"]
 EXTRA_CHECKS = [
@@ -110,6 +109,8 @@ def scan_text(text, deny, allow):
 
 
 def scan_zip(path, deny, allow):
+    from build_release import release_date  # here, because --historical works without today's build tool
+    date = release_date()
     findings = Counter()
     where = {}
 
@@ -135,7 +136,7 @@ def scan_zip(path, deny, allow):
                 add("entry comment", name)
             if info.extra:
                 add("extra field", name)
-            if tuple(info.date_time) != RELEASE_DATE:
+            if tuple(info.date_time) != date:
                 add("timestamp", name)
             mode = info.external_attr >> 16
             if stat.S_ISLNK(mode):
