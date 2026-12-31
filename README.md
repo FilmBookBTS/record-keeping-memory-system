@@ -37,7 +37,7 @@
 </p>
 
 > [!NOTE]
-> **Status:** release 1.0.4 (`rk-guard` 1.0.4, records starter 1.0.4, chat edition 1.0.4; 2026-12-30). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 626 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
+> **Status:** release 1.0.4 (`rk-guard` 1.0.4, records starter 1.0.4, chat edition 1.0.4; published 2026-12-31). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 626 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
 
 **New in 1.0.4:** it closes ways around the checks that outside reviews, live trials and a user's report have found. rk-guard reads shell commands the way a shell does, so other spellings of a push or a merge are refused too. In a repository with records it checks the exact files that a commit will hold. After a compaction, changes wait until the skills and the records are loaded again, and one compaction asks for that once. Every number in a status sentence is checked. On GitHub, the tools of `main` judge a pull request, not its own copies. Every copy says which build it is. What the hooks still do not see: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
@@ -215,13 +215,14 @@ Full steps (A to D): [docs/INSTALL.md](docs/INSTALL.md), section 1.
    bash records/tools/refresh_sums.sh
    bash records/tools/check_records.sh
    ```
+   The first records check is due within three days of `init`; from day four the check fails until one is recorded. How to run it: [`THREE_DAY_CHECK.md`](starter-template/records/ops/THREE_DAY_CHECK.md).
 4. Paste **Template A** from [docs/PROMPT_TEMPLATES.md](docs/PROMPT_TEMPLATES.md) into the project's instructions.
 5. Start a new thread: plugins load only into threads started after the install.
 
 > [!TIP]
 > Set `RK_GUARD_MODE=observe` to log hook checks without blocking while you try it out.
 
-The install command above was run on Linux on 2026-12-28 with Claude Code 2.1.358 and with 2.1.330, the oldest supported version. Both runs installed rk-guard 1.0.3, the latest release at that time. The command installs the release, not the code on `main`. To update later: `claude plugin marketplace update record-keeping-memory-system`, then `claude plugin update rk-guard@record-keeping-memory-system`. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+The install command above was run on Linux on 2026-12-31 with Claude Code 2.1.358 and with 2.1.330, the oldest supported version. Both runs installed rk-guard 1.0.4. The command installs the release, not the code on `main`. To update later: `claude plugin marketplace update record-keeping-memory-system`, then `claude plugin update rk-guard@record-keeping-memory-system`. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ### Use it in Claude chats (no coding)
 
