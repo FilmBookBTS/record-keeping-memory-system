@@ -2,7 +2,7 @@
  "published": false,
  "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. The published results are in test-results-1.0.4.json.",
  "version": "1.0.5",
- "build": "60ace69ed733f403c97524fd043c773ba4f3d246bd389f03ae9d88500d999aed",
+ "build": "5e1d29e4cd01ab7a0543f7cc7d093aa9bf413061d93fe0d5a2b26472ed432950",
  "suites": [
   {
    "suite": "rk-guard plugin",

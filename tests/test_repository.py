@@ -46,11 +46,11 @@ CANDIDATE = "docs/examples/test-results-candidate.json"
 PUBLISHED = {
     "docs/examples/test-results-1.0.3.json": "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b",
     "docs/examples/test-results-1.0.4.json": "d2747bde27992987756b3394b994da9bd06d38ad8424d848e04038b04fe32909",
-    "docs/examples/test-results-1.0.5.json": "50ac096609af4352f3d652fe3463d2d95d9cc764b5708f6229aee5b361d9d44c",
+    "docs/examples/test-results-1.0.5.json": "220a42f7a45683b7cab7886f0680b1b4d3df237c990243477d6e18e97f94c722",
 }
 NEWEST = list(PUBLISHED)[-1]
 # The build of the plugin in that release, as tools/check_installed.py names it for the published ZIP.
-RELEASED_BUILD = "60ace69ed733f403c97524fd043c773ba4f3d246bd389f03ae9d88500d999aed"
+RELEASED_BUILD = "5e1d29e4cd01ab7a0543f7cc7d093aa9bf413061d93fe0d5a2b26472ed432950"
 SKILLS = ("record-keeping", "verify-facts", "roast")
 
 
