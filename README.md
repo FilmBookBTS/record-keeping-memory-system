@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="docs/images/readme/hero.svg" alt="Record-Keeping Memory System: ask once, recover from the record. A terminal replays real output of the 1.0.4 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the records checker prints PASS." width="100%">
+  <img src="docs/images/readme/hero.svg" alt="Record-Keeping Memory System: ask once, recover from the record. A terminal replays real output of the 1.0.5 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the records checker prints PASS." width="100%">
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-rk--guard_1.0.4-1D4ED8?style=flat" alt="Version: rk-guard 1.0.4" height="20"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-rk--guard_1.0.5-1D4ED8?style=flat" alt="Version: rk-guard 1.0.5" height="20"></a>
   &nbsp;
   <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/actions/workflows/ci.yml"><img src="https://github.com/FilmBookBTS/record-keeping-memory-system/actions/workflows/ci.yml/badge.svg" alt="CI" height="20"></a>
   &nbsp;
@@ -37,9 +37,9 @@
 </p>
 
 > [!NOTE]
-> **Status:** release 1.0.4 (`rk-guard` 1.0.4, records starter 1.0.4, chat edition 1.0.4; published 2026-12-31). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 626 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
+> **Status:** release 1.0.5 (`rk-guard` 1.0.5, records starter 1.0.5, chat edition 1.0.5; 2026-12-31). Zero external runtime dependencies (Python 3 standard library and POSIX bash). All 626 offline tests pass (see [Does it work?](#does-it-work)). Supported hosts: Claude Code Projects Beta and Claude Code CLI; claude.ai chat is prompt-only; Codex CLI is experimental ([compatibility matrix](docs/COMPATIBILITY.md)). Maintained by Polyperchon LLC, an independent publisher; this project is not made or endorsed by Anthropic or OpenAI.
 
-**New in 1.0.4:** it closes ways around the checks that outside reviews, live trials and a user's report have found. rk-guard reads shell commands the way a shell does, so other spellings of a push or a merge are refused too. In a repository with records it checks the exact files that a commit will hold. After a compaction, changes wait until the skills and the records are loaded again, and one compaction asks for that once. Every number in a status sentence is checked. On GitHub, the tools of `main` judge a pull request, not its own copies. Every copy says which build it is. What the hooks still do not see: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+**New in 1.0.5:** in a Claude Code Project you can tell Claude to merge. Write "merge PR 12", or choose it on a card, and rk-guard lets that one pull request through, once. Questions, conditions, quotations and other people's words open nothing; every other merge, a push to `main` and a force push stay refused ([how it works](docs/INSTALL.md#merge-by-your-own-words)). Since 1.0.4, rk-guard reads shell commands the way a shell does, so other spellings of a push or a merge are refused too. In a repository with records it checks the exact files that a commit will hold. After a compaction, changes wait until the skills and the records are loaded again. Every number in a status sentence is checked. On GitHub, the tools of `main` judge a pull request, not its own copies. What the hooks still do not see: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 <details>
 <summary><b>Contents</b></summary>
@@ -84,13 +84,13 @@ This system replaces prompt reminders and lossy summaries with **three determini
 
 https://github.com/user-attachments/assets/4c7a66b4-e7c3-4192-9260-2c93ee73cfed
 
-<p align="center"><sub>60-second walkthrough · <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest"><b>Download rk-guard 1.0.4 (Latest Release)</b></a> · <a href="#get-started"><b>Get started &amp; install guide ↓</b></a></sub></p>
+<p align="center"><sub>60-second walkthrough · <a href="https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest"><b>Download rk-guard 1.0.5 (Latest Release)</b></a> · <a href="#get-started"><b>Get started &amp; install guide ↓</b></a></sub></p>
 
 <p align="center">
   <img src="docs/images/readme/demo.svg" alt="Replay of a recorded session with invented data. A new chat in the example-store workstream wants to ask the owner which payment provider to use. The pre-ask check finds question ST-Q1, already answered and reconciled, so the chat applies that answer instead of asking; it says its coverage was incomplete because no owner-message index exists. The routing status shows two questions still outstanding and the receipt for ST-Q1. rk-guard then refuses a drafted reply that asks the owner to redo ST-01, which is marked DONE, with exit code 2." width="100%">
 </p>
 
-<p align="center"><sub>An animated replay of real output from the 1.0.4 tools on a throwaway repository with invented data (<a href="tools/demo_fixture.py">tools/demo_fixture.py</a>), shortened where marked with "…". It is not a screen recording. Full session: <a href="docs/examples/demo-session.txt">docs/examples/demo-session.txt</a>, recorded by <a href="tools/record_demo.py">tools/record_demo.py</a>. Station-by-station walkthrough: <a href="https://filmbookbts.github.io/record-keeping-memory-system/">the walkthrough page</a>.</sub></p>
+<p align="center"><sub>An animated replay of real output from the 1.0.5 tools on a throwaway repository with invented data (<a href="tools/demo_fixture.py">tools/demo_fixture.py</a>), shortened where marked with "…". It is not a screen recording. Full session: <a href="docs/examples/demo-session.txt">docs/examples/demo-session.txt</a>, recorded by <a href="tools/record_demo.py">tools/record_demo.py</a>. Station-by-station walkthrough: <a href="https://filmbookbts.github.io/record-keeping-memory-system/">the walkthrough page</a>.</sub></p>
 
 **Before and after.**
 
@@ -131,7 +131,8 @@ All suites run offline with no external dependencies and build their fixtures in
 | [`starter-template/records/tools/tests/test_starter_tools.py`](starter-template/records/tools/tests/test_starter_tools.py) | Starter works on any date; the validator and its versions; identity of evidence; strict proof of finished items; the scheduled check and its log; settings and files that are missing; the pre-ask check; receipts; the index of owner messages; the form of all records; the privacy check; D-185 rules 1, 2 and 4. Needs only the starter | **123 of 123 pass** |
 | [`tests/test_repository.py`](tests/test_repository.py) | Identical skills and validator copies; every regression row names a real test; one version everywhere; the guides name real commands and settings; the records check on GitHub with the tools of `main`; the release build and its list of files; docs and pictures; these counts | **58 of 58 pass** |
 | `check_records.sh` and `privacy_check.py` on the starter template | The starter's own records pass the checks it ships, on Dec 12, 14, 15 and a year later | `PASS` (uninitialized: no deadlines until `rk_validate.py init`) |
-| Seventeen live trials in Claude Code 2.1.358 (Linux, 2026-12-29) | Commits, merges, status reports, compactions, a second agent and a lost skill in real sessions | All seventeen went as intended with the code of this release. An earlier round had shown a flaw in how "not checked yet" was read, and it is corrected. In these trials `gh` and the message tools of a project were stand-ins. Not tried live: Windows, ordinary Claude chats, Codex |
+| Seventeen live trials in Claude Code 2.1.358 (Linux, 2026-12-29) | Commits, merges, status reports, compactions, a second agent and a lost skill in real sessions | All seventeen went as intended with the code of 1.0.4. An earlier round had shown a flaw in how "not checked yet" was read, and it is corrected. In these trials `gh` and the message tools of a project were stand-ins. Not tried live: Windows, ordinary Claude chats, Codex |
+| Fourteen live trials of the merge rule in Claude Code 2.1.358 (Linux, 2026-12-31) | The owner asks for a merge in the chat, on a card or through the coordinator, also where `gh pr` is refused as in a cloud session; "stop" in the middle, a condition, a quotation, a second try, a loop, a helper agent, a push to `main`, words that are not the owner's, and a session outside a Project | All fourteen went as intended with the code of this release. Earlier rounds had shown that some messages led Claude to ask the owner twice or to give up, and they are corrected. `gh`, the GitHub connector and the message tools of a project were stand-ins. Not tried live: a real Claude Code Project |
 | Live multi-workstream `"go"` test (Claude Code Projects Beta, 2026-12-10) | Two workstream threads answered through one Rapid Fire turn and a one-word `"go"` | Reported by the project, not reproducible offline: no foreign text in either dispatch and no foreign writes in either pull request; both workers did read the earlier combined turn afterwards, so worker context isolation is not established |
 
 CI reruns the offline tests on every pull request with Python 3.8 and 3.13, and on macOS with its own bash and python3. To run them yourself:
@@ -158,7 +159,7 @@ Hook speed: every hook call starts a new Python process. Measured on 2026-12-29 
 </p>
 
 1. **Deterministic plugin guardrails ([`plugins/rk-guard/`](plugins/rk-guard/)).**
-   - `PreToolUse` (`onFailure: "block"`) enforces per-workstream file-scope locks (write-only auto-bind, while a Standing Records Thread can still sweep), reads a shell command the way a shell does and refuses a push to `main`, a force push, a merge and a change of the repository's settings, also in other spellings (inside `sh -c`, with a full path, with `gh api` or `curl`); in a repository with records it checks the exact files that a commit will hold; after a compaction it holds back everything that may change something until recovery is complete; and it refuses (soft) a reply that asks the owner to redo a `DONE` item named by its ID. Wording that may refer to a `DONE` item is only an advisory note.
+   - `PreToolUse` (`onFailure: "block"`) enforces per-workstream file-scope locks (write-only auto-bind, while a Standing Records Thread can still sweep), reads a shell command the way a shell does and refuses a push to `main`, a force push, a merge and a change of the repository's settings, also in other spellings (inside `sh -c`, with a full path, with `gh api` or `curl`), except for a merge that the owner asked for in a Project; in a repository with records it checks the exact files that a commit will hold; after a compaction it holds back everything that may change something until recovery is complete; and it refuses (soft) a reply that asks the owner to redo a `DONE` item named by its ID. Wording that may refer to a `DONE` item is only an advisory note.
    - `SessionStart` and `PreCompact` inject a boot pointer of at most 1 KB on fresh threads and open the post-compaction recovery obligations.
    - The event-by-event matrix (what injects context, what blocks, what is advisory, what only observes) is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md#hook-events-one-by-one-codex-rk-030).
    - Three small skills, loaded only when needed: `record-keeping`, `verify-facts` and `roast`.
@@ -180,14 +181,14 @@ The Claude Code plugin runs on macOS or Linux. Windows isn't supported yet. Not 
 
 | Version | Where it runs | What enforces the rules | Tested so far |
 |---|---|---|---|
-| [Claude Code Projects](#use-it-in-claude-code-projects) | Claude Code Projects (cloud threads with a Coordinator) | the `rk-guard` hooks, plus CI on your records repository | 1.0.3 in live project threads; 1.0.4 not yet run in a Project |
-| [Claude Code](#use-it-in-claude-code) | Claude Code on your computer (CLI) | the `rk-guard` hooks, plus CI on your records repository | offline tests, plus seventeen live trials of 1.0.4 in Claude Code 2.1.358 on Linux |
+| [Claude Code Projects](#use-it-in-claude-code-projects) | Claude Code Projects (cloud threads with a Coordinator) | the `rk-guard` hooks, plus CI on your records repository | 1.0.3 in live project threads; 1.0.4 and 1.0.5 not yet run in a Project |
+| [Claude Code](#use-it-in-claude-code) | Claude Code on your computer (CLI) | the `rk-guard` hooks, plus CI on your records repository | offline tests, plus live trials in Claude Code 2.1.358 on Linux: seventeen of 1.0.4, and fourteen of the new merge rule of 1.0.5 |
 | [Claude chats](#use-it-in-claude-chats-no-coding) | ordinary chats in the Claude app | instructions only (skills); nothing is blocked | in simulation only; not yet tested in the live Claude app |
 
 ### Use it in Claude Code Projects
 
 > [!NOTE]
-> **Tested so far:** 1.0.3 runs in the threads of this project's own Claude Code Project. The seventeen live trials of 1.0.4 used the Claude Code CLI; 1.0.4 has not run in a Project yet.
+> **Tested so far:** 1.0.3 runs in the threads of this project's own Claude Code Project. 1.0.4 and 1.0.5 have not run in a Project yet; their live trials used the Claude Code CLI. The trials of the merge rule sent the owner's messages in the form that real threads of a Project get.
 
 A Project runs in the cloud. It does not load a copy that was installed with the CLI on your computer, nor one that a repository's `.claude/settings.json` turns on.
 
@@ -201,7 +202,7 @@ Full steps (A to D): [docs/INSTALL.md](docs/INSTALL.md), section 1.
 ### Use it in Claude Code
 
 > [!IMPORTANT]
-> **Before you install:** rk-guard works in every repository of a session, not only where records are kept. Everywhere, it refuses Claude a push to `main`, a force push, the merge of a pull request and a change of the repository's settings; the owner does these, or allows the first three with a setting. You can switch it off for one project with `claude plugin disable rk-guard@record-keeping-memory-system --scope local`. It works in sessions that start after the install. A records repository made from the 1.0.3 starter needs the new tools right after the update, or its commits are refused: [update a records repository](docs/INSTALL.md#update-a-records-repository). Details: [before you install](docs/INSTALL.md#before-you-install).
+> **Before you install:** rk-guard works in every repository of a session, not only where records are kept. Everywhere, it refuses Claude a push to `main`, a force push, the merge of a pull request and a change of the repository's settings; the owner does these, or allows the first three with a setting. In a Claude Code Project it also lets a merge through that the owner asked for in the chat. You can switch it off for one project with `claude plugin disable rk-guard@record-keeping-memory-system --scope local`. It works in sessions that start after the install. A records repository made from the 1.0.3 starter needs the new tools right after the update, or its commits are refused: [update a records repository](docs/INSTALL.md#update-a-records-repository). Details: [before you install](docs/INSTALL.md#before-you-install).
 
 1. Install the plugin with one command:
    ```bash
@@ -222,7 +223,7 @@ Full steps (A to D): [docs/INSTALL.md](docs/INSTALL.md), section 1.
 > [!TIP]
 > Set `RK_GUARD_MODE=observe` to log hook checks without blocking while you try it out.
 
-The install command above was run on Linux on 2026-12-31 with Claude Code 2.1.358 and with 2.1.330, the oldest supported version. Both runs installed rk-guard 1.0.4. The command installs the release, not the code on `main`. To update later: `claude plugin marketplace update record-keeping-memory-system`, then `claude plugin update rk-guard@record-keeping-memory-system`. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+The install command above was run on Linux on 2026-12-31 with Claude Code 2.1.358 and with 2.1.330, the oldest supported version. Both runs installed rk-guard 1.0.4, the latest release at that time. The command installs the release, not the code on `main`. To update later: `claude plugin marketplace update record-keeping-memory-system`, then `claude plugin update rk-guard@record-keeping-memory-system`. Full setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration, with the 60-second isolation smoke test: [docs/INSTALL.md](docs/INSTALL.md). Codex CLI is experimental and untested end to end: see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ### Use it in Claude chats (no coding)
 
@@ -277,7 +278,7 @@ starter-template/                 private-records repository starter: CI, tools,
 tests/test_repository.py          checks across components (58 in release 1.0.4)
 docs/
   INSTALL.md                      setup for Projects Beta, the CLI, claude.ai chat and ChatGPT migration
-  COMPATIBILITY.md                host compatibility matrix (matrix version 1.0.4)
+  COMPATIBILITY.md                host compatibility matrix (matrix version 1.0.5)
   PROMPT_TEMPLATES.md             Template A (project instructions), Template B v2, Template C
   EVOLUTION.md                    how real failures (D-185, V-016, T18, C-03) shaped the design
   LIMITATIONS.md                  event, D-185 and isolation matrices; measured hook speed
@@ -296,7 +297,7 @@ LICENSE                           MIT License (Polyperchon LLC)
 
 ## Evolution and credits
 
-- **From v1.0 to 1.0.4:** [docs/EVOLUTION.md](docs/EVOLUTION.md) and [CHANGELOG.md](CHANGELOG.md).
+- **From v1.0 to 1.0.5:** [docs/EVOLUTION.md](docs/EVOLUTION.md) and [CHANGELOG.md](CHANGELOG.md).
 - **Standing on the shoulders of others:** [CREDITS.md](CREDITS.md) lists the open-source memory projects, official docs and practitioner workflows that shaped parts of this design.
 
 ## Help and contributing

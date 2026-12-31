@@ -1,4 +1,4 @@
-# Host compatibility matrix (matrix version 1.0.4)
+# Host compatibility matrix (matrix version 1.0.5)
 
 `rk-guard` is a set of Claude Code hooks. A host can rename its tools or change its hook payloads without a plugin
 release, so this matrix says, host by host, what has actually been tested. It is the same matrix the hook carries
@@ -48,6 +48,9 @@ notice can be enforced (`REG-046`):
 | `tool` | `claude-code-projects` | Every `post_message` call before it is sent, and every decision card: both wait for every recovery step and for the compaction notice. |
 | `final-reply` | `claude-code-cli`, `codex-cli` | The final reply at `Stop`, after it is shown. When it is refused, Claude is asked to write the whole reply again, and that one passes, so that a session cannot hang there. Plain text before a tool call is invisible to the hook, so no call waits for the notice there, and it has to stand in the final reply. |
 | `none` | `claude-ai-chat` | Nothing: the rule is guidance only. |
+
+Where the value is `tool`, a prompt also says who wrote each message in it. So only there can the owner open a merge in the
+chat ([how](LIMITATIONS.md#a-merge-by-the-owners-own-words-reg-084), `REG-084`).
 
 On every host, what else goes to the owner by a tool gets the same reply checks (`REG-070`): `SendUserMessage`, a push
 notification, an edited message, a card with a text, and a message to the coordinator, who passes it on.

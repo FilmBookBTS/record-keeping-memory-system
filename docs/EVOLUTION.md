@@ -84,8 +84,17 @@ Most of 1.0.4 answers what they found:
 Every change is again a row in the regression log with its tests. What the gates still cannot see stands in
 [LIMITATIONS.md](LIMITATIONS.md).
 
+## 1.0.5: The Owner Says It in the Chat
+
+1.0.4 refused every merge that Claude tried, whatever the owner had written. For somebody who looks after several
+projects that meant a visit to GitHub for each pull request, right after they had asked Claude to merge it. In a project
+each prompt says who wrote the messages in it, so the hook can tell the owner's own words from a quotation, a file or
+another agent. "merge PR 12" from the owner now lets that pull request through once, and whatever leaves a doubt opens
+nothing. The rule was tried on the real messages of a project, on odd wordings, and on thousands of random commands that
+a real bash ran next to it.
+
 ## Where the Earlier Versions Live
 
 The v1.0 to v1.6.1 kits, releases, comparison cases and research are kept in the project's private archive. They
 are not part of the public release because they hold private project history. The current tools replace them:
-the demo, graphics and walkthrough page are built from invented 1.0.4 fixtures.
+the demo, graphics and walkthrough page are built from invented 1.0.5 fixtures.
