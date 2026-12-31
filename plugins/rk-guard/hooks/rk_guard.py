@@ -4765,8 +4765,8 @@ def report_merges(asked: list, back: list, kept: bool, ev_meta: dict) -> None:
         for ask in asks:
             log_audit({"action": action, "number": ask["number"], "repo": ask["repo"], "written": ask["at"], **ev_meta})
     if back:
-        tell(f"The owner took back the merge of pull request {' and '.join(ask['number'] for ask in back)}, or their "
-             "last message could not be read. Do not merge it without a new yes.")
+        tell(f"The owner may have taken back the merge of pull request {' and '.join(ask['number'] for ask in back)}: their "
+             "last message has a stop, a \"no\" or a doubt in it, or could not be read. Do not merge it without a new yes.")
     if asked:
         s, it = ("s", "each") if len(asked) > 1 else ("", "it")
         tell(f"The owner asked for the merge of pull request{s} {' and '.join(ask['number'] for ask in asked)}. rk-guard lets "
