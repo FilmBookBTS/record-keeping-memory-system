@@ -9,10 +9,10 @@
         "source": "git-subdir",
         "url": "https://github.com/FilmBookBTS/record-keeping-memory-system.git",
         "path": "plugins/rk-guard",
-        "ref": "v1.0.4"
+        "ref": "v1.0.5"
       },
       "description": "Deterministic PreToolUse/PreCompact/SessionStart guardrail and 3 composable skills (record-keeping, verify-facts, roast) for evidence-backed chat memory, two-tier regression ledgers, and multi-workstream isolation.",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "author": {"name": "Polyperchon LLC"},
       "license": "MIT",
       "homepage": "https://github.com/FilmBookBTS/record-keeping-memory-system"

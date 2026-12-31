@@ -1,4 +1,4 @@
-# Chat Edition 1.0.4 (Claude chats)
+# Chat Edition 1.0.5 (Claude chats)
 
 Three skills for Claude conversations that have no code repository: chats and Projects on the
 web, in Claude Desktop and in the mobile apps.

@@ -69,6 +69,14 @@ _COMMIT = re.compile(r"(?:^|[;&|\n`(\s])git\s+(?:-[^\s]+\s+)*commit\b")  # the g
 _MAKES = re.compile(r"\b(?:clone|init|worktree|submodule|fork|create|cp|mv|rsync|tar|unzip|ln)\b")
 
 _GH_VALUED = frozenset("-R --repo --hostname".split())
+# The options of a plain `gh pr merge`. With another one, such as --admin or --auto, it does more than that.
+_MERGE_VALUED = frozenset("-R --repo -t --subject -b --body -F --body-file -A --author-email "
+                          "--match-head-commit".split())
+_MERGE_ALONE = frozenset("-m --merge -s --squash -r --rebase -d --delete-branch".split())
+_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
+_PULL_LINK = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/pull/([0-9]+)/?", re.I)
+_PULL_MERGE = re.compile(r"(?:https://api\.github\.com)?/?repos/([^/]+/[^/]+)/pulls/([0-9]+)/merge", re.I)
+_SERVER = re.compile(r"\bGH_(?:HOST|REPO|CONFIG_DIR)\b")  # a text with one of these can mean another GitHub
 _API_VALUED = frozenset("-X --method -f --raw-field -F --field -H --header --hostname --input -q --jq -t --template -p "
                         "--preview --cache".split())
 _CREATE_VALUED = frozenset("-s --source -d --description -h --homepage -t --team -p --template -g --gitignore -l "
@@ -137,12 +145,13 @@ class Door:
 
     kind  push, force, merge, settings or unknown
     code  PUSH, MERGE or SETTINGS. For unknown: the strictest thing that it may be
-    what  a few words for the message. Never a URL or a header, which can hold a token"""
+    what  a few words for the message. Never a URL or a header, which can hold a token
+    aim   (number, owner/name) of the pull request, when the text says it and the step is a plain merge, else None"""
 
-    __slots__ = ("kind", "code", "what")
+    __slots__ = ("kind", "code", "what", "aim")
 
-    def __init__(self, kind, code, what):
-        self.kind, self.code = kind, code
+    def __init__(self, kind, code, what, aim=None):
+        self.kind, self.code, self.aim = kind, code, aim
         self.what = what.replace(UNKNOWN, "?").replace(BRANCH, "?")[:120]
 
 
@@ -197,6 +206,20 @@ def _addresses(address):
             choices = [piece] if not k % 2 else [piece[1]] if piece[0] == "\\" else [UNKNOWN]
         out = [a + b for a in out for b in (choices if len(out) * len(choices) <= 64 else [UNKNOWN])]
     return out
+
+
+def _aim(numbers, names):
+    """The pull request that a merge names, (number, owner/name), or None when that is not clear. NUMBERS, NAMES: each
+    way in which the text gives them."""
+    names = {re.sub(r"^(?:https://)?github\.com/", "", name, flags=re.I).lower() for name in names}
+    number, name = "".join(numbers), "".join(names)
+    clear = len(numbers) == len(names) == 1 and re.fullmatch("[0-9]{1,7}", number) and _REPO.fullmatch(name)
+    return (str(int(number)), name) if clear else None
+
+
+def _bare(text):
+    """TEXT without its quotes and backslashes, and with one space between the words of a line."""
+    return re.sub("[ \t]+", " ", re.sub(r"['\"\\]", "", text.replace("\\\n", " ")))
 
 
 def _named(key, value, name=""):
@@ -711,7 +734,8 @@ class Call:
         if name == "hub":
             return [Door("settings", "SETTINGS", "hub delete")] if group == "delete" else []
         if action == "merge" and (group == "pr" or UNKNOWN in group):
-            return [Door("merge" if group == "pr" else "unknown", "MERGE", f"gh {group} merge")]
+            aim = self.merged(command, words) if (name, group) == ("gh", "pr") else None
+            return [Door("merge" if group == "pr" else "unknown", "MERGE", f"gh {group} merge", aim)]
         if group == "pr" and UNKNOWN in action:
             return [Door("unknown", "MERGE", "gh pr " + action)]
         if group != "repo":
@@ -739,6 +763,23 @@ class Call:
                                       "gh repo sync --branch " + (branch or "main"))])
         return []
 
+    def plain(self, command):
+        """Whether the text says the words of this gh command just as they are, with nothing unknown in front of them and
+        nothing behind them, and they mean github.com. What a variable, a pattern or another command gives can be
+        something else when it runs."""
+        host, words = (self.env.get("GH_HOST") or "github.com").lower(), re.escape(_bare(" ".join(command.args)))
+        return not (command.open or command.loose or _SERVER.search(self.text)) and host == "github.com" and bool(
+            re.search(rf"(?:\A|[\n;&|(])[^\n;&|()$`]*{words} ?(?:\Z|[\n;&|)<>#]|[0-9]>)", _bare(self.text)))
+
+    def merged(self, command, words):
+        """The pull request that a plain `gh pr merge` merges, or None (see Door.aim)."""
+        others, got = _split(words, _MERGE_VALUED)
+        if not self.plain(command) or len(others) != 3 or any(o not in _MERGE_VALUED | _MERGE_ALONE for o, _ in got):
+            return None
+        link = _PULL_LINK.fullmatch(others[2])
+        names = [value for option, value in got if option in ("-R", "--repo")]
+        return _aim({link.group(2) if link else others[2]}, names + [link.group(1)] if link else names)
+
     def api(self, command, words):
         """gh api."""
         others, got = _split(words, _API_VALUED)
@@ -759,7 +800,12 @@ class Call:
         address = re.sub(r"\{(?:owner|repo|branch)\}|:(?:owner|repo|branch)\b", UNKNOWN, address)
         if not re.match(r"https?://", address, re.I):
             address = "https://api.github.com/" + address
-        return self.request(command, method, address, body)
+        doors = self.request(command, method, address, body)
+        merge = _PULL_MERGE.fullmatch(others[0]) if len(others) == 1 and method.upper() == "PUT" else None
+        if merge and _last(got, "--hostname") is None and self.plain(command):
+            for door in doors:
+                door.aim = _aim({merge.group(2)}, {merge.group(1)})
+        return doors
 
     def curl(self, command, words):
         doors, i, words = [], 0, list(words)
@@ -951,7 +997,7 @@ class Call:
             found += self.words()
         if self.script.differs and not self.zsh:
             found += Call(self.text, self.folder, self.env, self.repos).doors()
-        return list({(door.kind, door.what): door for door in reversed(found)}.values())[::-1]
+        return list({(door.kind, door.what, door.aim): door for door in reversed(found)}.values())[::-1]
 
     def words(self):
         """For a text that the shell reader cannot follow: what its words say that it may do."""
@@ -989,11 +1035,26 @@ def _tool_name(name):
     return re.sub(r"^(?:repos|pulls|git|actions)_", "", tool)
 
 
+# What a connector's tool for a merge may get: the pull request, and how it is merged.
+_TOOL_FIELDS = frozenset("owner repo pullnumber number mergemethod committitle commitmessage sha expectedheadsha "
+                         "deletebranch".split())
+
+
+def _tool_aim(tool, given):
+    """The pull request that a connector's tool for a plain merge gets, or None (see Door.aim)."""
+    fields = {re.sub("[^a-z]", "", str(key).lower()): value for key, value in given.items()}
+    if tool not in ("merge_pull_request", "merge_pr", "merge") or len(fields) < len(given) or not (
+            _TOOL_FIELDS.issuperset(fields)):
+        return None
+    numbers = {str(fields[key]) for key in ("pullnumber", "number") if key in fields}
+    return _aim(numbers, {"/".join(str(fields.get(key) or "") for key in ("owner", "repo"))})
+
+
 def tool_doors(name, given):
     """The doors of one call of a connector tool: NAME is mcp__SERVER__TOOL, GIVEN its input."""
     tool, github = _tool_name(name), "github" in name.lower() or "owner" in given and "repo" in given
     if _ANY_MERGE.search(tool) or github and _TOOL_MERGE.search(tool):
-        return [Door("merge", "MERGE", tool)]
+        return [Door("merge", "MERGE", tool, _tool_aim(tool, given))]
     if not github:
         return []
     if _TOOL_SETTINGS.search(tool):

@@ -5,7 +5,7 @@ Usage: python3 -I tools/build_site.py          write docs/index.html
        python3 -I tools/build_site.py --check  exit 1 if the committed page differs from what this script builds
 
 Every terminal on the page is a block of docs/examples/demo-session.txt (written by tools/record_demo.py from the
-1.0.4 tools' real output on invented data), copied whole; the script fails if a block it needs is missing. The
+1.0.5 tools' real output on invented data), copied whole; the script fails if a block it needs is missing. The
 owner's answer and the decision-log row in station 1 are the invented data of tools/demo_fixture.py, imported from
 that file. The proof section counts the results published with the newest release (NEWEST in tools/record_results.py).
 Nothing is read from the private v1.x archive (Codex RK-060, RK-061).
@@ -111,7 +111,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta name="description" content="A record-keeping system for AI coding agents: decisions and the owner's own words kept in plain files, checked before a chat asks again, with Claude Code hooks that refuse the mistakes a prompt alone does not stop. Walk through one recorded session.">
 <meta name="theme-color" content="#0B1B3F">
 <meta property="og:title" content="Record-Keeping Memory System · walk the record">
-<meta property="og:description" content="Ask once. Recover from the record. Walk through one recorded session of rk-guard 1.0.4, station by station.">
+<meta property="og:description" content="Ask once. Recover from the record. Walk through one recorded session of rk-guard 1.0.5, station by station.">
 <link rel="icon" href="images/readme/mark.svg" type="image/svg+xml">
 <style>
 :root{--navy:#0B1B3F;--ink:#0F172A;--ink2:#16213A;--inkline:#26324D;--blue:#1D4ED8;--blue2:#3B82F6;--sky:#93C5FD;--ice:#DBEAFE;
@@ -215,7 +215,7 @@ footer a{color:#fff}
    <h1>Ask once.<br><em>Recover from the record.</em></h1>
    <p class="lede">A record-keeping system for AI coding agents. Decisions, status and the owner's own words go into plain files in a private repository. A new chat checks the record before it asks again, and Claude Code hooks refuse the mistakes a prompt alone does not stop.</p>
    <div class="cta"><a class="btn primary" href="#s1">Walk the record &darr;</a><a class="btn ghost" href="{{GITHUB}}">View on GitHub</a></div>
-   <p class="note">Every terminal below is real output of the 1.0.4 tools, recorded on a throwaway repository with invented data.</p>
+   <p class="note">Every terminal below is real output of the 1.0.5 tools, recorded on a throwaway repository with invented data.</p>
   </div>
   <div class="loop" aria-label="The loop in five steps">
    <ol>
@@ -306,9 +306,9 @@ footer a{color:#fff}
  <h2>Plain files, bash and Python. No services to run.</h2>
  <p>Three ways to use it with Claude share the same records and rules. Each card says how far that version has been tested.</p>
  <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))">
-  <div class="card"><span class="tag sim">1.0.3 live</span><h3>Claude Code Projects</h3><p>Cloud threads with a Coordinator. The <code>rk-guard</code> hooks enforce the rules, and CI checks your private records repository. 1.0.3 runs in live project threads; 1.0.4 has not run in a Project yet.</p>
+  <div class="card"><span class="tag sim">1.0.3 live</span><h3>Claude Code Projects</h3><p>Cloud threads with a Coordinator. The <code>rk-guard</code> hooks enforce the rules, and CI checks your private records repository. 1.0.3 runs in live project threads; 1.0.4 and 1.0.5 have not run in a Project yet.</p>
    <a class="btn primary" style="background:var(--blue);color:#fff;align-self:flex-start;margin-top:auto;white-space:nowrap;font-size:15px;padding:10px 18px" href="{{GITHUB}}/blob/main/docs/INSTALL.md">Setup guide</a></div>
-  <div class="card"><span class="tag">Tested offline and in 17 live trials</span><h3>Claude Code</h3><p>1. Install the <code>rk-guard</code> plugin. This command was run on 31 December 2026 with Claude Code 2.1.358 and 2.1.330 and installed 1.0.4.</p>
+  <div class="card"><span class="tag">Tested offline and in 31 live trials</span><h3>Claude Code</h3><p>1. Install the <code>rk-guard</code> plugin. This command was run on 31 December 2026 with Claude Code 2.1.358 and 2.1.330 and installed 1.0.4, the latest release at that time.</p>
    <div class="copybox"><pre class="nw">claude plugin install rk-guard --marketplace FilmBookBTS/record-keeping-memory-system</pre><button type="button" data-copy>Copy</button></div>
    <p>2. Make a private records repository from the starter, initialize it and check it until it prints PASS.</p>
    <div class="copybox"><pre class="nw">python3 -I records/tools/rk_validate.py init

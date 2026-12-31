@@ -1,4 +1,4 @@
-# Limitations & Honest Boundaries (release 1.0.4)
+# Limitations & Honest Boundaries (release 1.0.5)
 
 Not every rule of rk-guard is enforced by code. This page says for each one how strict it is and what gets past it.
 Host by host coverage is in [COMPATIBILITY.md](COMPATIBILITY.md).
@@ -61,10 +61,10 @@ mean that nothing gets past: the sections below say for each check what it does 
 |---|---|---|---|---|---|
 | `SessionStart` (fresh) | The version and the build of this copy ([which build](#which-build-is-installed-reg-064)) and a boot pointer to the records to read, at most 1 KB, plus a coverage note on an experimental or unknown host | never | never | host coverage note | prunes state older than 7 days |
 | `SessionStart` (after compaction) | The recovery steps still open, or that none is | never | never | — | opens recovery if `PreCompact` did not run |
-| `UserPromptSubmit` | What Claude goes on without, when the owner ends a recovery | never | never | — | the owner's words "release recovery" while a recovery is open |
+| `UserPromptSubmit` | What Claude goes on without, when the owner ends a recovery. In a project: which merge the owner asked for or took back | never | never | — | the owner's words "release recovery" while a recovery is open. In a project: the merges that the owner asks for or takes back ([REG-084](#a-merge-by-the-owners-own-words-reg-084)) |
 | `PreCompact` | Compaction-summary instructions | never | never | — | opens recovery for this `(session, agent)` only |
 | `PreToolUse` | — | after a compaction, every call that may change something, until the skills are reloaded and the scoped records re-read ([recovery](#recovery-after-a-compaction-reg-059)); owner messages and decision cards until every recovery step is done (only a one-line recovery notice may go first); another workstream's files; combined multi-workstream dispatch; a reconciled claim without a structured receipt; a push to `main`, a force push or a merge without the owner's go, and any change of a repository's settings or protection ([one-way doors](#one-way-doors-reg-067)); a commit whose records or privacy check fails, is missing or does not finish in time, or whose files the text leaves open ([commits](#commits-reg-058)) | an unchecked status claim or owner question; a claim about a live system's state (repository, pull request, release, deployment, CI) that no live read in this session supports (`REG-055`); a re-ask of a `DONE` item named by its ID; a citation that does not match the revision read; a decision card without a fresh check of the records | wording that may refer to a `DONE` item (shared by several items or workstreams, or no item ID) | — |
-| `PostToolUse` | Why something does not count as loaded or read again | never | never | — | a successful read of a required records file, a records check, a skill load, what a live read returned (a plain `gh api` GET, a GitHub connector read); a failed or unrecognised result never counts |
+| `PostToolUse` | Why something does not count as loaded or read again | never | never | — | a successful read of a required records file, a records check, a skill load, what a live read returned (a plain `gh api` GET, a GitHub connector read), and that a merge the owner asked for is done; a failed or unrecognised result never counts |
 | `Stop` (outside a project) | — | the final reply, by the same hard reply checks (recovery steps, receipts), once per turn | the final reply, by the same soft reply checks | — | — |
 
 What a hook cannot see: anything the host does before a tool call (such as assembling a thread's context), and anything
@@ -207,11 +207,11 @@ say which branch it pushes, the hook asks git for the current branch and for the
 connector are judged by the same rules, by their name and their input. The usual spellings of a name count:
 `merge_pull_request`, `mergePullRequest`, `GITHUB_MERGE_A_PULL_REQUEST`.
 
-| Step | Without the owner's go | With `RK_OWNER_GO=1` in the hook's own environment |
+| Step | Without the setting | With `RK_OWNER_GO=1` in the hook's own environment |
 |---|---|---|
 | A push that reaches `main` or `master`, or a write to them through the GitHub API | blocked | allowed |
 | A force push, to any branch | blocked | allowed |
-| A merge on GitHub: `gh pr merge`, auto-merge, the REST calls (`merge`, `merge-async`) and the GraphQL calls | blocked | allowed |
+| A merge on GitHub: `gh pr merge`, auto-merge, the REST calls (`merge`, `merge-async`) and the GraphQL calls | blocked, except the one that [the owner asked for in a project](#a-merge-by-the-owners-own-words-reg-084) | allowed |
 | A change of a repository's settings or protection: rulesets, branch protection, visibility, rename, transfer, delete, collaborators, deploy keys, webhooks, environments, permissions and policies of Actions | blocked | blocked: the owner does it on GitHub's own pages |
 | One of these that the text leaves open, such as `git push origin $BRANCH` | blocked, and the message says how to write it | allowed, except for the settings |
 | `rm -r` of the top folder of the computer or of all that is in it | blocked | blocked |
@@ -253,6 +253,39 @@ command itself (`RK_OWNER_GO=1 git push ...`) is not the owner's go.
 
 **What it blocks although nothing would happen**: a push that git itself would refuse, `--dry-run`, and text that the
 reader cannot follow (an open quote, `select`, `coproc`) when its words name a push or a merge.
+
+### A merge by the owner's own words (`REG-084`)
+
+In a Claude Code project each prompt says who wrote the messages in it. So there, and only there, the owner can open the
+merge of one pull request in the chat, without `RK_OWNER_GO=1`. Pushes to `main`, force pushes and settings stay blocked.
+
+| | |
+|---|---|
+| **What asks for a merge** | "merge PR 12" in a short message (at most 500 signs), also for several pull requests ("merge PR 12 and PR 13"), with the repository ("in OWNER/NAME") or as a link. Beside it may stand only what the hook knows: "yes", "please", "thanks", what is fine ("CI is green", "I reviewed it"), and behind it what comes next ("and delete the branch"). Or a choice on a decision card: an option such as "Yes, merge PR 12", or a mere "Yes" to a question that asks for one merge and is as clear as such a message ("Merge PR 12 now?") |
+| **Whose words count** | The owner's: typed in the thread, chosen on a card, or passed on by the coordinator with the owner's message attached whole. Nobody else's: not the coordinator's own words, another thread, a schedule, a file, or a page that Claude read |
+| **What opens nothing** | Anything else beside the order, also when it is harmless: a question, a "not", a condition ("when CI is green", "ask me first"), a choice, another time ("tomorrow"), somebody's name, a quotation, a list, a longer text. Where the option of a card names the merge, its question may hold other words, but no condition. Claude then has to ask with a card |
+| **What takes it back** | In a later short message: "stop", "wait", "cancel", "wrong" or another word of that kind, a "no" or "not" about it, and a few words with any "not", a condition, another time or an objection ("only when CI is green", "on Monday", "CI is red"), whatever they are about. A mere question ("when will it be done?") does not. In a text of more than 500 signs the first and the last sentence count, and each one about merging. On a card: any other answer to a question about the merge, and a "Yes" to "Hold PR 12?". Also a later sentence about the merge that isn't clear, and a prompt that the hook cannot read |
+| **What gets through** | One call of the main agent that says the pull request word for word and does nothing else that rk-guard refuses: `gh api -X PUT repos/OWNER/NAME/pulls/12/merge`, also with `-f merge_method=squash`; `gh pr merge 12 -R OWNER/NAME --merge`, also with `--squash`, `--rebase` or `--delete-branch`, or with a link (a cloud session refuses `gh pr`); or the merge tool of a GitHub connector. Not one with a variable, as in a loop over several numbers, nor one with `--admin`, `--auto`, GraphQL, `curl`, or two merges |
+| **How often, how long** | Once, within 24 hours from when the owner wrote it. A try that failed doesn't use it up |
+
+The hook tells Claude what it has heard, and the audit log has a line for each ask (`MERGE_ASKED`), each one that was
+taken back (`MERGE_TAKEN_BACK`) and each merge that got through (`MERGE_PASSED`).
+
+**What it does not see.**
+
+- That a short text without quotation marks was pasted, when it holds nothing but such words. They count as the owner's.
+- Every way to say no. It reads English only. A complaint without such a word ("the title is ugly"), a "stop" in quotation
+  marks or in the middle of a long text does not take an ask back; "don't merge PR 12" does.
+- In which order the owner wants two merges. After "merge PR 13 first", PR 12 stays open too.
+- Whether the pull request is still the one that the owner looked at. A commit that came later is merged with it, unless
+  the call has `--match-head-commit SHA`, or a ruleset on GitHub stops it.
+- Which repository the owner meant, when they named none: the first merge with that number decides it.
+- That the same words went to several threads. Each of them may use them once.
+- That a message was edited or deleted later, that a permission prompt was declined, and a condition that stands only in
+  the small text of a card's option.
+- Who may merge, in a project with several people. The words of each of them count.
+- A change of its own notes. They are ordinary files in `RK_STATE_DIR`. The hook prevents mistakes; it does not stop a
+  program that is made to get around it.
 
 ---
 
@@ -597,8 +630,9 @@ that looks after all of them and is never bound that way. So tell every worker t
 ## Measured hook performance (Codex `RK-068`)
 
 Each hook call starts a new Python process. Measured with `plugins/rk-guard/tests/bench_hooks.py` on 2026-12-29
-(Linux, 4 vCPU cloud machine, Python 3.13, 30 runs per event after 3 warm-up runs). The last columns are the published
-1.0.3 on the same machine in the same minute:
+(Linux, 4 vCPU cloud machine, Python 3.13, 30 runs per event after 3 warm-up runs) with the code of 1.0.4. The last
+columns are the published 1.0.3 on the same machine in the same minute. 1.0.5 took as long as 1.0.4 when both ran in turns
+on 2026-12-31:
 
 | Event | Median | p95 | Median of 1.0.3 | p95 of 1.0.3 |
 |---|---:|---:|---:|---:|
@@ -635,6 +669,6 @@ ceiling (median under 250 ms, p95 under 500 ms) to catch gross regressions. Ther
    `records/`; screenshots, PDFs, media and raw transcripts go to private external storage, tracked by SHA-256 in
    `EXTERNAL_HASHES.tsv`.
 7. **Offline tests are not behavioral guarantees:** the automated tests (counts in the README, from
-   [examples/test-results-1.0.4.json](examples/test-results-1.0.4.json)) prove deterministic hook and script
+   [examples/test-results-1.0.5.json](examples/test-results-1.0.5.json)) prove deterministic hook and script
    behavior on invented data. They do not prove that a model never paraphrases around a rule or misreads an
    ambiguous owner instruction.

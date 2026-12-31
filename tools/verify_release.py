@@ -262,7 +262,7 @@ def check_rk_guard(zpath, pythons, scratch):
 def check_starter(zpath, pythons, scratch):
     d = unpack(zpath, scratch)
     env0 = base_env(pythons[0], scratch)
-    for cmd in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "records starter 1.0.4"]):
+    for cmd in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "records starter 1.0.5"]):
         subprocess.run(cmd, cwd=d, env=env0, check=True)
     for py in pythons:
         env = base_env(py, scratch)

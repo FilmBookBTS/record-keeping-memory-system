@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-rk-guard 1.0.4 — Deterministic PreToolUse / PostToolUse / PreCompact / SessionStart / UserPromptSubmit / Stop
+rk-guard 1.0.5 — Deterministic PreToolUse / PostToolUse / PreCompact / SessionStart / UserPromptSubmit / Stop
 guardrail for Claude Code Projects Beta (cloud worker threads + Project Coordinator) and Claude Code CLI. Codex CLI is
 experimental (RK_HOST=codex-cli) until it has its own end-to-end tests; see HOSTS and `rk_guard.py --compat`.
 
@@ -34,6 +34,10 @@ The canonical records validator ships next to this file (../validator/rk_validat
 - From a compaction until the skills are loaded and the records read again, only calls that read may run, in every agent
   of the session. Only the owner can end a recovery that cannot be finished (REG-059, rk_reads.py, rk_recovery.py).
 - What was loaded during a compaction still counts when the compaction is over (REG-071).
+
+1.0.5:
+- In a project the owner's own words, typed or chosen on a card, open the merge of one pull request once (REG-084,
+  rk_merge.py).
 """
 from __future__ import annotations
 
@@ -57,7 +61,7 @@ try:  # POSIX advisory locks; Windows falls back to an exclusive lock file
 except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore
 
-HOOK_VERSION = "1.0.4"
+HOOK_VERSION = "1.0.5"
 FRESH_SECONDS = int(float(os.environ.get("RK_FRESH_MINUTES", "10")) * 60)
 MAX_SOFT_BLOCKS = 2  # soft gates: the third identical attempt passes and stays recorded as UNRESOLVED
 STATE_TTL_DAYS = float(os.environ.get("RK_STATE_TTL_DAYS", "7"))
@@ -205,7 +209,7 @@ DOOR_WORDS_RE = re.compile(r"git|\bgh\b|\bhub\b|curl|wget|\bhttps?\b|\bxhs?\b|\b
 # The versioned host compatibility matrix. A host's tool names and payload shapes can change without a plugin
 # release, so each host says what has actually been verified. `python3 rk_guard.py --compat` prints this as JSON;
 # docs/COMPATIBILITY.md is checked against it by the repository tests.
-COMPAT_MATRIX_VERSION = "1.0.4"
+COMPAT_MATRIX_VERSION = "1.0.5"
 HOSTS = {
     "claude-code-projects": {
         "name": "Claude Code Projects Beta (cloud threads and Project Coordinator)",
@@ -337,8 +341,14 @@ def recovery_rules():
     return load_part("rk_recovery")
 
 
-PARTS_NEEDED = ("The files rk_git.py, rk_shell.py, rk_commit.py, rk_reads.py and rk_recovery.py must be in the folder "
-                "of rk_guard.py; install the plugin again when one is missing or damaged.")
+@functools.lru_cache(maxsize=1)
+def merge_rules():
+    """rk_merge.py: which words of the owner let a merge through (REG-084)."""
+    return load_part("rk_merge")
+
+
+PARTS_NEEDED = ("The files rk_git.py, rk_shell.py, rk_commit.py, rk_reads.py, rk_recovery.py and rk_merge.py must be in "
+                "the folder of rk_guard.py; install the plugin again when one is missing or damaged.")
 
 
 def what_failed(error: Exception) -> str:
@@ -550,7 +560,15 @@ def default_state(session_id: str, agent_id: str) -> dict:
         "unresolved_exceptions": [],
         "unverified_observations": 0,
         "state_recovered": None,
+        "merge_asks": [],  # the merges that the owner asked for or took back (REG-084, see rk_merge.py)
     }
+
+
+def is_ask(entry) -> bool:
+    """Whether this is an entry of merge_asks as rk_merge.py writes it."""
+    kinds = {"number": str, "repo": str, "at": str, "left": int, "call": str}
+    return (isinstance(entry, dict) and {name: type(value) for name, value in entry.items()} == kinds
+            and parse_iso(entry["at"]) is not None)
 
 
 def strange_field(data: dict) -> str:
@@ -559,7 +577,8 @@ def strange_field(data: dict) -> str:
         got = data.get(key, value)
         names = key in ("needs_reload", "records_required", "records_reread", "active_skills", "workstreams_read")
         if not isinstance(got, (str, type(None)) if value is None else type(value)) or (
-                names and not all(isinstance(name, str) for name in got)):
+                names and not all(isinstance(name, str) for name in got)) or (
+                key == "merge_asks" and not all(map(is_ask, got))):
             return key
     return ""
 
@@ -4704,6 +4723,58 @@ def handle_prompt(ev: dict, st: dict) -> int:
     return 0
 
 
+def heard_merges(prompt: str) -> list | None:
+    """What the owner says about merging in the prompt of a project (REG-084). None when it cannot be read. Elsewhere a
+    prompt does not say who wrote it, so nothing in it counts."""
+    if not owner_messages_are_tool_calls():
+        return []
+    try:
+        return merge_rules().heard(prompt, utc_now())
+    except Exception as e:  # noqa: BLE001 - no merge gets through then
+        diag("PROMPT_NOT_READ", f"{PARTS_NEEDED} {what_failed(e)}")
+        return None
+
+
+def note_merges(st: dict, heard: list | None) -> tuple:
+    """Keeps what the owner said about merging: (the new asks, those that are over now). What could not be read may have
+    been a stop, so it ends them all."""
+    if heard:
+        st["merge_asks"], asked, back = merge_rules().noted(st["merge_asks"], heard, utc_now())
+        return asked, back
+    back = [ask for ask in st["merge_asks"] if ask["left"] and heard is None]
+    for ask in back:
+        ask["left"] = 0
+    return [], back
+
+
+def merge_calls(asks: list) -> str:
+    """The plain calls that merge these pull requests, for a message (REG-084). A cloud session refuses `gh pr`, and gh has
+    to be told how to merge when nobody can answer it."""
+    return "; ".join("`gh api -X PUT repos/{repo}/pulls/{number}/merge -f merge_method=merge` (outside the cloud also `gh pr "
+                     "merge {number} -R {repo} --merge`)".format(number=ask["number"], repo=ask["repo"] or "OWNER/NAME")
+                     for ask in asks)
+
+
+def report_merges(asked: list, back: list, kept: bool, ev_meta: dict) -> None:
+    """After the state is saved: what the owner asked for or took back, for the log and for Claude."""
+    if not kept and (asked or back):
+        tell("The owner wrote about a merge, and that could not be saved. Merge nothing, and ask them to write it "
+             "again.")
+        return
+    for action, asks in (("MERGE_ASKED", asked), ("MERGE_TAKEN_BACK", back)):
+        for ask in asks:
+            log_audit({"action": action, "number": ask["number"], "repo": ask["repo"], "written": ask["at"], **ev_meta})
+    if back:
+        tell(f"The owner may have taken back the merge of pull request {' and '.join(ask['number'] for ask in back)}: their "
+             "last message has a stop, a \"no\" or a doubt in it, or could not be read. Do not merge it without a new yes.")
+    if asked:
+        s, it = ("s", "each") if len(asked) > 1 else ("", "it")
+        tell(f"The owner asked for the merge of pull request{s} {' and '.join(ask['number'] for ask in asked)}. rk-guard lets "
+             f"the main agent, not a helper, merge {it} once, within 24 hours from when they wrote it, in a tool call of its "
+             f"own that says it word for word, without variables, --admin or --auto (squash or rebase is fine): "
+             f"{merge_calls(asked)}.")
+
+
 def stamp_check(st: dict, cwd: str, scope_of: str | None) -> None:
     st["last_check_utc"] = utc_iso()
     st["last_check_sha"] = get_git_head(cwd)
@@ -4758,6 +4829,12 @@ def handle_posttool(ev: dict, st: dict, session_id: str, agent_id: str, cwd: str
 
     if tool not in MESSAGE_FIELDS and st.get("soft_blocks"):
         st["soft_blocks"] = {}
+
+    # REG-084: the merge that the owner asked for is done
+    if ok and not (isinstance(resp, dict) and resp.get("backgroundTaskId")):
+        for ask in st["merge_asks"]:
+            if ask["call"] and ask["call"] == ev.get("tool_use_id"):
+                ask["left"] = 0
 
     if ok is None and (tool in FILE_TOOLS or tool in OTHER_TOOLS or is_thread_read_tool(tool)):
         st["unverified_observations"] = int(st.get("unverified_observations") or 0) + 1
@@ -5300,6 +5377,21 @@ PUSH_BLOCKED = ("Direct push to main/master or force-push is blocked. Push to a 
                 "merge.")
 MERGE_BLOCKED = ("is blocked without explicit owner go (set RK_OWNER_GO=1 only after owner approval, or let owner "
                  "click Merge).")
+MERGE_NOT_ASKED = (
+    "is blocked. Only the owner opens a merge, in their own words and for one pull request (REG-084). Ask them with a "
+    "decision card that has the question \"Merge PR {number} now?\", without \"if\" or \"when\" in it, and the option "
+    "\"Yes, merge PR {number}\". Or ask them to write: merge PR {number}. A question, a condition or a quotation opens "
+    "nothing. Then merge it yourself, not through a helper, in a tool call of its own that says it word for word, "
+    "without variables, --admin or --auto (squash or rebase is fine): {calls}.")
+MERGE_BY_HELPER = (
+    "is blocked for a helper agent (REG-084). Stop here and report that the main agent has to merge it itself, in a "
+    "tool call of its own (squash or rebase is fine): {calls}. When the owner has asked for this merge, they need not "
+    "ask again.")
+MERGE_NOT_PLAIN = (
+    "is blocked, because this tool call does not say word for word which pull request it merges, or it merges more than "
+    "one, or does something else on GitHub. The owner has asked for the merge of pull request{s} {numbers} (REG-084), so "
+    "do not ask again. Each merge needs a tool call of its own, without variables, --admin or --auto (squash or rebase "
+    "is fine): {calls}.")
 
 
 def git_reader():
@@ -5318,12 +5410,36 @@ def block_unread(error: Exception, mode: str, ev_meta: dict, code: str = "ONE_WA
     return block_or_observe(mode, code, f"{what} {PARTS_NEEDED} {what_failed(error)}", ev_meta)
 
 
-def door_message(door) -> str:
+def open_asks(ev_meta: dict) -> list:
+    """The merges that the owner has asked for and that are still open. A look at the state without the lock."""
+    if ev_meta["agent_id"] != "main":
+        return []
+    try:
+        data = read_state(state_path(ev_meta["session_id"], "main"))[1] or {}
+        return merge_rules().still_open(data.get("merge_asks", []), utc_now())
+    except Exception:  # noqa: BLE001 - it only makes the message better
+        return []
+
+
+def merge_message(what: str, aim: tuple | None, ev_meta: dict) -> str:
+    """What a blocked merge says. AIM: the pull request, when the call merges that one and does nothing else."""
+    if not owner_messages_are_tool_calls():
+        return f"{what} {MERGE_BLOCKED}"
+    asked = [] if aim else open_asks(ev_meta)
+    if asked:
+        return f"{what} " + MERGE_NOT_PLAIN.format(s="s" * (len(asked) > 1), calls=merge_calls(asked),
+                                                   numbers=" and ".join(ask["number"] for ask in asked))
+    number, repo = aim or ("N", "")
+    said = MERGE_NOT_ASKED if ev_meta["agent_id"] == "main" else MERGE_BY_HELPER
+    return f"{what} " + said.format(number=number, calls=merge_calls([{"number": number, "repo": repo}]))
+
+
+def door_message(door, aim: tuple | None, ev_meta: dict) -> str:
     """What a blocked one-way door says (REG-067)."""
     if door.kind in ("push", "force"):
         return f"{PUSH_BLOCKED} ({door.what})"
     if door.kind == "merge":
-        return f"{door.what} {MERGE_BLOCKED}"
+        return merge_message(door.what, aim, ev_meta)
     if door.kind == "settings":
         return (f"{door.what} changes the settings or the protection of a repository. Only the owner does that, on "
                 "GitHub's own pages; RK_OWNER_GO=1 does not open it.")
@@ -5339,9 +5455,10 @@ def door_message(door) -> str:
 
 def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict, read) -> tuple:
     """Gate 6, first half: one-way doors. No escape hatch. RK_OWNER_GO=1 in the hook's own environment opens pushes and
-    merges, never a change of the settings. rk_git.py finds the commands in every spelling and leaves out text that
-    nothing runs (REG-067). The patterns from before stay as a second check. CWD is None when the command runs on
-    another machine. Returns (the exit code, what rk_git.py made of the command or None)."""
+    merges, never a change of the settings, and in a project the owner's words open one merge (REG-084). rk_git.py finds
+    the commands in every spelling and leaves out text that nothing runs (REG-067). The patterns from before stay as a
+    second check. CWD is None when the command runs on another machine. Returns (the exit code, what rk_git.py made of
+    the command or None)."""
     if not DOOR_WORDS_RE.search(re.sub(r"['\"]", "", cmd)):
         return 0, None
     try:
@@ -5355,18 +5472,48 @@ def check_one_way_doors(cmd: str, cwd: str | None, mode: str, ev_meta: dict, rea
     return check_doors(doors, sure, mode, ev_meta, text), call
 
 
+def only_merge(doors: list, sure: bool, text: str) -> tuple | None:
+    """The pull request that a call merges, (number, owner/name), when that is all it does here, else None."""
+    if not sure or len(doors) != 1 or pushes_protected_branch(text) or GIT_PUSH_FORCE_RE.search(text) or (
+            len(GH_PR_MERGE_RE.findall(text)) > (doors[0].what == "gh pr merge")):
+        return None
+    return doors[0].aim
+
+
+def owner_asked(aim: tuple, ev_meta: dict) -> bool:
+    """Whether the owner asked for the merge of this pull request (REG-084). Before it goes on it is saved which
+    repository and which call that was, so nothing else gets through with the same words."""
+    if ev_meta["agent_id"] != "main" or not owner_messages_are_tool_calls():
+        return False
+    try:
+        with StateTxn(ev_meta["session_id"], "main", lock_timeout("PreToolUse")) as txn:
+            ask = merge_rules().opens(txn.st["merge_asks"], *aim, utc_now())
+            if ask:
+                ask["repo"], ask["call"] = aim[1], ev_meta.get("call", "")
+    except Exception:  # noqa: BLE001 - what cannot be looked up was not asked for
+        return False
+    if not (ask and txn.writable and txn.kept):
+        return False
+    log_audit({"action": "MERGE_PASSED", "number": aim[0], "repo": aim[1], "written": ask["at"], **ev_meta})
+    return True
+
+
 def check_doors(doors: list, sure: bool, mode: str, ev_meta: dict, text: str = "") -> int:
     """Blocks the first of the doors that nothing opens: a change of the settings, then a merge, then a push."""
     owner_go = os.environ.get("RK_OWNER_GO") == "1"
+    aim = None if owner_go or not doors else only_merge(doors, sure, text)
+    if aim and owner_asked(aim, ev_meta):
+        return 0
     for door in sorted(doors, key=lambda d: (("SETTINGS", "MERGE", "PUSH").index(d.code), d.kind == "unknown")):
         if door.code == "SETTINGS" or not owner_go:
             split = "" if sure else " rk-guard cannot follow this text; split it into simple commands."
-            return block_or_observe(mode, "ONE_WAY_DOOR_" + door.code, door_message(door) + split, ev_meta)
+            return block_or_observe(mode, "ONE_WAY_DOOR_" + door.code, door_message(door, aim, ev_meta) + split, ev_meta)
     if not owner_go:
         if pushes_protected_branch(text) or GIT_PUSH_FORCE_RE.search(text):
             return block_or_observe(mode, "ONE_WAY_DOOR_PUSH", PUSH_BLOCKED, ev_meta)
         if GH_PR_MERGE_RE.search(text):
-            return block_or_observe(mode, "ONE_WAY_DOOR_MERGE", "gh pr merge " + MERGE_BLOCKED, ev_meta)
+            return block_or_observe(mode, "ONE_WAY_DOOR_MERGE", merge_message("gh pr merge", None, ev_meta),
+                                    ev_meta)
     return 0
 
 
@@ -5535,9 +5682,11 @@ def main() -> int:
         return 0
     home = records_home(cwd)
     main_waits = event == "PreToolUse" and agent_id != "main" and waiting(session_id, "main", home, cwd)
+    heard = heard_merges(str(ev.get("prompt") or "")) if event == "UserPromptSubmit" else []
     if event == "UserPromptSubmit" or event == "PreToolUse" and not relevant:
-        # Optimization 1: these matter only while a recovery is open. Otherwise there is no lock and no write.
-        if not (main_waits or waiting(session_id, agent_id, home, cwd)):
+        # Optimization 1: these matter only while a recovery is open, or when the owner says something about a merge.
+        # Otherwise there is no lock and no write.
+        if not (main_waits or heard or heard is None or waiting(session_id, agent_id, home, cwd)):
             return 0
     read = functools.lru_cache(maxsize=None)(read_call)  # one event reads a command once
 
@@ -5552,7 +5701,8 @@ def main() -> int:
         elif event == "SessionStart":
             rc = handle_session_start(ev, st, session_id, agent_id, cwd, home)
         elif event == "UserPromptSubmit":
-            rc = handle_prompt(ev, st)
+            rc = handle_prompt(ev, st) if any(due) else 0
+            asked, back = note_merges(st, heard)
         elif event == "PostToolUse":
             rc = handle_posttool(ev, st, session_id, agent_id, cwd, mode, home, read)
         elif event == "PreToolUse":
@@ -5565,9 +5715,11 @@ def main() -> int:
         log_audit({"action": txn.error, "event": event, **ev_meta})
     if event in ("PostToolUse", "UserPromptSubmit"):
         report_recovery(event, due, st, txn.kept, ev_meta)
+    if event == "UserPromptSubmit":
+        report_merges(asked, back, txn.kept, ev_meta)
     if event == "PreToolUse" and rc == 0:
         ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
-        rc = check_tool_doors(tool, ti, cwd, mode, ev_meta, read)
+        rc = check_tool_doors(tool, ti, cwd, mode, {**ev_meta, "call": str(ev.get("tool_use_id") or "")}, read)
     if rc == 0 and ADVISORIES and event in ("PreToolUse", "PostToolUse", "UserPromptSubmit"):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event,
                                                  "additionalContext": "\n".join(ADVISORIES)[:2000]}}))

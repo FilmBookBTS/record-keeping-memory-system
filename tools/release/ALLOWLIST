@@ -1,4 +1,4 @@
-# Public file allowlist for release 1.0.4, reviewed 2026-12-30.
+# Public file allowlist for release 1.0.5, reviewed 2026-12-31.
 #
 # tools/build_release.py puts exactly the files listed with "+" into public-release.zip, and builds the three
 # component ZIPs from their parts of this list. Lines with "-" name paths (a trailing "/" means a whole folder)
@@ -36,6 +36,7 @@
 + docs/examples/demo-session.txt
 + docs/examples/test-results-1.0.3.json
 + docs/examples/test-results-1.0.4.json
++ docs/examples/test-results-1.0.5.json
 + docs/examples/test-results-candidate.json
 + docs/images/readme/demo.svg
 + docs/images/readme/hero.svg
@@ -52,6 +53,7 @@
 + plugins/rk-guard/hooks/rk_commit.py
 + plugins/rk-guard/hooks/rk_git.py
 + plugins/rk-guard/hooks/rk_guard.py
++ plugins/rk-guard/hooks/rk_merge.py
 + plugins/rk-guard/hooks/rk_reads.py
 + plugins/rk-guard/hooks/rk_recovery.py
 + plugins/rk-guard/hooks/rk_shell.py

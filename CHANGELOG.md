@@ -2,15 +2,46 @@
 
 All notable changes to the Record-Keeping Memory System and `rk-guard` plugin are documented here.
 
-## 1.0.4 — 2026-12-30
+## 1.0.5 — 2026-12-31
+
+One change of the plugin: in a Claude Code Project the owner can ask Claude in the chat to merge a pull request. The
+records starter is the one of 1.0.4 with the new version number, and in the chat edition only the `record-keeping` skill
+says something new. A records repository that was made from the 1.0.4 starter needs nothing new. One that was made from the
+1.0.3 starter needs [the steps for 1.0.4](docs/INSTALL.md#update-a-records-repository).
+
+### Added
+- **A merge by the owner's own words** (`REG-084`): 1.0.4 refused every merge that Claude tried, also one that the owner
+  had just asked for in the chat. In a project each prompt says who wrote the messages in it. There, "merge PR 12" in a
+  short message of the owner, or their choice on a decision card, now lets that pull request through: once, within 24
+  hours, for the main agent only, and in a call that says it word for word and does nothing else that rk-guard refuses.
+  Beside those words may stand only what the hook knows, such as a yes, thanks, or what comes next. A question, a
+  condition, a quotation, a list and anything else open nothing, and neither does what anybody else writes. A later "stop",
+  "wait", "no" or condition takes the words back. Pushes to `main`, force pushes and changes of a repository's settings
+  stay refused, and `RK_OWNER_GO=1` works as before. A new part of the hook, `rk_merge.py`, reads the words; without it no
+  merge gets through
+  ([what counts, and what it does not see](docs/LIMITATIONS.md#a-merge-by-the-owners-own-words-reg-084)).
+
+### Changed
+- **A refused merge says how to go on** (`REG-084`): in a project the message now names the card with which Claude asks the
+  owner. A helper agent hears that the main agent has to merge. When the owner has asked for the merge already, the message
+  says so and shows the calls that get through.
+- **The `record-keeping` skill** says how to ask for a merge: with a card whose question has no condition and whose option
+  names the pull request.
+
+### On the repository's page
+- **The results picture:** the first dots covered the end of a count. They start clear of it now.
+- **The README and the installation guide** say that the first records check is due within three days of `init`. The README
+  names what the install command gave on 2026-12-31. The walkthrough page had one closing tag too many.
+
+## 1.0.4 — 2026-12-31
 
 `rk-guard`, the records starter and the chat edition are released together. Most of it answers what real projects, trials in
 live Claude Code sessions and outside reviews found in 1.0.3. The rows named in brackets are in
 `plugins/rk-guard/REGRESSIONS.md`, each with its tests.
 
 **After the update,** a records repository that was made from the 1.0.3 starter needs the new tools and one new check of its
-records before its next commit ([steps](docs/INSTALL.md#update-a-records-repository)). On Windows, Claude Code needs Git for
-Windows to start the hooks.
+records before its next commit ([steps](docs/INSTALL.md#update-a-records-repository)). Windows isn't supported yet: there,
+Claude Code needs Git for Windows to start the hooks at all.
 
 ### Fixed
 - **Live state needs a live read** (`REG-055`): a fresh Coordinator named "make the repository public" as the next
