@@ -246,7 +246,7 @@ def results():
     suites = data["suites"]
     total = sum(len(su["tests"]) for su in suites)
     passed = sum(1 for su in suites for _n, r in su["tests"] if r == "pass")
-    W, x0, dx, r0, per = 1280, 330, 17, 6, 54
+    W, x0, dx, r0, per = 1280, 370, 16, 6, 54  # dots start clear of a count as long as "1000 of 1000"
     lines = sum((len(su["tests"]) + per - 1) // per for su in suites)
     H = 92 + lines * 20 + len(suites) * 26 + 40
     body = [None, t(44, 46, f"RK-GUARD {data['version']}: {passed} OF {total} TESTS PASS · ONE DOT PER TEST", 14, BLUE,

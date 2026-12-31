@@ -1,6 +1,6 @@
 {
  "published": false,
- "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. The published results are in test-results-1.0.3.json.",
+ "note": "Unpublished candidate, written by tools/record_results.py from this copy of the code. The published results are in test-results-1.0.4.json.",
  "version": "1.0.4",
  "build": "9ed510629a88bc0689d764ab1c62849e243ace6004c4ded2101a28099f6d1a36",
  "suites": [
@@ -2509,6 +2509,10 @@
      "pass"
     ],
     [
+     "test_results_picture_dots_start_clear_of_each_count",
+     "pass"
+    ],
+    [
      "test_shipped_validator_is_the_plugin_validator",
      "pass"
     ],
@@ -2522,6 +2526,10 @@
     ],
     [
      "test_templates_b_and_c_keep_the_verbatim_packet_out_of_git",
+     "pass"
+    ],
+    [
+     "test_walkthrough_page_closes_every_div_it_opens",
      "pass"
     ]
    ]

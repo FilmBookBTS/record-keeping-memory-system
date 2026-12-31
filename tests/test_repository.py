@@ -324,6 +324,26 @@ def repo_files():
 
 
 class TestDocsBuildWithoutArchive(unittest.TestCase):
+    def test_results_picture_dots_start_clear_of_each_count(self):
+        # Owner report, 2026-12-31: the first dots covered the end of "445 of 445". A bold 20 px digit or letter
+        # is at most about 0.62 of the font size wide, so a count ends before x + 0.62 * 20 * its length.
+        picture = (ROOT / "docs/images/readme/results.svg").read_text(encoding="utf-8")
+        counts = re.findall(r'<text x="([\d.]+)" y="([\d.]+)"[^>]*font-size="20"[^>]*>(\d+ of \d+)</text>', picture)
+        self.assertTrue(counts, "no counts found in results.svg")
+        dots = [(float(x), float(y), float(r)) for x, y, r in
+                re.findall(r'<circle class="[^"]+" cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"', picture)]
+        for x, y, text in counts:
+            row = [cx - r for cx, cy, r in dots if abs(cy - (float(y) - 5)) < 1]
+            self.assertTrue(row, f"no dots beside {text}")
+            end = float(x) + 0.62 * 20 * len(text)
+            self.assertGreaterEqual(min(row) - end, 12, f'dots start at {min(row)}, "{text}" may end at {end:.0f}')
+
+    def test_walkthrough_page_closes_every_div_it_opens(self):
+        page = (ROOT / "docs/index.html").read_text(encoding="utf-8")
+        for section in re.findall(r"<section\b.*?</section>", page, flags=re.S):
+            name = re.search(r'id="([^"]+)"', section)
+            self.assertEqual(section.count("<div"), section.count("</div>"), name and name[1])
+
     def test_docs_graphics_and_site_build_without_archive(self):
         files = repo_files()
         tmp = Path(tempfile.mkdtemp(prefix="rk_noarchive_"))
