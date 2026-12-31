@@ -42,6 +42,7 @@ OUT = os.path.join(EXAMPLES, "test-results-candidate.json")
 RELEASES = {
     "1.0.3": "cf8231300beb928ab6f2a06a357efdbc8726f19b7d2bb7f192396d8c75455c8b",
     "1.0.4": "d2747bde27992987756b3394b994da9bd06d38ad8424d848e04038b04fe32909",
+    "1.0.5": "50ac096609af4352f3d652fe3463d2d95d9cc764b5708f6229aee5b361d9d44c",
 }
 
 
