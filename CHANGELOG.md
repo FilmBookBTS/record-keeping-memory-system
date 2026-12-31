@@ -13,10 +13,12 @@ says something new. A records repository that was made from the 1.0.4 starter ne
 - **A merge by the owner's own words** (`REG-084`): 1.0.4 refused every merge that Claude tried, also one that the owner
   had just asked for in the chat. In a project each prompt says who wrote the messages in it. There, "merge PR 12" in a
   short message of the owner, or their choice on a decision card, now lets that pull request through: once, within 24
-  hours, for the main agent only, and in a call that says it word for word and does nothing else that rk-guard refuses. A
-  question, a condition, a quotation, a list, and what anybody else writes open nothing. "Don't merge it", "stop" or "wait"
-  takes the words back. Pushes to `main`, force pushes and changes of a repository's settings stay refused, and `RK_OWNER_GO=1`
-  works as before. A new part of the hook, `rk_merge.py`, reads the words; without it no merge gets through
+  hours, for the main agent only, and in a call that says it word for word and does nothing else that rk-guard refuses.
+  Beside those words may stand only what the hook knows, such as a yes, thanks, or what comes next. A question, a
+  condition, a quotation, a list and anything else open nothing, and neither does what anybody else writes. A later "stop",
+  "wait", "no" or condition takes the words back. Pushes to `main`, force pushes and changes of a repository's settings
+  stay refused, and `RK_OWNER_GO=1` works as before. A new part of the hook, `rk_merge.py`, reads the words; without it no
+  merge gets through
   ([what counts, and what it does not see](docs/LIMITATIONS.md#a-merge-by-the-owners-own-words-reg-084)).
 
 ### Changed

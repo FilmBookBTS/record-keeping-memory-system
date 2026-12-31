@@ -261,10 +261,10 @@ merge of one pull request in the chat, without `RK_OWNER_GO=1`. Pushes to `main`
 
 | | |
 |---|---|
-| **What asks for a merge** | "merge PR 12" in a short message (at most 500 signs), also with "yes", "ok" or "please" in front, for several pull requests ("merge PR 12 and PR 13"), with the repository ("in OWNER/NAME") or as a link. Or a choice on a decision card: an option such as "Yes, merge PR 12", or a mere "Yes" to a question that asks for the merge of exactly one pull request |
+| **What asks for a merge** | "merge PR 12" in a short message (at most 500 signs), also for several pull requests ("merge PR 12 and PR 13"), with the repository ("in OWNER/NAME") or as a link. Beside it may stand only what the hook knows: "yes", "please", "thanks", what is fine ("CI is green", "I reviewed it"), and behind it what comes next ("and delete the branch"). Or a choice on a decision card: an option such as "Yes, merge PR 12", or a mere "Yes" to a question that asks for one merge and is as clear as such a message ("Merge PR 12 now?") |
 | **Whose words count** | The owner's: typed in the thread, chosen on a card, or passed on by the coordinator with the owner's message attached whole. Nobody else's: not the coordinator's own words, another thread, a schedule, a file, or a page that Claude read |
-| **What opens nothing** | Whatever leaves a doubt: a question, a "not", a condition ("when CI is green", also in the question of a card), a choice, another time ("tomorrow"), a quotation, a list, a longer text. Claude then has to ask with a card |
-| **What takes it back** | "Don't merge it", "stop", "wait", "cancel", another option on a card about it, or a later sentence about the merge that isn't clear. Also a prompt that the hook cannot read |
+| **What opens nothing** | Anything else beside the order, also when it is harmless: a question, a "not", a condition ("when CI is green", "ask me first"), a choice, another time ("tomorrow"), somebody's name, a quotation, a list, a longer text. Where the option of a card names the merge, its question may hold other words, but no condition. Claude then has to ask with a card |
+| **What takes it back** | In a later short message: "stop", "wait", "cancel", "wrong" or another word of that kind, a "no" or "not" about it, and a few words with any "not", a condition, another time or an objection ("only when CI is green", "on Monday", "CI is red"), whatever they are about. A mere question ("when will it be done?") does not. In a text of more than 500 signs the first and the last sentence count, and each one about merging. On a card: any other answer to a question about the merge, and a "Yes" to "Hold PR 12?". Also a later sentence about the merge that isn't clear, and a prompt that the hook cannot read |
 | **What gets through** | One call of the main agent that says the pull request word for word and does nothing else that rk-guard refuses: `gh api -X PUT repos/OWNER/NAME/pulls/12/merge`, also with `-f merge_method=squash`; `gh pr merge 12 -R OWNER/NAME --merge`, also with `--squash`, `--rebase` or `--delete-branch`, or with a link (a cloud session refuses `gh pr`); or the merge tool of a GitHub connector. Not one with a variable, as in a loop over several numbers, nor one with `--admin`, `--auto`, GraphQL, `curl`, or two merges |
 | **How often, how long** | Once, within 24 hours from when the owner wrote it. A try that failed doesn't use it up |
 
@@ -273,9 +273,10 @@ taken back (`MERGE_TAKEN_BACK`) and each merge that got through (`MERGE_PASSED`)
 
 **What it does not see.**
 
-- That a short text without quotation marks was pasted. Its words count as the owner's.
-- Words that are not in its list. It reads English only. "PR 12 can wait" and "I'll do it myself" do not take an ask back;
-  "don't merge PR 12" does.
+- That a short text without quotation marks was pasted, when it holds nothing but such words. They count as the owner's.
+- Every way to say no. It reads English only. A complaint without such a word ("the title is ugly"), a "stop" in quotation
+  marks or in the middle of a long text does not take an ask back; "don't merge PR 12" does.
+- In which order the owner wants two merges. After "merge PR 13 first", PR 12 stays open too.
 - Whether the pull request is still the one that the owner looked at. A commit that came later is merged with it, unless
   the call has `--match-head-commit SHA`, or a ruleset on GitHub stops it.
 - Which repository the owner meant, when they named none: the first merge with that number decides it.

@@ -66,9 +66,12 @@ your own, or choose it on a card of Claude:
 - `merge PR 12`, `Yes, please merge PR 12 and PR 13`, or `merge https://github.com/OWNER/NAME/pull/12`
 - the option "Yes, merge PR 12" on a card
 
-rk-guard then lets that pull request through once, within 24 hours. A question, a condition such as "when the tests
-pass", a quotation, and what anybody else writes open nothing; Claude then asks you with a card. "Don't merge it",
-"stop" or "wait" takes your words back, as long as it isn't merged yet. The whole list, and what rk-guard can't see, is in
+rk-guard then lets that pull request through once, within 24 hours. Beside the order you may write a yes, thanks, that
+something is fine ("CI is green") and what comes next ("and delete the branch"). Anything else, such as a condition, a
+question or a quotation, opens nothing, and neither does what anybody else writes. Claude then asks you with a card.
+
+A later "stop", "wait", "no" or "only when the tests pass" takes your words back, as long as it isn't merged yet. The
+whole list, and what rk-guard can't see, is in
 [LIMITATIONS.md](LIMITATIONS.md#a-merge-by-the-owners-own-words-reg-084).
 
 In a terminal and in an ordinary chat rk-guard can't tell who wrote a message, so there you merge yourself or use the

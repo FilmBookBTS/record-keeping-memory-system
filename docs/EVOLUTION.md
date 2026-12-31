@@ -89,9 +89,12 @@ Every change is again a row in the regression log with its tests. What the gates
 1.0.4 refused every merge that Claude tried, whatever the owner had written. For somebody who looks after several
 projects that meant a visit to GitHub for each pull request, right after they had asked Claude to merge it. In a project
 each prompt says who wrote the messages in it, so the hook can tell the owner's own words from a quotation, a file or
-another agent. "merge PR 12" from the owner now lets that pull request through once, and whatever leaves a doubt opens
-nothing. The rule was tried on the real messages of a project, on odd wordings, and on thousands of random commands that
-a real bash ran next to it.
+another agent. "merge PR 12" from the owner now lets that pull request through once.
+
+The first draft had a list of doubtful words. A check before the release found some that were missing, such as "Merge
+PR 12. Ask me first." So the hook now has a list of what may stand beside the order, and anything else opens nothing. A
+"stop" is read the other way: what may be one, is one. The rule was tried on the real messages of a project, on odd
+wordings and many thousand ordinary sentences, and on thousands of random commands that a real bash ran next to it.
 
 ## Where the Earlier Versions Live
 
