@@ -8,7 +8,7 @@ other, or the documentation with the code, lives here:
   - the three skills are identical in the plugin and the chat edition, and both carry the REG-016 rule;
   - the validator shipped in the plugin and in the starter are byte-identical;
   - every regression row in plugins/rk-guard/REGRESSIONS.md names a test that exists;
-  - one version, 1.0.4, everywhere a version is stated;
+  - one version, 1.0.5, everywhere a version is stated;
   - docs/COMPATIBILITY.md matches the hook's host matrix (RK-040);
   - the README graphics, the walkthrough page and the demo session build with no docs/archive/ (RK-060);
   - docs/examples/test-results-candidate.json lists exactly the tests that exist, all passing (RK-075), for this
@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 CANDIDATE = "docs/examples/test-results-candidate.json"
 # The records published with each release, as in its tag, oldest first. Written out here, not read from the tool that this
 # checks.
@@ -49,7 +49,7 @@ PUBLISHED = {
 }
 NEWEST = list(PUBLISHED)[-1]
 # The build of the plugin in that release, as tools/check_installed.py names it for the published ZIP.
-RELEASED_BUILD = "9ed510629a88bc0689d764ab1c62849e243ace6004c4ded2101a28099f6d1a36"
+RELEASED_BUILD = "60ace69ed733f403c97524fd043c773ba4f3d246bd389f03ae9d88500d999aed"
 SKILLS = ("record-keeping", "verify-facts", "roast")
 
 

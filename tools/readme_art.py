@@ -5,7 +5,7 @@ Usage: python3 -I tools/readme_art.py          write docs/images/readme/*.svg
        python3 -I tools/readme_art.py --check  exit 1 if a committed file differs from what this script draws
 
 The demo and hero graphics replay lines from docs/examples/demo-session.txt (written by tools/record_demo.py from
-the 1.0.4 tools' real output on the synthetic fixture of tools/demo_fixture.py); the script fails if a quoted line
+the 1.0.5 tools' real output on the synthetic fixture of tools/demo_fixture.py); the script fails if a quoted line
 is not in that file. The results graphic is drawn from the results published with the newest release (NEWEST in
 tools/record_results.py), one dot per test. Nothing is read from the private v1.x archive (Codex RK-060).
 Every animation stops under prefers-reduced-motion, and the still frame is the finished picture.
@@ -146,7 +146,7 @@ def hero():
             t(361, 397, "claude.ai chat*", 16, CARD, weight="700", anchor="middle"),
             t(64, 446, "* skills only: the gates are not verified in claude.ai chat", 13, SKY)] + tb
     desc = ("Record-Keeping Memory System: ask once, recover from the record. A terminal replays real output of the "
-            "1.0.4 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and "
+            "1.0.5 tools on invented data: the pre-ask check finds that question ST-Q1 was already answered and "
             "reconciled; rk-guard refuses a reply that asks the owner to redo ST-01, which is marked DONE; the "
             "records checker prints PASS.")
     return svg(W, H, "Record-Keeping Memory System", desc, "".join(ts), body)

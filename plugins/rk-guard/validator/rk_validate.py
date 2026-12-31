@@ -44,7 +44,7 @@ import subprocess
 import sys
 import tempfile
 
-VALIDATOR_VERSION = "1.0.4"
+VALIDATOR_VERSION = "1.0.5"
 SCHEMA_VERSION = 1
 
 R = "records"
@@ -734,7 +734,7 @@ class Checker:
             self.legacy = True
             self.f.add("MIGRATE", "LEGACY_REPOSITORY",
                        f"{CONFIG} missing: validating as a legacy (pre-1.0.3, schema 0) repository. Copy "
-                       "records/rk-config.json from the 1.0.4 starter, add the Prefix column to REGISTRY.md, the "
+                       "records/rk-config.json from the 1.0.5 starter, add the Prefix column to REGISTRY.md, the "
                        "structured decision columns and EVIDENCE.csv files, then run `rk_validate.py init`. Until then "
                        "only checksums and secrets can fail this check, and no report in ops/CHECK_LOG.md counts as an "
                        "accepted check.")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic 1.0.4 demo fixture (Codex RK-060): a throwaway records repository with invented data only.
+"""Synthetic 1.0.5 demo fixture (Codex RK-060): a throwaway records repository with invented data only.
 
 It copies starter-template/ into a new temporary Git repository, initializes it at a fixed clock and records three
 invented owner questions in the `example-store` workstream with the starter's own tools:

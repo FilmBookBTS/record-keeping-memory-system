@@ -61,7 +61,7 @@ try:  # POSIX advisory locks; Windows falls back to an exclusive lock file
 except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore
 
-HOOK_VERSION = "1.0.4"
+HOOK_VERSION = "1.0.5"
 FRESH_SECONDS = int(float(os.environ.get("RK_FRESH_MINUTES", "10")) * 60)
 MAX_SOFT_BLOCKS = 2  # soft gates: the third identical attempt passes and stays recorded as UNRESOLVED
 STATE_TTL_DAYS = float(os.environ.get("RK_STATE_TTL_DAYS", "7"))
@@ -209,7 +209,7 @@ DOOR_WORDS_RE = re.compile(r"git|\bgh\b|\bhub\b|curl|wget|\bhttps?\b|\bxhs?\b|\b
 # The versioned host compatibility matrix. A host's tool names and payload shapes can change without a plugin
 # release, so each host says what has actually been verified. `python3 rk_guard.py --compat` prints this as JSON;
 # docs/COMPATIBILITY.md is checked against it by the repository tests.
-COMPAT_MATRIX_VERSION = "1.0.4"
+COMPAT_MATRIX_VERSION = "1.0.5"
 HOSTS = {
     "claude-code-projects": {
         "name": "Claude Code Projects Beta (cloud threads and Project Coordinator)",
