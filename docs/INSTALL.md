@@ -187,7 +187,7 @@ starts with an `EXPERIMENTAL` coverage note. Treat every gate as unverified ther
 A Claude chat ignores the hooks of a plugin, unless the account has the unified Claude experience, and there the gates
 are not verified yet ([COMPATIBILITY.md](COMPATIBILITY.md#ordinary-claude-chats)). The
 [`chat-edition/`](../chat-edition/) skills work without hooks and without a repository. They keep one file,
-`RECORDS.md`, in your Project's files or in a folder you connect in Claude Desktop. Setup takes about five minutes:
+`RECORDS.md`, in a folder you connect in Claude Desktop or in your Project's files. Setup takes about five minutes:
 [`chat-edition/README.md`](../chat-edition/README.md).
 
 ---
