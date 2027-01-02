@@ -2,6 +2,13 @@
 
 All notable changes to the Record-Keeping Memory System and `rk-guard` plugin are documented here.
 
+## Unreleased
+
+### Changed
+- **The guides for Claude chats match the Claude app of today**: upload a skill at claude.ai/plugins; a connected folder is
+  the recommended place for `RECORDS.md`; in a new Project with threads Claude saves the file itself; with Google Drive
+  connected, each change makes a new file. They also name the live tests of 2 January 2027. No skill text changed.
+
 ## 1.0.4 — 2026-12-30
 
 `rk-guard`, the records starter and the chat edition are released together. Most of it answers what real projects, trials in

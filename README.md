@@ -176,13 +176,13 @@ The full design and why each rule exists: [docs/EVOLUTION.md](docs/EVOLUTION.md)
 
 There are three ways to use the system with Claude. They share the same records and rules; they differ in how much is enforced and in how far each one has been tested. Each section below says only what has been tested.
 
-The Claude Code plugin runs on macOS or Linux. Windows isn't supported yet. Not tested on any version: phones, and uploading the chat skills to the Claude app.
+The Claude Code plugin runs on macOS or Linux. Windows isn't supported yet. Not tested on any version: phones.
 
 | Version | Where it runs | What enforces the rules | Tested so far |
 |---|---|---|---|
 | [Claude Code Projects](#use-it-in-claude-code-projects) | Claude Code Projects (cloud threads with a Coordinator) | the `rk-guard` hooks, plus CI on your records repository | 1.0.3 in live project threads; 1.0.4 not yet run in a Project |
 | [Claude Code](#use-it-in-claude-code) | Claude Code on your computer (CLI) | the `rk-guard` hooks, plus CI on your records repository | offline tests, plus seventeen live trials of 1.0.4 in Claude Code 2.1.358 on Linux |
-| [Claude chats](#use-it-in-claude-chats-no-coding) | ordinary chats in the Claude app | instructions only (skills); nothing is blocked | in simulation only; not yet tested in the live Claude app |
+| [Claude chats](#use-it-in-claude-chats-no-coding) | ordinary chats in the Claude app | instructions only (skills); nothing is blocked | in simulation, and the record-keeping skill of 1.0.4 once in each of four setups in the live Claude app |
 
 ### Use it in Claude Code Projects
 
@@ -227,13 +227,13 @@ The install command above was run on Linux on 2026-12-31 with Claude Code 2.1.35
 ### Use it in Claude chats (no coding)
 
 > [!NOTE]
-> **Tested so far:** in simulation only, with headless Claude Code, one model and invented data. The skill loaded when it should in 68 of 75 runs in a project with a records repository and in 51 of 75 runs with only a `RECORDS.md`, and in 0 of 55 runs where it should not. It has not been tested in the live Claude app.
+> **Tested so far:** in simulation, with headless Claude Code, one model and invented data. The skill loaded when it should in 68 of 75 runs in a project with a records repository and in 51 of 75 runs with only a `RECORDS.md`, and in 0 of 55 runs where it should not. On 2 January 2027 the record-keeping skill of 1.0.4 was also tried in the live Claude app, in one account: in chats with and without Google Drive, with a connected folder on a Mac, and in a new Project with a thread. Each setup was tried once, and all went as intended. The other two skills have not been tried there.
 
-This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in your Project's files or in a folder on your computer that you connect in Claude Desktop.
+This edition is the three skills' instructions alone. Your records are one file, `RECORDS.md`, in a folder on your computer that you connect in Claude Desktop (recommended), or in your Project's files.
 
 1. Download the ZIP file of each skill you want: [`skill-record-keeping.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-record-keeping.zip), [`skill-verify-facts.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-verify-facts.zip) or [`skill-roast.zip`](https://github.com/FilmBookBTS/record-keeping-memory-system/releases/latest/download/skill-roast.zip). Don't unzip it.
-2. In claude.ai, open **Customize > Skills** and upload each ZIP file. If your sidebar shows **Plugins** instead, use **Add > Upload plugin**.
-3. In your Project, say "set up record keeping for this project", and follow the two steps Claude gives you.
+2. In your browser, open [claude.ai/plugins](https://claude.ai/plugins), choose **Add > Upload plugin** and pick each ZIP file (older menu: **Customize > Skills**).
+3. Connect a folder in Claude Desktop, or open your Project, and say "set up record keeping for this project". Claude tells you whether it saved the file or you need to.
 
 > [!WARNING]
 > These skills rely on the model following them. Nothing blocks an unchecked status claim. For enforcement, use the Claude Code edition. Details: [chat-edition/README.md](chat-edition/README.md).
